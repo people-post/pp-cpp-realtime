@@ -1,6 +1,6 @@
-#include "base/messaging/SoftMigrateLogic.h"
+#include "domain/messaging/SoftMigrateLogic.h"
 
-#include "base/messaging/CallSessionLogic.h"
+#include "domain/messaging/CallSessionLogic.h"
 
 namespace pbr {
 

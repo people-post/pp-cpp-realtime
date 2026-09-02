@@ -1,6 +1,6 @@
 #pragma once
 
-#include "base/messaging/CallTypes.h"
+#include "domain/messaging/CallTypes.h"
 
 #include <optional>
 #include <string>

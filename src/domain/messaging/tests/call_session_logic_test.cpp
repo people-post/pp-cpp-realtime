@@ -1,6 +1,6 @@
-#include "base/messaging/CallControlCodec.h"
-#include "base/messaging/CallSessionLogic.h"
-#include "base/messaging/CallTypes.h"
+#include "domain/messaging/CallControlCodec.h"
+#include "domain/messaging/CallSessionLogic.h"
+#include "domain/messaging/CallTypes.h"
 
 #include <gtest/gtest.h>
 
