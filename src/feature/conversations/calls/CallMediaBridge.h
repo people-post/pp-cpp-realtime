@@ -3,9 +3,9 @@
 #include "domain/media/CallMediaEngine.h"
 #include "domain/messaging/CallSessionStore.h"
 #include "domain/messaging/CallMediaKeyStore.h"
-#include "feature/messaging/calls/CallLifecycle.h"
-#include "feature/messaging/calls/CallMediaHost.h"
-#include "feature/messaging/calls/CallTopologyRelayDeps.h"
+#include "feature/conversations/calls/CallLifecycle.h"
+#include "feature/conversations/calls/CallMediaHost.h"
+#include "feature/conversations/calls/CallTopologyRelayDeps.h"
 #include "domain/mesh/l4/call_media/ICallMediaTransport.h"
 
 #include "common/Module.h"
@@ -71,7 +71,7 @@ public:
   void NoteMediaAttempted(const std::string& call_id);
   bool MediaAttempted(const std::string& call_id) const;
 
-  /** Keep dial/circuit pointers valid when MessagingHub rewires deps (N025 listen sync). */
+  /** Keep dial/circuit pointers valid when ConversationsHub rewires deps (N025 listen sync). */
   void SetReachDeps(IDialRegistry* dial, ICircuitHopReach* circuit_reach);
 
   void SetLifecycle(CallLifecycle* lifecycle);

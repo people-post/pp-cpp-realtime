@@ -4,7 +4,7 @@
 #include "common/media/CallMediaHealth.h"
 #include "domain/messaging/CallTypes.h"
 #include "common/Error.h"
-#include "feature/messaging/calls/CallLifecycle.h"
+#include "feature/conversations/calls/CallLifecycle.h"
 
 #include <functional>
 #include <optional>
@@ -20,7 +20,7 @@ class CallStack;
 /**
  * Sealed UI-facing façade over the CallStack session + lifecycle.
  * Queries stack.Calls()/Lifecycle() per call so stack rebuilds stay transparent.
- * Application owns the instance (bound to MessagingHub::CallStackRef());
+ * Application owns the instance (bound to ConversationsHub::CallStackRef());
  * CallController binds via CallFunctionalPorts.
  */
 class CallUiBackend {

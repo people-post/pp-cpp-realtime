@@ -10,10 +10,10 @@
 #include "domain/people/ContactsStore.h"
 #include "domain/people/IdentityStore.h"
 #include "domain/messaging/CallMediaKeyStore.h"
-#include "feature/messaging/calls/CallMediaBridge.h"
-#include "feature/messaging/calls/CallMediaHost.h"
-#include "feature/messaging/calls/CallTopologyController.h"
-#include "feature/messaging/MeshMessagingService.h"
+#include "feature/conversations/calls/CallMediaBridge.h"
+#include "feature/conversations/calls/CallMediaHost.h"
+#include "feature/conversations/calls/CallTopologyController.h"
+#include "feature/conversations/MeshMessagingService.h"
 
 #include "common/Module.h"
 

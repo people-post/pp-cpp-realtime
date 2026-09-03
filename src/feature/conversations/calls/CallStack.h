@@ -5,13 +5,13 @@
 #include "domain/messaging/CallSessionStore.h"
 #include "common/Error.h"
 #include "common/Module.h"
-#include "feature/messaging/calls/AmpCircuitHopReach.h"
-#include "feature/messaging/calls/AmpMediaRelayClient.h"
-#include "feature/messaging/calls/CallMediaBridge.h"
-#include "feature/messaging/calls/CallLifecycle.h"
+#include "feature/conversations/calls/AmpCircuitHopReach.h"
+#include "feature/conversations/calls/AmpMediaRelayClient.h"
+#include "feature/conversations/calls/CallMediaBridge.h"
+#include "feature/conversations/calls/CallLifecycle.h"
 #include "domain/messaging/CallMediaKeyStore.h"
-#include "feature/messaging/calls/CallSessionManager.h"
-#include "feature/messaging/calls/CallTopologyRelayDeps.h"
+#include "feature/conversations/calls/CallSessionManager.h"
+#include "feature/conversations/calls/CallTopologyRelayDeps.h"
 #include "domain/mesh/l4/call_media/CallMediaAmpTransport.h"
 #include "domain/mesh/l4/call_media/ICallMediaTransport.h"
 #include "domain/mesh/host/MeshHost.h"
@@ -31,7 +31,7 @@ class MeshMessagingService;
 class SqlitePskSessionStore;
 
 /**
- * Wave 3: call media / session / lifecycle stack extracted from MessagingHub.
+ * Wave 3: call media / session / lifecycle stack extracted from ConversationsHub.
  *
  * Owns the call-media unique_ptrs (CSM + media engine/keys/store + mesh media bridge +
  * Amp call-media transport + media_relay client + dial registry + circuit hop reach + lifecycle)
@@ -127,7 +127,7 @@ private:
   std::unique_ptr<PeerSessionDialRegistry> dial_registry_;
   std::unique_ptr<ICircuitHopReach> circuit_hop_reach_;
   std::unique_ptr<CallMediaAmpTransport> call_media_amp_;
-  /** Lifecycle-driven N025 desire (mirrors old MessagingHub::ephemeral_listen_desired_). */
+  /** Lifecycle-driven N025 desire (mirrors old ConversationsHub::ephemeral_listen_desired_). */
   bool ephemeral_listen_desired_ = false;
 
   ICallMediaTransport* CallMediaTransport();

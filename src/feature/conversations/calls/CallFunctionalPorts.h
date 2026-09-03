@@ -15,7 +15,7 @@ class CallUiBackend;
 
 /**
  * Call functional ports for CallController.
- * Application fills from owned CallUiBackend + MessagingHub lookups.
+ * Application fills from owned CallUiBackend + ConversationsHub lookups.
  * Clear via BindCallPorts({}).
  */
 struct CallFunctionalPorts {
@@ -30,11 +30,11 @@ struct CallFunctionalPorts {
   std::function<bool()> call_diagnostics_enabled;
 };
 
-class MessagingHub;
+class ConversationsHub;
 class SessionStore;
 
 /** Optional session_store wires profile `call_diagnostics` (CLI `--debug` still ORs in). */
-CallFunctionalPorts MakeCallFunctionalPorts(CallUiBackend& backend, MessagingHub& hub,
+CallFunctionalPorts MakeCallFunctionalPorts(CallUiBackend& backend, ConversationsHub& hub,
                                             SessionStore* session_store = nullptr);
 
 } // namespace pbr
