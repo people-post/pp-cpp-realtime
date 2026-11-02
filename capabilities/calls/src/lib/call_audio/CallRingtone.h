@@ -1,5 +1,6 @@
 #pragma once
 
+#include "lib/media/CallAudioSession.h"
 #include "lib/media/MediaDeviceArbiter.h"
 
 #include <atomic>
@@ -67,12 +68,11 @@ public:
   void SetReleaseSessionOnStop(bool release);
   /**
    * True while a ringback worker holds the phone audio session it activated and may still
-   * Deactivate() it. Call media waits for this before activating its own session, so a late
-   * ringback release can never kill a call that just started.
+   * Deactivate() it (a tone hold, CallAudioSession::BeginToneHold). Call media waits for the holds to
+   * end before activating its own session, so a late ringback release can never kill a call that just
+   * started.
    */
-  static bool RingbackSessionHeld();
-  /** Wait (never on UI) until RingbackSessionHeld() is false or `timeout` passes. */
-  static void WaitUntilRingbackSessionReleased(std::chrono::milliseconds timeout = std::chrono::milliseconds(2000));
+  static bool RingbackSessionHeld() { return CallAudioSession::ToneHoldsSession(); }
 
 private:
   void RequestStop(bool wait);

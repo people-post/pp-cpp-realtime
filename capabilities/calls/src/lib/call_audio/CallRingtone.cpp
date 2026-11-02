@@ -1,7 +1,6 @@
-#include "lib/media/CallRingtone.h"
+#include "lib/call_audio/CallRingtone.h"
 #include "lib/media/CallAudioSession.h"
-#include "lib/media/Ringback.h"
-
+#include "lib/call_audio/Ringback.h"
 
 #include <SDL3/SDL.h>
 
@@ -18,8 +17,6 @@ namespace pbr {
 namespace {
 
 /** Ringback workers that activated the phone audio session and have not released / handed it over. */
-std::atomic<int> g_ringback_session_holders{0};
-
 std::mutex& RingSoundMutex() {
   static std::mutex mutex;
   return mutex;
@@ -92,17 +89,6 @@ CallRingtone::CallRingtone(Tone tone, MediaDeviceArbiter& devices) : devices_(de
 
 CallRingtone::~CallRingtone() {
   StopAndJoin();
-}
-
-bool CallRingtone::RingbackSessionHeld() {
-  return g_ringback_session_holders.load(std::memory_order_acquire) > 0;
-}
-
-void CallRingtone::WaitUntilRingbackSessionReleased(const std::chrono::milliseconds timeout) {
-  const auto deadline = std::chrono::steady_clock::now() + timeout;
-  while (RingbackSessionHeld() && std::chrono::steady_clock::now() < deadline) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-  }
 }
 
 void CallRingtone::Start() {
@@ -335,7 +321,7 @@ void CallRingtone::RunLoop(std::shared_ptr<std::atomic<bool>> previous_done, std
     if (!stop->load()) {
       // After the open: SDL rewrites the AVAudioSession when it opens a device (routes phones
       // to the earpiece).
-      g_ringback_session_holders.fetch_add(1, std::memory_order_acq_rel);
+      CallAudioSession::BeginToneHold();
       CallAudioSession::ActivateForVoipCall();
       activated = true;
     }
@@ -358,7 +344,7 @@ void CallRingtone::RunLoop(std::shared_ptr<std::atomic<bool>> previous_done, std
       CallAudioSession::Deactivate();
     }
     // Released, or handed to call media: either way a call may activate its own session now.
-    g_ringback_session_holders.fetch_sub(1, std::memory_order_acq_rel);
+    CallAudioSession::EndToneHold();
   }
   // No playing_ write here: the loop only exits once `stop` is set, and RequestStop already
   // cleared playing_ at that moment (rule 5).

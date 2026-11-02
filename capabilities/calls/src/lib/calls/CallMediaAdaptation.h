@@ -1,5 +1,7 @@
 #pragma once
 
+#include "common/media_engine/MediaTargets.h"
+
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -46,13 +48,17 @@ class CallMediaAdaptation {
 public:
   static constexpr int64_t kMinAudioBps = 16'000;
   static constexpr int64_t kDefaultAudioBps = 32'000;
-  /** Comfortable encode target when path is healthy (engine default before quote). */
-  static constexpr int64_t kComfortAudioBps = 24'000;
+  /** Comfortable encode target when path is healthy (the engine's default before a quote). */
+  static constexpr int64_t kComfortAudioBps = MediaTargets::kDefaultAudioBps;
   static constexpr int64_t kDefaultVideoLoBps = 400'000;
   static constexpr int64_t kDefaultVideoHiBps = 1'200'000;
   static constexpr int64_t kMinVideoLoBps = 120'000;
 
   static CallAdaptationDecision Evaluate(const CallAdaptationInput& in);
+  /** What the media engine sends at under `decision` (MediaEngine::ApplyTargets). */
+  static MediaTargets ToMediaTargets(const CallAdaptationDecision& decision);
+  /** Whether the camera may go on with this path pressure and uplink quote (0 = unbounded). */
+  static bool CameraPathAllowsVideo(double path_pressure, int64_t per_user_up_bps);
 
   /** Relay quote want_up_bps from session video policy (blind bytes — V022). */
   static int64_t QuoteWantUpBps(bool video_allowed);

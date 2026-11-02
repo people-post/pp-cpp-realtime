@@ -1,4 +1,4 @@
-#include "lib/media/CallMediaAdaptation.h"
+#include "lib/calls/CallMediaAdaptation.h"
 
 #include <algorithm>
 
@@ -65,6 +65,22 @@ CallAdaptationDecision CallMediaAdaptation::Evaluate(const CallAdaptationInput& 
 
   out.camera_allowed = out.publish_video_lo || out.publish_video_hi;
   return out;
+}
+
+MediaTargets CallMediaAdaptation::ToMediaTargets(const CallAdaptationDecision& decision) {
+  MediaTargets targets;
+  targets.camera_allowed = decision.camera_allowed;
+  targets.audio_bps = decision.target_audio_bps;
+  targets.video_bps = decision.target_video_lo_bps;
+  return targets;
+}
+
+bool CallMediaAdaptation::CameraPathAllowsVideo(const double path_pressure, const int64_t per_user_up_bps) {
+  CallAdaptationInput in;
+  in.camera_user_wants = true;
+  in.path_pressure = path_pressure;
+  in.per_user_up_bps = per_user_up_bps;
+  return Evaluate(in).camera_allowed;
 }
 
 const char* CallMediaAdaptation::ChannelTypeName(CallMediaRole role) {
