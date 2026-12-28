@@ -2,7 +2,7 @@
 # for byte (a publisher's relay stream id), the direct leg's decisions and control codec, and the pure session logic
 # (the seat, mobility and path policy, adaptation, the planners' decisions, the leg's errors, the hop's key ring). The
 # codec's pins read the live paths' messages (the same wire). And a relay seat's name and keys, frozen in pp-specs.
-pp_comms_add_folder_tests(
+pp_realtime_add_folder_tests(
   pp_live
   pp_live_test
   PRIVATE_DEFINITIONS

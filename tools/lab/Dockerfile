@@ -1,4 +1,4 @@
-# Comms' layer on the labs' container (pp-cpp-amp's pp-lab, built first by run.sh): the shared libraries the node links
+# This lab's layer on the labs' container (pp-cpp-amp's pp-lab, built first by run.sh): the shared libraries the node links
 # that the base image lacks (the media stack's video acceleration loader). No compiler: the node is built on the host.
 FROM pp-lab
 RUN apt-get update \

@@ -1,5 +1,5 @@
-# What an app may include of live beyond types/ and testing/ (checked by scripts/check/check_module_interface.py). It
-# moves with the module: its public surface.
+# What a consumer may include of live beyond types/ and testing/: the module's public surface, with them. It moves with
+# the module; a change here that breaks a consumer is a major version (docs/RELEASE.md).
 
 [app]
 # What a product builds its live sessions with (broadcast): the session's roles, the bundle of streams it sends, the

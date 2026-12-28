@@ -1,6 +1,6 @@
 #pragma once
 
-// The lab's product without calls (pp-comms-lab-node --live; live-products LP001, LP002): a data-only LiveHost on the
+// The lab's product without calls (pp-realtime-lab-node --live; live-products LP001, LP002): a data-only LiveHost on the
 // device's media relay client, and one session that takes the seat its "link" names and signals inside the session,
 // signed with the device's key. Its commands are the lab's (README § the live mode); their answers go out as lines.
 

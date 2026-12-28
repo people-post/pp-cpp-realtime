@@ -1,4 +1,4 @@
-#include "CommsLabLive.h"
+#include "LabLive.h"
 
 #include "common/runtime/OwnerOutbox.h"
 #include "live/LiveSignalCodec.h"
