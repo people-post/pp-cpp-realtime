@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run comms' lab: tools/lab/run.sh <pp-comms-lab-node> [--old-node <older pp-comms-lab-node>] [--repeat N] [scenario ...]
+# Run the lab: tools/lab/run.sh <pp-realtime-lab-node> [--old-node <older pp-realtime-lab-node>] [--repeat N] [scenario ...]
 # (all when none named). Its machinery is pp-cpp-amp's (tools/lab there: the container, netlab.py, labnode.py): LAB_LIB,
 # by default the copy a build fetched (BUILD_DIR, default build/: _deps/pp_cpp_amp-src/tools/lab). Needs Docker. Logs,
 # the call-control inboxes and summary.json: LAB_OUT (./lab-out).
@@ -23,10 +23,10 @@ if [ "${1:-}" = "--old-node" ]; then
 fi
 base="${LAB_BASE_IMAGE:-$(. /etc/os-release && echo "${ID}:${VERSION_ID}")}"
 docker build -q -t pp-lab --build-arg "BASE=${base}" "${lib}" >/dev/null
-# Comms' layer: the libraries the node links that the base image lacks.
-docker build -q -t pp-comms-lab "${here}" >/dev/null
+# This lab's layer: the libraries the node links that the base image lacks.
+docker build -q -t pp-realtime-lab "${here}" >/dev/null
 out="${LAB_OUT:-${PWD}/lab-out}"
 mkdir -p "${out}"
 exec docker run --rm --privileged -e PYTHONPATH=/lab/lib:/lab/tools "${mounts[@]}" \
   -v "${lib}:/lab/lib:ro" -v "${here}:/lab/tools:ro" -v "${out}:/lab/out" \
-  pp-comms-lab "${args[@]}" --out /lab/out "$@"
+  pp-realtime-lab "${args[@]}" --out /lab/out "$@"

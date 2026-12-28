@@ -1,5 +1,5 @@
-# What an app may include of calls beyond types/ and testing/ (checked by scripts/check/check_module_interface.py). It
-# moves with the module: its public surface.
+# What a consumer may include of calls beyond types/ and testing/: the module's public surface, with them. It moves with
+# the module; a change here that breaks a consumer is a major version (docs/RELEASE.md).
 
 [app]
 # The call's vocabulary and the stores' ports, which the app's storage fills.

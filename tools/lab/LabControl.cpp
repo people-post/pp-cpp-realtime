@@ -1,4 +1,4 @@
-#include "CommsLabControl.h"
+#include "LabControl.h"
 
 #include "calls/CallTypes.h"
 #include "common/Utilities.h"

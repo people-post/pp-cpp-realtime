@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Comms' lab (tools/lab/README.md): calls on real sockets, NATs and time, and between versions. Runs inside the labs'
+"""The lab of live and calls (tools/lab/README.md): calls on real sockets, NATs and time, and between versions. Runs inside the labs'
 privileged container on pp-cpp-amp's lab machinery (netlab.py, labnode.py — run.sh mounts them); exits non-zero when a
 scenario fails.
 
-Each scenario builds a network shape, starts devices (pp-comms-lab-node: the call stack with no GUI) and a serving node
+Each scenario builds a network shape, starts devices (pp-realtime-lab-node: the call stack with no GUI) and a serving node
 (the same binary with --serve: their seed and their group calls' relay), and asserts on what the calls show (`state`)
 and the frames the engines count. A scenario in VERSIONS runs again with one device from an older build (--old-node),
 each way round (CL004)."""
@@ -38,8 +38,8 @@ RECOVER_S = 3
 HONEST_S = 2
 
 
-class CommsNode(LabNode):
-    """pp-comms-lab-node's commands (CommsLabNode.cpp)."""
+class RealtimeNode(LabNode):
+    """pp-realtime-lab-node's commands (LabNode.cpp)."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -47,7 +47,7 @@ class CommsNode(LabNode):
         self.tone = None  # the tone its mic sends (--tone), None for a node without devices (an older build)
         self.suspended = False
 
-    # The OS's events on the device's emulated phone (--phone; audio-resilience B5, CommsLabAudio.cpp).
+    # The OS's events on the device's emulated phone (--phone; audio-resilience B5, LabAudio.cpp).
 
     def os_event(self, cmd, *args):
         return self.command(cmd, 15, cmd=cmd, args=list(args))
@@ -1042,7 +1042,7 @@ VERSIONS = {
 }
 
 
-class CommsScenario(Scenario):
+class RealtimeScenario(Scenario):
     """A scenario whose devices may run an older build (`versions`: node name → "old")."""
 
     def __init__(self, name, binary, out, node_class, old_binary=None, versions=None):
@@ -1084,7 +1084,7 @@ def main():
                     runs.append((tag, base, versions))
     summary = {}
     for run_name, base, versions in runs:
-        s = CommsScenario(run_name.replace("#", "-").replace("@", "-"), args.node, args.out, CommsNode,
+        s = RealtimeScenario(run_name.replace("#", "-").replace("@", "-"), args.node, args.out, RealtimeNode,
                           old_binary=args.old_node, versions=versions)
         began = time.monotonic()
         try:

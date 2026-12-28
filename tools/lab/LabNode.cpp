@@ -1,17 +1,17 @@
-// pp-comms-lab-node: one device for comms' lab (tools/lab/README.md). The call stack a product runs (CallStack and
+// pp-realtime-lab-node: one device for the lab (tools/lab/README.md). The call stack a product runs (CallStack and
 // CallUiBackend on a MeshHost: the mesh's connectivity, the media relay client, the call-media transport, the media
 // engine) over in-memory stores, with no audio or video devices: the engine sends silence every 40 ms, as for a mic
 // that gives nothing (V067), so frames flow and are counted. Call control goes through a file inbox on the lab's shared
 // folder (a stand-in for a product's delivery: CL002); media and its control channel go over the mesh. Started with
 // --serve it is a serving node instead (circuit and media relay), which callers take as a seed and as their group
-// calls' relay. Started with --live it is a product without calls instead (CommsLabLive.h): a data-only live host and
+// calls' relay. Started with --live it is a product without calls instead (LabLive.h): a data-only live host and
 // one session that signals inside the session (live-products LP002); with --serve too, its mesh serves (a host whose
 // link names its own relay as the seat).
 //
-//   pp-comms-lab-node [--port N] [--serve] [--live] [--seed <multiaddr>]... [--inbox <dir>]
+//   pp-realtime-lab-node [--port N] [--serve] [--live] [--seed <multiaddr>]... [--inbox <dir>]
 //                     [--tone N [--phone ios|android [--rules <variants>]]]
 //
-// With --tone N a calling node has devices instead (CommsLabAudio.h): its mic sends the hearing check's tone N, and
+// With --tone N a calling node has devices instead (LabAudio.h): its mic sends the hearing check's tone N, and
 // `state` says whose tone it hears; with --phone an emulated phone moves them and the OS's events are commands.
 //
 // One JSON object per line in and out (the lab's contract, CL004: commands and fields are added, never renamed):
@@ -36,9 +36,9 @@
 // Out: {"event":"ready","ok":true,"peer_id":...,"account":...,"listen":[...]} (--live: and "identity_key"), then one
 // answer per command, named by its "event", with "ok".
 
-#include "CommsLabAudio.h"
-#include "CommsLabControl.h"
-#include "CommsLabLive.h"
+#include "LabAudio.h"
+#include "LabControl.h"
+#include "LabLive.h"
 #include "calls/CallGuests.h"
 #include "calls/hub/CallStack.h"
 #include "calls/hub/CallUiBackend.h"
@@ -189,7 +189,7 @@ struct Options {
   bool live = false;
   std::vector<std::string> seeds;
   std::filesystem::path inbox;
-  /** --tone, --phone, --rules (CommsLabAudio.h). */
+  /** --tone, --phone, --rules (LabAudio.h). */
   LabAudioOptions audio;
 };
 
@@ -213,7 +213,7 @@ bool ParseArgs(int argc, char** argv, Options& out) {
     } else if (arg == "--rules" && i + 1 < argc) {
       out.audio.rules = argv[++i];
     } else {
-      std::cerr << "usage: pp-comms-lab-node [--port N] [--serve] [--live] [--seed <multiaddr>]... [--inbox <dir>]"
+      std::cerr << "usage: pp-realtime-lab-node [--port N] [--serve] [--live] [--seed <multiaddr>]... [--inbox <dir>]"
                    " [--tone N [--phone ios|android [--rules <variants>]]]\n";
       return false;
     }
@@ -346,7 +346,7 @@ public:
   explicit LabNode(Options options) : options_(std::move(options)) {}
 
   bool Start() {
-    data_dir_ = std::filesystem::temp_directory_path() / ("pp_comms_lab_" + util::GenerateUuid());
+    data_dir_ = std::filesystem::temp_directory_path() / ("pp_realtime_lab_" + util::GenerateUuid());
     std::filesystem::create_directories(data_dir_);
     identity_ = std::make_unique<IdentityStore>(data_dir_.string(), "lab");
     if (auto keyed = identity_->SetDek(LabDek()); !keyed) {

@@ -1,0 +1,22 @@
+{
+  "googletest": {
+    "name": "GoogleTest",
+    "version": "1.14.0",
+    "tag": "v1.14.0",
+    "source": "https://github.com/google/googletest",
+    "spdx": "BSD-3-Clause",
+    "shipped": false,
+    "fetched_in": "cmake/consumers/live/CMakeLists.txt",
+    "use": "the CI consumer check's own googletest, as a project outside pp brings its own"
+  },
+  "zlib": {
+    "name": "zlib",
+    "version": "1.3.1",
+    "tag": "v1.3.1",
+    "source": "https://github.com/madler/zlib",
+    "spdx": "Zlib",
+    "shipped": false,
+    "fetched_in": "cmake/consumers/live/CMakeLists.txt",
+    "use": "the CI consumer check's own zlib, as a project outside pp brings its own"
+  }
+}

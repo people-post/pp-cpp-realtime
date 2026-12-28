@@ -1,0 +1,2 @@
+# What -DPP_SANITIZE does not check (Clang only; cmake/Sanitizers.cmake). Code outside this repo, each entry with its
+# owner, its reason and the pin that drops it. This repo's own code has no entry: a report in it is fixed, not listed.

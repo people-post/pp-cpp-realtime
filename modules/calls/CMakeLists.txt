@@ -5,13 +5,13 @@
 # It includes and links nothing of chats, groups or message delivery: what it needs of them it asks through ports of its
 # own (pp-specs programs/dependency-graph DG011), which whoever composes the stack answers. Nothing of it builds headless
 # (a serving node needs none of it; a call probe is never headless).
-pp_comms_module(calls)
+pp_realtime_module(calls)
 
 if(NOT PP_HEADLESS)
   # Call vocabulary, control codec, session and media-key stores, and the call's pure hop / migration logic (the seat,
   # path policy and planners' decisions are live's). What carries its control knows nothing of it
   # (docs/architecture/CALLS.md).
-  pp_comms_add_library(pp_calls
+  pp_realtime_add_library(pp_calls
     SOURCES
       CallControlCodec.cpp
       CallControlGate.cpp
@@ -45,7 +45,7 @@ if(NOT PP_HEADLESS)
 
   if(PP_BUILD_TESTS)
     # Calls' stores in memory (sessions, media keys): test binaries only, never linked into the app.
-    pp_comms_add_library(pp_calls_testing
+    pp_realtime_add_library(pp_calls_testing
       SOURCES
         testing/InMemoryCallStores.cpp
       PUBLIC_LIBS
@@ -55,7 +55,7 @@ if(NOT PP_HEADLESS)
 
   # The call's sounds: the incoming ringtone and the caller's ringback, on media's speaker lease and audio session (a
   # ringback holds the session while it plays: AudioSession tone holds).
-  pp_comms_add_library(pp_calls_audio
+  pp_realtime_add_library(pp_calls_audio
     SOURCES
       audio/CallRingtone.cpp
       audio/Ringback.cpp
@@ -65,7 +65,7 @@ if(NOT PP_HEADLESS)
 
   # Call session orchestration. What it sends goes out through CallDeliveryPorts and ICallLines, what comes comes through
   # CallInboundPort.
-  pp_comms_add_library(pp_calls_hub
+  pp_realtime_add_library(pp_calls_hub
     SOURCES
       hub/CallDirectPath.cpp
       hub/CallSessionWorkflow.cpp

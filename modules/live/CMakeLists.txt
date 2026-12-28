@@ -3,7 +3,7 @@
 # L001, L002: mechanism only, no base class). Includes read "live/…", namespace pp::live (cpp-source-layout CS001,
 # CS006). Its targets link only what they name. All of it builds headless too (LS005): it needs only the base, media's
 # types, the mesh and Amp.
-pp_comms_module(live)
+pp_realtime_module(live)
 
 # Its types: the media leg's health and wire names, the relay stream id, the media sessions' owner, live's clock —
 # shared by calls, broadcast and the app.
@@ -12,7 +12,7 @@ add_library(pp_live_types STATIC
   types/LiveHealth.cpp)
 target_include_directories(pp_live_types PUBLIC ${PP_CAPABILITY_SRC})
 target_link_libraries(pp_live_types PUBLIC pp_core_base pp_media_types)
-pp_comms_apply_warnings(pp_live_types)
+pp_realtime_apply_warnings(pp_live_types)
 
 # The live session's pure logic: a media key wrapped for one peer (MediaKeyWrap); the direct media leg's vocabulary
 # (LivePairSessionTypes), its session's decisions (LivePairSessionLogic, LiveBundleLogic) and messages
@@ -23,7 +23,7 @@ pp_comms_apply_warnings(pp_live_types)
 # liveness clocks and a frame's freshness (ParticipantLiveness, V067; the windows stay the product's), and the data
 # track's numbering, resends and gaps (LiveDataTrack, traffic-classes TC009), and what names and proves a relay seat
 # (RelaySeatKeys, MEDIA_FRAMES § Seats and keys).
-pp_comms_add_library(pp_live
+pp_realtime_add_library(pp_live
   SOURCES
     LiveAdaptation.cpp
     LiveBundleLogic.cpp
@@ -57,7 +57,7 @@ pp_add_test_subdirectory(tests)
 # transport behind ILiveTransport (LivePathsTransport), the punch exchange over a session's signalling
 # (SignalingPunchExchange), and a live seat's attach (MediaRelayAttach) with its request (LiveRelayAttach), which calls'
 # hop path and a consumer's workflows build theirs with. A client of the mesh, not part of it.
-pp_comms_add_library(pp_live_transport
+pp_realtime_add_library(pp_live_transport
   SOURCES
     transport/LivePairLegs.cpp
     transport/LivePathLogic.cpp
@@ -93,7 +93,7 @@ pp_add_test_subdirectory(transport/tests)
 # reach signals a product carries for the pair (LiveReachSignaling: the signalled punch, the relay hint); the hop service
 # (LiveHopService: the relay hops a session may use, their caps, ranking and planning — LiveRelayCaps, LiveHopRanking,
 # LiveHopPlanning, LiveHopPlan; what a relay scores, LiveMediaHopRank); this device's side (LiveDevice, LiveDoorway).
-pp_comms_add_library(pp_live_hub
+pp_realtime_add_library(pp_live_hub
   SOURCES
     hub/LiveConnectDiag.cpp
     hub/LiveDataPlane.cpp
@@ -141,7 +141,7 @@ if(PP_BUILD_TESTS)
   # media relay and its client (SimRelay), the pair transport with the mesh's dial and circuit reach and NAT kinds
   # (SimPair), the engine port's 40 ms sender (SimEngine), the golden traces (SimGolden); and the hub's fakes. Test
   # binaries only; headless.
-  pp_comms_add_library(pp_live_testing
+  pp_realtime_add_library(pp_live_testing
     SOURCES
       testing/LiveSim.cpp
       testing/SealedFrames.cpp

@@ -227,7 +227,7 @@ protected:
   void SetUp() override {
     LivePairPathTest::SetUp();
     dir_ = std::filesystem::temp_directory_path() /
-           (std::string("pp-comms-call-diag-") + ::testing::UnitTest::GetInstance()->current_test_info()->name());
+           (std::string("pp-realtime-call-diag-") + ::testing::UnitTest::GetInstance()->current_test_info()->name());
     std::error_code ec;
     std::filesystem::remove_all(dir_, ec);
     std::filesystem::create_directories(dir_ / "logs", ec);
