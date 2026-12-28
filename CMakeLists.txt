@@ -31,10 +31,9 @@ if(_pp_top)
 endif()
 if(WIN32)
   # As an app's root does: pp-cpp-crypto's BoringSSL assembles with NASM, and a library that does project(... LANGUAGES
-  # C ASM) from a subdirectory (pp-cpp-ui's vendored libpng, in an app that adds it) leaves CMAKE_ASM_COMPILE_OBJECT
-  # unset at generate time unless the root declares generic ASM. Generic ASM must not claim `.asm` (the extension map is
-  # last-wins: it would take BoringSSL's NASM sources), and has no MSVC mapping: a cl-compatible stub, and empty
-  # runtime-library options.
+  # C ASM) from a subdirectory (a library's vendored libpng, say) leaves CMAKE_ASM_COMPILE_OBJECT unset at generate time
+  # unless the root declares generic ASM. Generic ASM must not claim `.asm` (the extension map is last-wins: it would
+  # take BoringSSL's NASM sources), and has no MSVC mapping: a cl-compatible stub, and empty runtime-library options.
   set(CMAKE_ASM_SOURCE_FILE_EXTENSIONS "s;S")
   project(pp-cpp-realtime VERSION 0.0.0 LANGUAGES CXX C ASM_MASM ASM ASM_NASM)
   if(NOT CMAKE_ASM_COMPILE_OBJECT)

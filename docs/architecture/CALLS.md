@@ -90,7 +90,7 @@ sequenceDiagram
 
 How the ring shows on screen — the chrome's mounts, the words of a ring over a call, the call back offered after — is the app's.
 
-Instrument: INFO `[LiveCall] status=… phase=… reason=…` (and `admit` / `accepting` / `joined` / `close`) and `WantEphemeralListen=` so “no AcceptIncoming” vs “Accept ok, media stuck” is obvious on Android (release emit floor promotes INFO → WARNING for `adb logcat -s pp-browser:W`).
+Instrument: INFO `[LiveCall] status=… phase=… reason=…` (and `admit` / `accepting` / `joined` / `close`) and `WantEphemeralListen=` so “no AcceptIncoming” vs “Accept ok, media stuck” is obvious on Android (release emit floor promotes INFO → WARNING for `adb logcat` on the app's log tag).
 
 **State + Status ([V037](../../projects/p2p-av-calls/DECISIONS.md#v037--calllifecycle-state--status-one-planner-armed)):** `CallPhase` is the chrome/shell State, projected from the call; `CallMediaStatus` (None, Connecting, Live, Reconnecting) is projected too, from the call's pick and the session's path (S5e step 5, LS009 change 9), and arms nothing: the pick arms exactly one path (change 8). The screen's words while connecting come from the path's relay take (`CallMediaTakeOf`: Waiting, Attach, Move). Late path work drops by the path's epoch and the relay take's number, and a stop commits nothing (the media cancel generation is gone, S5e step 4).
 

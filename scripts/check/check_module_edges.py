@@ -11,8 +11,8 @@ programs/dependency-graph DG011, DG014).
 
 What a module builds on is cmake/PpRealtime.cmake's PP_CAPABILITY_BELOW_<name> table, read here, so the two cannot drift.
 The links are held by the build itself (a module linking a pp_* target above it fails its configure). An include in angle
-brackets is held to the same rules when its first folder is a module, a pinned library's or a name of the chat side:
-modules/ is on every module's include path, so it compiles just as well.
+brackets is held to the same rules when its first folder is a module here or a pinned library's: modules/ is on every
+module's include path, so it compiles just as well.
 
 Usage: scripts/check/check_module_edges.py [--self-test]
 """
