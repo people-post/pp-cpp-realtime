@@ -1,20 +1,20 @@
-# Comms' lab
+# The lab
 
 What calls do on real sockets, NATs and time, and between this build and older ones — which the fake-network
 simulator and its golden traces cannot show. Why and how it was decided: [comms-lab](../../projects/comms-lab/)
-(CL001–CL004). Run nightly on `main` (`.github/workflows/lab-nightly.yml`); informational until 2026-12-25, then
-soft-required before a tag.
+(CL001–CL004). Run nightly on `main` (`.github/workflows/lab-nightly.yml`); looked at before a tag.
 
-- **`pp-comms-lab-node`** (`CommsLabNode.cpp`; `-DPP_COMMS_BUILD_LAB=ON`, which builds the modules' `testing/` kits
+- **`pp-realtime-lab-node`** (`LabNode.cpp`; `-DPP_REALTIME_BUILD_LAB=ON`, which builds the modules' `testing/` kits
   for the in-memory stores, with or without the tests): the call stack a product runs — `CallStack` and
   `CallUiBackend` on a `MeshHost` (the mesh's connectivity, the media relay client, the call-media transport, the media
   engine) — over in-memory stores and calls' own fakes for what it asks of chats and groups (no records are in it), and
   with no devices: the engine sends silence every 40 ms, as for a mic that gives nothing (V067), so frames flow and are
   counted. Call control goes through a file per message in the peer's inbox folder (`--inbox`, on the lab's shared
-  output: a stand-in for a product's delivery; its form is `CommsLabControl.h`'s, and stays, so older nodes read it); media and its control channel go over the mesh. With `--serve` it is a
+  output: a stand-in for a product's delivery; its form is `LabControl.h`'s, and stays, so older nodes read it); media
+  and its control channel go over the mesh. With `--serve` it is a
   serving node instead (circuit and media relay): the devices' seed and their group calls' relay.
 
-  With `--tone N` a calling node has devices (`CommsLabAudio.cpp`; B1 and B5 of pp-cpp-media's project
+  With `--tone N` a calling node has devices (`LabAudio.cpp`; B1 and B5 of pp-cpp-media's project
   audio-resilience): media's fault backend,
   whose mic sends the hearing check's tone N (`kHearingToneHz`: 440, 560, … 1280 Hz) and whose speaker's tone is read
   back, with the engine's hearing check on — so `state` says whose tone this device hears, and a call that passes on
@@ -48,17 +48,17 @@ soft-required before a tag.
   | `{"cmd":"route","args":["bt_on"\|"bt_off"\|"wired_on"\|"wired_off"\|"speaker"\|"earpiece"]}` | D3 (the speaker: the user's tap, through the engine) |
   | `{"cmd":"media_reset"}` | D4 (iOS) |
   | `{"cmd":"inactive"}`, `{"cmd":"background"}`, `{"cmd":"foreground"}` | D5 (`inactive`: iOS) |
-  | `{"cmd":"revoke_mic"}` | D7 on iOS: the permission denied from now on. A real phone ends the app for it, and on Android the node is killed mid-call: the lab kills the node (`CommsNode.kill`) |
+  | `{"cmd":"revoke_mic"}` | D7 on iOS: the permission denied from now on. A real phone ends the app for it, and on Android the node is killed mid-call: the lab kills the node (`RealtimeNode.kill`) |
   | `{"cmd":"rewrite_session","args":["playback"\|"speaker"\|"deactivated"\|"earpiece"]}` | D8 (iOS, R10) |
   | `{"cmd":"audio_state"}` | the cross-call ledger (B2) with `fresh` (I3: it equals a fresh process's) and `differences`; with `--phone`, `phone` (the model: `active`, `holder`, `app`) |
 
   `suspend` / `resume` (D5: the OS suspends the app) are not commands: a stopped process reads nothing. The lab sends
-  `SIGSTOP` and `SIGCONT` to the node's pid from outside (`CommsNode.suspend` / `resume`: `ip netns exec` execs the
+  `SIGSTOP` and `SIGCONT` to the node's pid from outside (`RealtimeNode.suspend` / `resume`: `ip netns exec` execs the
   node, so the pid `Popen` holds is the node's); while stopped it runs nothing and its sockets age. A node sent either
   as a command answers with an error saying so.
 
   With `--live` it is a product without calls instead ([live-products](../../projects/live-products/) LP002;
-  `CommsLabLive.cpp`): a data-only `LiveHost` on the device's media relay client and one session that takes the seat
+  `LabLive.cpp`): a data-only `LiveHost` on the device's media relay client and one session that takes the seat
   its `live` command names and signals inside the session, signed with the device's key. Its commands:
 
   | In | Out |
@@ -77,10 +77,10 @@ soft-required before a tag.
   `{"event":"ready","peer_id":…,"account":…,"listen":[…]}` first; its log (stderr) names each command and teardown step.
 - **The machinery is pp-cpp-amp's** (`tools/lab` there; this build fetches it): `netlab.py` (namespaces, NAT and core
   routers, netem, conntrack, the scenario), `labnode.py` (drives a node), the container, `nightly_issues.py`. Here:
-  `lab.py` (`CommsNode`, the shapes, the scenarios, the version runs), `run.sh`, and `Dockerfile` (comms' layer on the
-  container: the libraries the node links that the base lacks).
+  `lab.py` (`RealtimeNode`, the shapes, the scenarios, the version runs), `run.sh`, and `Dockerfile` (this lab's layer
+  on the container: the libraries the node links that the base lacks).
 
-`tools/lab/run.sh <pp-comms-lab-node> [--old-node <older node>] [--repeat N] [scenario …]` (needs Docker; `BUILD_DIR`
+`tools/lab/run.sh <pp-realtime-lab-node> [--old-node <older node>] [--repeat N] [scenario …]` (needs Docker; `BUILD_DIR`
 says which build fetched Amp's machinery, default `build/`; logs, inboxes and `summary.json` in `LAB_OUT`, default
 `./lab-out`). With `--old-node`, each scenario in `VERSIONS` runs again once per line there, the named devices on the
 older build (`C7@v1`, …).

@@ -1,0 +1,81 @@
+# pp-cpp-realtime
+
+People Post's realtime plane: live media sessions between people, and 1:1 and group calls on them. It finds a path
+between the devices (a direct link, a circuit, or a seat on a media relay), moves to a better one while people talk,
+holds the session's keys, and says who is in and who can be heard. It knows no conversations: the chat a call lands in,
+a group's members and the delivery of a call's messages are ports the product answers.
+
+It builds on [pp-cpp-mesh](https://github.com/people-post/pp-cpp-mesh) and
+[pp-cpp-amp](https://github.com/people-post/pp-cpp-amp) (reach, relays, links),
+[pp-cpp-media](https://github.com/people-post/pp-cpp-media) (devices, codecs, the engine),
+[pp-cpp-core](https://github.com/people-post/pp-cpp-core) (people, keys, the runtime's base) and the libraries below
+them.
+
+## What is in it
+
+| Module | Holds | Builds on |
+|--------|-------|-----------|
+| `live` | the live session: its participants, roles and signals, the paths of a pair and the relay seat, the frames' keys, the data track | core, pp-cpp-media's types |
+| `calls` | 1:1 and group calls: vocabulary, control messages, stores' ports, the call stack, the ring | live, pp-cpp-media |
+
+| Target | What |
+|---|---|
+| `pp_live_hub` | the live-session engine (`LiveHost`, `LiveSession`): all a product without calls needs, with or without media's devices |
+| `pp_calls_hub` | the call stack and its UI backend (`CallStack`, `CallUiBackend`) |
+| `pp_live_testing`, `pp_calls_testing` | for tests: a simulated network, relay and engine; in-memory stores, fakes and a bed of devices in one group call |
+
+Each module is `modules/<name>/`, included as `"<name>/…"`, in namespace `pp::<name>` ([pp-specs
+cpp-source-layout](https://github.com/people-post/pp-specs) CS001, CS006): `types/` (vocabulary and ports), the module
+root (its logic), `hub/` (what owns its runtime), `testing/` (its test kit). What a consumer may include is `types/`,
+`testing/` (from tests) and what the module's `interface.txt` names ([live](modules/live/interface.txt),
+[calls](modules/calls/interface.txt)); anything else may change without notice.
+
+The modules hold no storage and no words: a product fills the store ports, and its catalogs hold the text named by key
+(`text_keys.txt`). What it gives calls: [modules/calls/README.md](modules/calls/README.md), "The host contract".
+
+`tools/lab` runs calls and live sessions on real sockets, behind NATs, and between this build and older ones:
+[tools/lab/README.md](tools/lab/README.md).
+
+## Build
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build -j -LE membership-full --output-on-failure
+```
+
+Linux, macOS and Windows build and test; iOS and Android build. Linux needs SDL's development packages, and for real
+devices PulseAudio, ALSA and libva: [docs/BUILD.md](docs/BUILD.md), with the options, the sanitizer builds and the
+checks. The tests need no microphone, speaker, camera or screen.
+
+## Consume
+
+Pin a release tag (do not track `main`), then either add the root and link `pp_live_hub` or `pp_calls_hub`
+([docs/BUILD.md § Inside another project](docs/BUILD.md#inside-another-project)), or, in a build that already has
+pp-cpp-core's capabilities, the mesh and Amp:
+
+```cmake
+include(PpRealtime)               # this repository's cmake/ on the module path, after pp-cpp-core's
+pp_realtime_add_modules(calls)    # with live below it
+```
+
+## Docs
+
+The calls' architecture: [docs/architecture/CALLS.md](docs/architecture/CALLS.md); who captures raw self through
+`pp::Lifetime`: [docs/architecture/OWNERSHIP.md](docs/architecture/OWNERSHIP.md); each module's `docs/README.md`; the
+projects, each with its decisions and current state: [projects/](projects/README.md).
+
+## Versions
+
+- **v1.0.0**: live, calls and the lab as they were in pp-cpp-comms v0.95.0, the repository they came from (pp-specs
+  `programs/dependency-graph` DG014), with their history: the same include paths, names, targets and behaviour. The
+  build's own helpers and options have this repository's name (`PpRealtime*.cmake`, `PP_REALTIME_*`), and so has the
+  lab's node. A build cannot hold both copies.
+
+Releases are tags on `main`: [docs/RELEASE.md](docs/RELEASE.md). Changes land by pull request, with the `required` check
+and one approving review; [AGENTS.md](AGENTS.md) has the rules for changes, and `.github/CODEOWNERS` the reviewers.
+
+## Licence
+
+[MIT](LICENSE). This repository carries no third-party code; whose notices cover what it builds on:
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
