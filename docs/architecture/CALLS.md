@@ -190,14 +190,14 @@ A 1:1 call's media rides a **path**: control + media channels bound on one link 
 |------|---------|
 | **active** | TX goes here; RX is taken from every path of the call (transport-side seq de-dupe) |
 | **candidate** | Being brought up by a migration (make-before-break) |
-| **retiring** | The previous active path, drained until the driver's `path_release` is acknowledged |
+| **retiring** | The previous active path, drained until the driver's `path_release` is acknowledged, or until the peer asks for a move or a standby with the number after the active path's (a peer still on the retiring path asks for the active path's own number, which is refused), or until this end wants to move and, the peer having driven the switch, nothing came on the path for 3 s (K016) |
 | **standby** | A warm fallback path (bound channels, 10 s heartbeat) — relayed preferred. Either what a migration left behind, or added on purpose: the offerer of a call Live on a direct / punched path adds a relayed one (`path_add`, K003 — best-effort, a loaded relay refuses the least needed first) |
 
 | Situation | Behaviour | Home |
 |-----------|-----------|------|
 | Leg start, the peer's dial key held by a dial still in flight | The first path opens on any Connected link to the peer (direct first, then the relay carrier); only with none up does it dial by key | `OpenOutboundControl` over Amp `ResolveConnectedLink` |
 | Relayed call, a direct link to the peer is Connected | The glare winner (offerer) migrates onto it (10 s backoff, `kLiveAutoMigrateBackoffMs`; never back onto the direct link the call left) | `MaybeAutoMigrate` |
-| Relayed call, Live | The offerer punches for a direct link at +3 / +20 / +60 s, the circuit's relay as introducer; a landed punch is picked up by the row above. Armed at the connect, and started over on a network change (k5), a policy change (k6), and a live call's move onto a relayed link (a failover onto the relayed standby, a quiet rebind) | `CallDirectPath::ArmDirectUpgrade` → `PeerReachCoordinator::UpgradeToDirect` |
+| Relayed call, Live | The offerer punches for a direct link at +3 / +20 / +60 s, the circuit's relay as introducer; a landed punch is picked up by the row above. Armed at the connect, and started over on a network change (k5), a policy change (k6), a live call's move onto a relayed link (a failover onto the relayed standby, a quiet rebind), and a reconnect that lands on one (K016) | `CallDirectPath::ArmDirectUpgrade` → `PeerReachCoordinator::UpgradeToDirect` |
 | TX-only (no frames arriving — a muted mic still sends silence frames) | Migrate onto a circuit under the live call; break-before-make escalation only if that fails | `EscalateTxOnlyViaCircuit` / `EscalateBreakBeforeMake` |
 | Active link lost, or 1.5 s silent from a heartbeating peer | TX onto the standby at once; the peer follows its `active` heartbeat | `FailOverToStandby` |
 | Active silent 3 s from a heartbeating peer, no standby | Lost (the row below): the peer's app died or its network went. The link under the path can stay Connected for most of a minute (its liveness window follows the keepalive cadence) | `ShouldEnterPathLost` |

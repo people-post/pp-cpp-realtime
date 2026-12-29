@@ -319,6 +319,7 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
   mesh::PendingDones<LivePathDone> dones;
   std::atomic<bool> ignore_path_requests_for_test{false};
   std::atomic<bool> takes_only_next_number_for_test{false};
+  std::atomic<bool> busy_for_test{false};
   std::atomic<mesh::PeerLinkKind> silenced_kind_for_test{mesh::PeerLinkKind::Unknown};
   std::atomic<uint64_t> next_id{1};
   pp::amp::AmpGuest::IoTickId tick_id = 0;
@@ -1039,12 +1040,30 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
 
   // ---- make-before-break migration ---------------------------------------------------------------------------------
 
+  /**
+   * The path the set left still stands in the way of its own next move: until this end released it, when it drove the
+   * switch; else until the peer does, or nothing came on it for as long as a lost path is silent. A peer that had lost
+   * its last path before it drove the switch has none to release.
+   */
+  bool AwaitsRetiring(const Set& set) const {
+    return set.retiring &&
+           (set.drove_switch || MsSince(NowMs(), set.retiring->last_rx) < options.timers.active_silence_lost.count());
+  }
+
+  void LetRetiringGo(Set& set, const char* why) {
+    if (set.retiring) {
+      Log().info << "live paths: path let go set=" << set.id << " path_gen=" << set.retiring->gen << " (" << why << ")";
+      DropPath(*set.retiring);
+      set.retiring.reset();
+    }
+  }
+
   /** Why a set cannot start a migration or standby add now (nullopt: it can). */
   std::optional<LivePathFailure> CannotMigrate(const Set& set, const bool standby_only) const {
     if (set.phase != Phase::Ready) {
       return Fail(LivePathErr::NotReady, "live paths: no live set");
     }
-    if (set.candidate || set.retiring || set.migration || set.reaching) {
+    if (set.candidate || AwaitsRetiring(set) || set.migration || set.reaching) {
       return Fail(LivePathErr::InProgress, "live paths: a migration is in progress");
     }
     if (standby_only && set.standby) {
@@ -1089,6 +1108,7 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
   /** The migration and its candidate (gen + 1); `control` when the reach opened it already, else opened here. */
   void StartCandidate(Set& set, const pp::amp::LinkHandle link, const mesh::PeerLinkKind kind, LivePathDone done,
                       const bool standby_only, Channel control) {
+    LetRetiringGo(set, "silent, and this end moves on");
     if (set.standby && link == set.standby->link) {
       DropPath(*set.standby); // fresh channels on that link replace the warm ones
       set.standby.reset();
@@ -1389,12 +1409,16 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
     if (message.media_epoch != target->options.media_epoch) {
       return reject("media_epoch");
     }
-    if (target->retiring || (target->migration && !target->migration->initiator)) {
+    if ((target->migration && !target->migration->initiator) || busy_for_test.load(std::memory_order_relaxed)) {
       return reject("busy");
     }
     if (!TakesNumber(*target, gen, standby_only)) {
       return reject(kRefusedNumber);
     }
+    // The number says that the peer is not on the path retiring here: from there it would have asked for this end's own
+    // number, refused above. Nor is it retiring at the peer (CannotMigrate). After a reconnect the peer has no path to
+    // release, and this end would refuse its next move until the path's abandon time.
+    LetRetiringGo(*target, "the peer moves on");
     // Fresh channels on a link this set already holds a path on: the peer has let the old ones go, and their close is
     // still on the way (Amp keeps no order across a link's channels): the new ones replace them, rather than being
     // refused for a path the peer no longer has.
@@ -1655,7 +1679,7 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
    */
   void MaybeAutoUpgrade(Set& set, const int64_t now) {
     if (!set.auto_upgrade || set.options.relay_only || set.active.kind != mesh::PeerLinkKind::Relayed ||
-        set.migration || set.candidate || set.retiring || set.reaching ||
+        set.migration || set.candidate || AwaitsRetiring(set) || set.reaching ||
         (set.next_auto_upgrade && now < *set.next_auto_upgrade) || set.peer_id.empty()) {
       return;
     }
@@ -2220,6 +2244,10 @@ void LivePaths::SetIgnorePathRequestsForTest(const bool ignore) {
 
 void LivePaths::SetTakesOnlyNextNumberForTest(const bool only_next) {
   impl_->takes_only_next_number_for_test.store(only_next, std::memory_order_relaxed);
+}
+
+void LivePaths::SetBusyForTest(const bool busy) {
+  impl_->busy_for_test.store(busy, std::memory_order_relaxed);
 }
 
 void LivePaths::SetSilencedKindForTest(const mesh::PeerLinkKind kind) {

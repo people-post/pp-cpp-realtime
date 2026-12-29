@@ -31,8 +31,8 @@
 +2260 A report progress Live
 +2260 A status Live phase=InCall
 +2260 B sending
-+4260 A frames B:50
-+4260 A person account:peer stream=3369783730 sender=- heard
-+4260 A stopped sending
-+4260 B frames A:54
-+4260 B stopped sending
++32260 A frames B:750
++32260 A person account:peer stream=3369783730 sender=- heard
++32260 A stopped sending
++32260 B frames A:754
++32260 B stopped sending

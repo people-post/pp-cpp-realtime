@@ -205,7 +205,7 @@ TEST_F(PairTraceTest, TxOnlyEscalatesOntoACircuit) {
   OnCallsOwner([&] { bridge_->EscalateTxOnlyForTest(kCall); });
   ASSERT_TRUE(sim_.AdvanceUntil([&] { return LiveOn(LiveLinkKind::Relayed); }, 10'000)) << sim_.Trace().Text();
   b_send_.Start();
-  sim_.Advance(2'000);
+  sim_.Advance(30'000); // no upgrade punch: the direct link it left is up, and is the one that failed (K016)
   Finish("pair_tx_only_escalation");
 }
 
@@ -269,8 +269,8 @@ TEST_F(PairTraceTest, TheStandbysAsksRunOut) {
 
 TEST_F(PairTraceTest, AReanchorOntoARelayedLink) {
   // k4: the direct link goes before any standby (no other link associated): Reconnecting; the offerer re-anchors and
-  // reaches the peer over a circuit; the call moves there and is live. The upgrade is not armed after a re-anchor onto
-  // a relayed link (CURRENT_STATE's open item, pinned as it is): the direct link comes back and nothing punches.
+  // reaches the peer over a circuit; the call moves there and is live. The upgrade punches start over from there (K016):
+  // the direct link comes back, and the call moves onto it.
   net_.Connect("A", "B", SimLinkSpec{30, 0, 0}, SimPathKind::Relayed);
   ConnectAndTalk();
   sim_.Advance(1'000);
