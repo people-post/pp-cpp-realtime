@@ -46,6 +46,7 @@
 
 #include <algorithm>
 #include <tuple>
+#include <limits>
 #include <memory>
 #include <set>
 #include <string>
@@ -2168,7 +2169,177 @@ protected:
     auto row = sessions_->FindParticipant(call_id, identity);
     return row && row->has_value() ? (*row)->state : CallParticipantState::Invited;
   }
+
+  void PutRow(const std::string& call_id, const std::string& who, const CallParticipantState state,
+              const std::string& brought_by = {}) {
+    CallParticipant row;
+    row.call_id = call_id;
+    row.identity = who;
+    row.state = state;
+    row.brought_by = brought_by;
+    ASSERT_TRUE(sessions_->UpsertParticipant(row));
+  }
+
+  /** `from` leaves, and says it sent that at `sent_at_ms`. */
+  void ReceiveLeave(const std::string& call_id, const std::string& from, const int64_t sent_at_ms) {
+    auto detail = CallControlCodec::EncodeLeave({call_id, from});
+    ASSERT_TRUE(detail);
+    InboundCallControl msg = ControlFrom(CallControlType::CallLeave, *detail, from);
+    msg.sent_at_ms = sent_at_ms;
+    ASSERT_TRUE(OnCallsOwner([&] { return csm_->ApplyInboundControl(msg); }));
+  }
+
+  /** `from` says that it has its seat on the call's relay, and (`sent_at_ms`) when it said so: none, now. */
+  void ReceiveAttach(const std::string& call_id, const std::string& from,
+                     const std::optional<int64_t> sent_at_ms = std::nullopt) {
+    CallSfuAttachDetail attach;
+    attach.call_id = call_id;
+    attach.hop_peer_id = "12D3KooWHop";
+    attach.hop_multiaddr = "/ip4/203.0.113.9/udp/4001/adp/2/p2p/12D3KooWHop";
+    attach.publisher_stream_id = 7;
+    auto detail = CallControlCodec::EncodeSfuAttach(attach);
+    ASSERT_TRUE(detail);
+    InboundCallControl msg = ControlFrom(CallControlType::CallSfuAttach, *detail, from);
+    msg.sent_at_ms = sent_at_ms.value_or(msg.sent_at_ms);
+    ASSERT_TRUE(OnCallsOwner([&] { return csm_->ApplyInboundControl(msg); }));
+  }
 };
+
+// MC003 8: whose attach comes is in the call, while their row waits for their answer; it is about nobody else, and it
+// needs no media of the call here (these rows are the store's alone: no call is live on this device).
+TEST_F(CallGuestComposeTest, SomeonesOwnAttachIsTheirJoin) {
+  const std::string call_id = "call:attach-joins";
+  SeedGroupCallWithGuest(call_id);
+  for (const CallParticipantState waiting : {CallParticipantState::Invited, CallParticipantState::Ringing}) {
+    PutRow(call_id, "account:bob", waiting);
+    PutRow(call_id, "account:peer", CallParticipantState::Ringing);
+    ReceiveAttach(call_id, "account:bob");
+    EXPECT_EQ(StateOf(call_id, "account:bob"), CallParticipantState::Joined) << CallParticipantStateToString(waiting);
+    EXPECT_EQ(StateOf(call_id, "account:peer"), CallParticipantState::Ringing) << "about its sender alone";
+  }
+}
+
+TEST_F(CallGuestComposeTest, AnAttachBringsBackNobodyWhoIsOut) {
+  const std::string call_id = "call:attach-out";
+  SeedGroupCallWithGuest(call_id);
+  for (const CallParticipantState out : {CallParticipantState::Left, CallParticipantState::Declined,
+                                         CallParticipantState::Missed, CallParticipantState::Removed}) {
+    PutRow(call_id, "account:bob", out);
+    ReceiveAttach(call_id, "account:bob");
+    EXPECT_EQ(StateOf(call_id, "account:bob"), out);
+  }
+}
+
+// Whom the key gate refuses stays out, as by their accept.
+TEST_F(CallGuestComposeTest, AnAttachFromWhoMayNotHoldTheKeyLetsNobodyIn) {
+  const std::string call_id = "call:attach-refused";
+  SeedGroupCallWithGuest(call_id);
+  ASSERT_TRUE(ReceiveRemove(call_id, "account:erin", "account:peer"));
+  ReceiveAttach(call_id, "account:erin");
+  EXPECT_EQ(StateOf(call_id, "account:erin"), CallParticipantState::Removed) << "a guest taken out";
+
+  ReceiveAttach(call_id, "account:mallory");
+  auto row = sessions_->FindParticipant(call_id, "account:mallory");
+  ASSERT_TRUE(row);
+  EXPECT_FALSE(row->has_value()) << "nobody asked them in";
+
+  PutRow(call_id, "account:gus", CallParticipantState::Ringing);
+  ReceiveAttach(call_id, "account:gus");
+  EXPECT_EQ(StateOf(call_id, "account:gus"), CallParticipantState::Ringing) << "not in the group, and nobody's guest";
+  PutRow(call_id, "account:gus", CallParticipantState::Ringing, "account:bob");
+  ReceiveAttach(call_id, "account:gus");
+  EXPECT_EQ(StateOf(call_id, "account:gus"), CallParticipantState::Joined) << "Bob's guest";
+}
+
+TEST_F(CallGuestComposeTest, AnAttachMovesNobodyInACallThisDeviceIsNotIn) {
+  const std::string call_id = "call:attach-not-in";
+  SeedGroupCallWithGuest(call_id);
+  PutRow(call_id, "account:bob", CallParticipantState::Ringing);
+  PutRow(call_id, local_identity_, CallParticipantState::Ringing);
+  ReceiveAttach(call_id, "account:bob");
+  EXPECT_EQ(StateOf(call_id, "account:bob"), CallParticipantState::Ringing) << "still ringing here";
+}
+
+TEST_F(CallGuestComposeTest, AnAttachMovesNobodyOnceTheCallHasEnded) {
+  const std::string call_id = "call:attach-ended";
+  SeedGroupCallWithGuest(call_id);
+  PutRow(call_id, "account:bob", CallParticipantState::Ringing);
+  auto session = sessions_->LoadSession(call_id);
+  ASSERT_TRUE(session && session->has_value());
+  CallSession ended = **session;
+  ended.state = CallSessionState::Ended;
+  ASSERT_TRUE(sessions_->UpsertSession(ended));
+  ReceiveAttach(call_id, "account:bob");
+  EXPECT_EQ(StateOf(call_id, "account:bob"), CallParticipantState::Ringing) << "the call is over";
+}
+
+// An attach sent no later than its sender's last leave is of an earlier stay. Both times are the sender's own word, so
+// each odd one is tried: at worst their row stays as it is and waits for their answer.
+TEST_F(CallGuestComposeTest, AnAttachSentBeforeItsSendersLastLeaveMovesNobody) {
+  constexpr int64_t kMost = std::numeric_limits<int64_t>::max();
+  constexpr int64_t kLeast = std::numeric_limits<int64_t>::min();
+  struct Case {
+    const char* what;
+    int64_t leave;
+    int64_t attach;
+    CallParticipantState then;
+  };
+  const Case cases[] = {
+      {"sent before the leave", 2'000, 1'999, CallParticipantState::Ringing},
+      {"sent with it", 2'000, 2'000, CallParticipantState::Ringing},
+      {"sent after it", 2'000, 2'001, CallParticipantState::Joined},
+      {"an attach that says no time", 2'000, 0, CallParticipantState::Ringing},
+      {"an attach at the least", 2'000, kLeast, CallParticipantState::Ringing},
+      {"an attach at the most", 2'000, kMost, CallParticipantState::Joined},
+      {"a leave that says no time", 0, 2'000, CallParticipantState::Ringing},
+      {"neither says one", 0, 0, CallParticipantState::Ringing},
+      {"a leave at the least", kLeast, 2'000, CallParticipantState::Ringing},
+      {"a leave at the most", kMost, 2'000, CallParticipantState::Ringing},
+      {"both at the most", kMost, kMost, CallParticipantState::Ringing},
+  };
+  int n = 0;
+  for (const Case& c : cases) {
+    const std::string call_id = "call:attach-earlier-" + std::to_string(n++);
+    SeedGroupCallWithGuest(call_id);
+    ReceiveLeave(call_id, "account:bob", c.leave);
+    ASSERT_EQ(StateOf(call_id, "account:bob"), CallParticipantState::Left) << c.what;
+    PutRow(call_id, "account:bob", CallParticipantState::Ringing);
+    PutRow(call_id, "account:peer", CallParticipantState::Ringing);
+    ReceiveAttach(call_id, "account:bob", c.attach);
+    EXPECT_EQ(StateOf(call_id, "account:bob"), c.then) << c.what;
+    ReceiveAttach(call_id, "account:peer", 1);
+    EXPECT_EQ(StateOf(call_id, "account:peer"), CallParticipantState::Joined) << c.what << ": who never left";
+  }
+}
+
+// The last leave counts, also when an earlier one comes after it.
+TEST_F(CallGuestComposeTest, AnEarlierLeaveThatComesLateChangesNoTime) {
+  const std::string call_id = "call:attach-two-leaves";
+  SeedGroupCallWithGuest(call_id);
+  ReceiveLeave(call_id, "account:bob", 3'000);
+  PutRow(call_id, "account:bob", CallParticipantState::Joined);
+  ReceiveLeave(call_id, "account:bob", 1'000);
+  PutRow(call_id, "account:bob", CallParticipantState::Ringing);
+  ReceiveAttach(call_id, "account:bob", 2'000);
+  EXPECT_EQ(StateOf(call_id, "account:bob"), CallParticipantState::Ringing);
+  ReceiveAttach(call_id, "account:bob", 3'001);
+  EXPECT_EQ(StateOf(call_id, "account:bob"), CallParticipantState::Joined);
+}
+
+// Who has no row in the call has nothing to leave: their leave writes none and keeps no time, so once they are asked in
+// even an attach they sent before it is their join.
+TEST_F(CallGuestComposeTest, ALeaveFromSomeoneOutsideTheCallKeepsNothing) {
+  const std::string call_id = "call:leave-from-outside";
+  SeedGroupCallWithGuest(call_id);
+  ReceiveLeave(call_id, "account:gus", 5'000);
+  auto row = sessions_->FindParticipant(call_id, "account:gus");
+  ASSERT_TRUE(row);
+  EXPECT_FALSE(row->has_value());
+
+  PutRow(call_id, "account:gus", CallParticipantState::Ringing, "account:bob");
+  ReceiveAttach(call_id, "account:gus", 1'000);
+  EXPECT_EQ(StateOf(call_id, "account:gus"), CallParticipantState::Joined);
+}
 
 // V062 3: a plain member's call_remove is refused; the owner's takes the guest out (her leave: the key rotates).
 TEST_F(CallGuestComposeTest, TheOwnerRemovesAGuestAPlainMemberCannot) {

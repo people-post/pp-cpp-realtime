@@ -109,6 +109,7 @@ symptoms 1–2: a device behind catches up at the next group copy, change or cal
 - [x] A device's own ring still waiting outlasts the coordinator's Left (MC003 1, amended).
 - [x] Asking back in when as many of the others cannot be opened as can.
 - [x] An answer that did not come to who rang is asked for and comes again (MC003 7).
+- [x] A person's own attach is their join (MC003 8).
 - [ ] Later: a device that asks for the current key, and the group's version in the roster.
 
 **Wire:** none. **Size:** M.
