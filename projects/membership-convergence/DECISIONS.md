@@ -181,10 +181,10 @@ theirs; a decline about anyone is taken from anyone.
    - **Bounds:** once for each person and stay, since the row moves once. No ask, no counter, no timer, no new wire. 6
      keeps its once per gap, and 7 its four. An older version sends this attach already: only the device that takes it
      needs the rule.
-   - **What is left:** a device that gets neither a roster naming the others nor an attach from any of them. The owner's
-     attach alone does not tell it who is in.
+   - **What is left:** someone of whom a device gets neither a roster that names them joined nor an attach of their own.
+     It does not know that they are in, and does not hear them. The owner's attach alone does not tell it who is in.
 
-   Shown by the test bed: a call in which no roster ever reaches one device, and seeded drops that lose attaches too.
+   Shown by the test bed: a call in which no roster ever reaches one device, and one attach that brings the rosters back.
 
 **Rationale:** One writer per fact removes the class of bug, not one path of it. The coordinator's rotation is the
 only "gone" that also cuts the person off, so it is the only one that can be everyone's without leaving them half in.

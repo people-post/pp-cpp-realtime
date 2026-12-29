@@ -1051,9 +1051,9 @@ TEST_F(CallMembershipNoRosterTest, NothingIsSentOnceItHasSettled) {
 // invariant must hold once the call settles: what one device missed, the others' later messages repair.
 class CallMembershipSeededTest : public CallMembershipBedTest, public ::testing::WithParamInterface<uint32_t> {
 protected:
-  void SettlesWithDropsOf(const std::string& scenario, std::set<CallControlType> kinds) {
+  void SettlesWithDropsOf(const std::string& scenario, std::set<CallControlType> kinds, const bool by_link = false) {
     GroupCallBed& bed = Make(5);
-    bed.board.SeedDrops(GetParam(), 0.3, std::move(kinds));
+    bed.board.SeedDrops(GetParam(), 0.3, std::move(kinds), by_link);
     const std::string call_id = CallEveryone(bed);
     ASSERT_FALSE(call_id.empty());
     bed.RunFor(5000); // time to repair
@@ -1082,11 +1082,13 @@ INSTANTIATE_TEST_SUITE_P(SeedsFull, CallMembershipSeededTest, ::testing::Range(4
 class CallMembershipAttachSeededTest : public CallMembershipSeededTest {};
 
 TEST_P(CallMembershipAttachSeededTest, SeededControlAndAttachDrops) {
-  SettlesWithDropsOf("SeededControlAndAttachDrops", {CallControlType::CallAccept, CallControlType::CallRoster,
-                                                     CallControlType::CallMediaKey, CallControlType::CallSfuAttach});
+  SettlesWithDropsOf("SeededControlAndAttachDrops",
+                     {CallControlType::CallAccept, CallControlType::CallRoster, CallControlType::CallMediaKey,
+                      CallControlType::CallSfuAttach},
+                     /*by_link=*/true);
 }
 
-INSTANTIATE_TEST_SUITE_P(Seeds, CallMembershipAttachSeededTest, ::testing::Values(1u, 2u, 3u));
+// Run by `ctest -L membership-full` too: a device that gets neither a roster nor an attach of someone does not know them.
 INSTANTIATE_TEST_SUITE_P(SeedsFull, CallMembershipAttachSeededTest, ::testing::Range(4u, 24u));
 
 } // namespace

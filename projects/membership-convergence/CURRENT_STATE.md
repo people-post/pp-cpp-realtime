@@ -84,7 +84,8 @@ Ordering and checkboxes: [PHASES.md](PHASES.md). Why: [DECISIONS.md](DECISIONS.m
     answer, never got a roster that names devices 2, 3 and 4. It stayed with the caller alone, on its direct path, and
     heard nobody, while the four others agreed and counted it in; it did not settle by itself. Each of the three had sent
     it their own attach, which it now takes as their join. The bed's red for it is gone, and `kKnownReds` is empty. Left:
-    a device that gets neither a roster naming the others nor an attach from any of them.
+    someone of whom a device gets neither a roster nor an attach. With 30 % of the attaches lost too, 9 of 300 seeded
+    calls end so (10 and 11 before this): one device lacks one person and does not hear them.
 
 12. **Known fault: who left before their join stamp was known, and came back** (found 2026-12-28 by a test of
     10). A device that holds someone Left without a join stamp has nothing to compare a roster's stamp with, so no
