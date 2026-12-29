@@ -159,8 +159,8 @@ number of inputs from a fixed seed; in every other build it replays its seeds as
 stays as a seed, named for what it found.
 
 ```sh
-cmake -S . -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=Release -DPP_HEADLESS=ON -DCMAKE_C_COMPILER=clang \
-  -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_FLAGS=-fsanitize=fuzzer-no-link -DCMAKE_CXX_FLAGS=-fsanitize=fuzzer-no-link \
+cmake -S . -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+  -DCMAKE_C_FLAGS=-fsanitize=fuzzer-no-link -DCMAKE_CXX_FLAGS=-fsanitize=fuzzer-no-link \
   -DPP_FUZZ=ON -DPP_SANITIZE=address,undefined
 cmake --build build-fuzz --target pp_fuzz_targets
 ctest --test-dir build-fuzz -L fuzz --output-on-failure
@@ -176,7 +176,7 @@ ctest --test-dir build-fuzz -L fuzz --output-on-failure
 | `pp_realtime_fuzz_live_data_payload` | a message on the data channel, opened (`DecodeLiveDataPayload`) | anyone in the session |
 | `pp_realtime_fuzz_call_control` | the detail of each type of a call's control (`CallControlCodec`) | anyone who may send this device a call's control |
 
-Calls are not in a headless build, nor is their target: leave out `-DPP_HEADLESS=ON` to run it.
+Calls are not in a headless build (`-DPP_HEADLESS=ON`), nor is their target.
 
 ## Checks
 

@@ -443,7 +443,7 @@ jobs:
       - name: Install Linux deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y ccache clang ninja-build
+          sudo apt-get install -y ccache clang ninja-build libx11-dev libxext-dev libxcursor-dev libxinerama-dev libxi-dev libxrandr-dev libxfixes-dev libxrender-dev libxss-dev libgl-dev libdbus-1-dev libssl-dev libpulse-dev libasound2-dev
 
       - name: ccache directory and key
         run: |
@@ -461,11 +461,11 @@ jobs:
             Linux-fuzz-ccache-v1-${{ env.PP_RUNNER_IMAGE }}-${{ hashFiles('CMakeLists.txt', 'cmake/**/*.cmake', '.github/workflows/build.yml') }}-
             Linux-fuzz-ccache-v1-${{ env.PP_RUNNER_IMAGE }}-
 
-      # Headless: no target needs media's devices.
+      # Not headless: calls, and so their target, are left out of a headless build.
       - name: Configure
         run: |
           flags="-fsanitize=fuzzer-no-link"
-          cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=Release -DPP_HEADLESS=ON \
+          cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags" \
             -DPP_FUZZ=ON -DPP_SANITIZE=address,undefined -DPP_COMPILER_CACHE=ON
 
