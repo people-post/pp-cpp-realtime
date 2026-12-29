@@ -117,10 +117,13 @@ counters and fails on hearing is a finding.
 | C20 | C1's, emulated iPhones | In one call: a headset and Bluetooth come and go, the speaker and back, media services reset, inactive and back, the assistant, a phone call over ours, then a's process suspended 3 s (SIGSTOP / SIGCONT): after each both hear each other within I1's budget; the hang-up leaves clean slates |
 | C21 | C3's, each device dropping what comes from the other's NAT until media has flowed 10 s | The call stays on the relay while they are dropped; then it moves onto a direct link make-before-break while media flows: no gap past 250 ms, no frame lost |
 | C22 | C3's, the call on a direct link with the relay as its standby; one goes to another network (its interface down, 0.5 s later another up behind another NAT) | Both paths go, and the two ends lose them in another order (each on another path last: checked, from their logs); the same call goes on: media both ways within 30 s, each hears the other, and the device advertises its new address alone |
+| C25 | Three devices, each behind its own cone NAT, 20 ms per access link; a serving node in the middle; a group call on the relay; one of the invited goes to another network as in C22 | The two others hear each other on, with no gap past 1 s; the one who moved is in the same call again within 30 s, hearing both and heard by both (about 2 s, 2026-12-29) |
+| C26 | C25's; the call's owner is the one who goes | As C25 |
 
 Versions (`VERSIONS` in `lab.py`): C1 with either device older, C7 with the joiner older or the two others older, C9
 with the rejoiner or the one who stayed older, C10 with an answerer or the owner older, C16 with the device that missed
-the add or the one it missed older. C21 with either device older, C22 with the one that moves or the other one older. C11–C15 have no older runs: no released build has the
+the add or the one it missed older. C21 with either device older, C22 with the one that moves or the other one
+older, C25 and C26 with the one that moves or the two others older. C11–C15 have no older runs: no released build has the
 live mode, and calls do not use the signal channel. C17 has none either: an older lab node holds no copy of a group's
 list (`epoch`), so its invites carry none and the device behind would not ring. C18–C20 have none: an older node has no
 devices and no emulated phone.
