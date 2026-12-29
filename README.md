@@ -67,9 +67,6 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
-- **v1.5.2**: a 1:1 call that came back over the relay after a lost path goes for a direct link again, three tries each time
-  it lands on a relay (call-path-resilience K016). An end lets its retiring path go for the peer's next move, and after
-  3 s of silence on it for its own. No API change, nothing new on the wire.
 - **v1.5.1**: a group call's caller moves its sound onto the relay, and hears the others there, also when the roster that
   has the third member in arrives before that member's `CallAccept`. No API change, nothing new on the wire.
 - **v1.5.0**: takes pp-cpp-mesh v16.10.1, which lists the machine's network interfaces off the thread that carries the
