@@ -69,8 +69,8 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 - **v1.4.1**: a 1:1 call finds its path again after its two ends lost different ones, as when a device changes networks:
   an end without a path follows its peer's path number, and one refused for its number offers the next of each path it
-  held. It meets a peer of an earlier release too. No API change and no new message. Not covered yet: a phone that leaves
-  Wi-Fi in a call (run in the lab, C22).
+  held. It meets a peer of an earlier release too. No API change and no new message. Not yet run on a phone: in the lab
+  only (C22).
 - **v1.4.0**: takes pp-cpp-amp v9.21.0 and pp-cpp-mesh v16.9.0, which move together (no relay-chosen split in this mesh).
   A link that is let go of stays for a cold window from then, so the last data sent on it, such as a call's end, goes
   out. Labs run one at a time on a machine (`tools/lab/run.sh`). No API or wire change here.
