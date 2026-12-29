@@ -2326,6 +2326,21 @@ TEST_F(CallGuestComposeTest, AnEarlierLeaveThatComesLateChangesNoTime) {
   EXPECT_EQ(StateOf(call_id, "account:bob"), CallParticipantState::Joined);
 }
 
+// Who has no row in the call has nothing to leave: their leave writes none and keeps no time, so once they are asked in
+// even an attach they sent before it is their join.
+TEST_F(CallGuestComposeTest, ALeaveFromSomeoneOutsideTheCallKeepsNothing) {
+  const std::string call_id = "call:leave-from-outside";
+  SeedGroupCallWithGuest(call_id);
+  ReceiveLeave(call_id, "account:gus", 5'000);
+  auto row = sessions_->FindParticipant(call_id, "account:gus");
+  ASSERT_TRUE(row);
+  EXPECT_FALSE(row->has_value());
+
+  PutRow(call_id, "account:gus", CallParticipantState::Ringing, "account:bob");
+  ReceiveAttach(call_id, "account:gus", 1'000);
+  EXPECT_EQ(StateOf(call_id, "account:gus"), CallParticipantState::Joined);
+}
+
 // V062 3: a plain member's call_remove is refused; the owner's takes the guest out (her leave: the key rotates).
 TEST_F(CallGuestComposeTest, TheOwnerRemovesAGuestAPlainMemberCannot) {
   const std::string call_id = "call:guest-remove";

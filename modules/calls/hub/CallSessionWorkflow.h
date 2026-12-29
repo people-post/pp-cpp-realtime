@@ -694,7 +694,8 @@ private:
   bool TakeAttachAsTheirJoin(const std::string& call_id, const std::string& sender, int64_t sent_at_ms);
   /**
    * Per call: when each one who left it says they sent their last leave, by their own clock; a leave that says no time
-   * counts as after all they send. One value for each person of the call, gone when this device's part in it ends.
+   * counts as after all they send. One value for each person of the call, gone when this device's part in it ends: a
+   * leave from anyone who is not Invited, Ringing or Joined here is dropped before it is read (CallControlGate, InCall).
    */
   std::map<std::string, std::map<std::string, int64_t>> left_sent_ms_;
   /** `who` is in the call now: the key's coordinator sends them its key. */
