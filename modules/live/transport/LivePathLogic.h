@@ -56,7 +56,8 @@ inline constexpr int64_t kLivePathRetireAbandonMs = 10000;
 /**
  * How far past the highest path number it ever held a set without a path follows its peer. An end gets one ahead for
  * each move it finished and the other did not; a reconnect window holds six moves that each run out their time
- * (kLivePathReconnectWindowMs / kLivePathMigrateTimeoutMs), and two are to spare.
+ * (kLivePathReconnectWindowMs / kLivePathMigrateTimeoutMs), and two are to spare. Other timers (LivePathTimers) change
+ * how many it holds, not whether the ends can meet: only the end ahead is bounded, and it takes every lower number.
  */
 inline constexpr uint32_t kLivePathNumberAhead = 8;
 
