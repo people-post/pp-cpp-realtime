@@ -971,6 +971,7 @@ private:
     o.set("media_take", LivePathTakeName(state->media_take));
     o.set("media_path", CallMediaPathName(state->media_path));
     o.set("path_kind", state->media_path_kind);
+    o.set("listen", Strings(host_->AdvertisedListenMultiaddrs()));
     o.set("recovery", CallRecoveryName(state->recovery));
     o.set("last_error_key", state->last_error_key);
     o.set("alone_until_ms", state->alone_until_ms); // V053: the last one in a group call waits for the others
