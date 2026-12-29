@@ -705,10 +705,11 @@ def peer_gone_behind_nats(s):
     mend("b")
 
 
-def network_moved_to_a_public_peer(s, direct_after=0, relay_refuses=False):
+def network_moved_to_a_public_peer(s, direct_after=0, relay_refuses=False, cellular=False):
     """C28 — C22, but the other device has a public address, so the direct dial of the reconnect lands. `direct_after`
     (C29, 4 s): the direct way opens only that long after the change, so the relay lands first, and the call then
-    moves onto the direct link with the relay behind it. `relay_refuses` (C33): the relay takes no circuit any more."""
+    moves onto the direct link with the relay behind it. `relay_refuses` (C33): the relay takes no circuit any more.
+    `cellular` (C34): the other network is mobile data."""
     seeds, ips = behind_nats(s, ["a"], "cone", routed=True)
     s.net.host("b", "mid", "11.0.0.50/24")
     s.net.service_routes("b")
@@ -728,7 +729,7 @@ def network_moved_to_a_public_peer(s, direct_after=0, relay_refuses=False):
     sh("ip -n a link set eth0 down")
     time.sleep(NETWORK_GAP_S)
     s.net.attach("a", "mobile0", "mobile", "10.9.0.2/24", "10.9.0.1")
-    a.network(False)
+    a.network(cellular)
     moved = time.monotonic()
     for node in (a, b):
         node.watch()
@@ -765,6 +766,11 @@ def direct_link_opens_late(s):
 def direct_link_opens_last(s):
     """C36 — C33, the direct way opening only 20 s after the change: the dials go on to the end of the window (30 s)."""
     network_moved_to_a_public_peer(s, direct_after=20, relay_refuses=True)
+
+
+def direct_link_opens_last_on_mobile_data(s):
+    """C34 — C36, the other network being mobile data: that pair races its relay at every reach."""
+    network_moved_to_a_public_peer(s, direct_after=20, relay_refuses=True, cellular=True)
 
 
 def tries_for_direct(s, name):
@@ -1396,6 +1402,7 @@ SCENARIOS = {
     "C31": direct_again_past_a_router_that_remembers,
     "C32": direct_again_for_the_called,
     "C33": relay_refuses_the_reconnect,
+    "C34": direct_link_opens_last_on_mobile_data,
     "C36": direct_link_opens_last,
 }
 

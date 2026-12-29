@@ -240,6 +240,7 @@ Without a standby, primary-path loss goes to k4 re-anchor (`Reconnecting…`, re
 | C29: the direct way opens 4 s after the change | 5.2 | 3.7, on a direct link 0.5 to 0.6 s later |
 | C28: the direct dial lands at once | 3.6 to 3.7 | 3.6 to 3.7 |
 | C33: C29, the relay refuses | 5.2 to 5.3 | 5.2 |
+| C36: the relay refuses, the direct way opens 20 s after the change | 22.7 to 22.8 (2 runs) | 22.6 to 22.7 (3 runs) |
 
 About 3 s of each are the old links' loss and the wait for the new network to settle (K012).  
 **Alternatives rejected:** race only at the end that moved (the other end cannot tell a lost network from a moved peer, and is as silent); a shorter dial budget for a reconnect (a slow direct path would be given up too soon, and the wait, though shorter, stays); the pair's standby priority on the raced circuit (above).
