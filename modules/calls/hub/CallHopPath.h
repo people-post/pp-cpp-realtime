@@ -519,6 +519,8 @@ private:
   std::map<std::string, int> same_hop_retries_;
   /** V050: a joined remote this device invited whose CallAccept has not arrived yet. */
   bool AwaitsOwnInviteeAccept(const std::string& call_id, const std::string& local_identity) const;
+  /** The group forms on its planned hop from the CallAccept of someone this device, the owner, invited: not here yet. */
+  bool AwaitsJoinersAcceptForPlan(const std::string& call_id) const;
 
   // --- V067: each participant's liveness (the windows: lib/calls CallParticipantLiveness; the clocks and their tick:
   // live's relay path, which reports what each step finds as the session's events; the words and what the call does
