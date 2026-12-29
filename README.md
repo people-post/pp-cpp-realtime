@@ -67,6 +67,10 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v1.5.0**: takes pp-cpp-mesh v16.10.1, which lists the machine's network interfaces off the thread that carries the
+  sound, so a slow listing no longer holds the sound up (no relay-chosen split in this mesh). While a mesh host runs, the
+  functions of its `Reachability.h` read a listing at most about 5 s old, or the one from the last network change. No API
+  or wire change here.
 - **v1.4.1**: a 1:1 call finds its path again after its two ends lost different ones, as when a device changes networks:
   an end without a path follows its peer's path number, and one refused for its number offers the next of each path it
   held. It meets a peer of an earlier release too. No API change and no new message. Not yet run on a phone: in the lab
