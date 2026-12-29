@@ -187,7 +187,7 @@ Without a standby, primary-path loss goes to k4 re-anchor (`Reconnecting…`, re
 ## K016 — A call back over the relay after a lost path goes for a direct link again
 
 **Date:** 2026-12-29  
-**Status:** Proposed (normative once accepted: [CALLS.md § Call media paths](../../docs/architecture/CALLS.md#call-media-paths-11--call-path-resilience))  
+**Status:** Accepted (Hongwei, 2026-12-29; normative: [CALLS.md § Call media paths](../../docs/architecture/CALLS.md#call-media-paths-11--call-path-resilience))  
 **Decision:**
 - **The upgrade punches start over when a reconnect lands on a relayed link**, as they do after a failover onto the relayed standby: from the offerer, by the pair's policy (a pair with a Mobile end and a relay-only pair do not punch, K013). The TX-only escalation starts none: it left a direct link that carried nothing.
 - **An end lets its retiring path go when the peer asks for a move, or a standby, with the number after its active path's.** That number says that the peer is not on the retiring path. A retiring path that is alive has the number just before the active one's, so a peer that went back onto it asks for the active path's own number: that is refused (`path_gen`) and nothing is let go, until this end has gone back too. A new direct link between the two brings it back at once, since Amp keeps one direct link to a peer and the dead one ends. Nor is the path retiring at the peer: an end asks only with none of its own.
