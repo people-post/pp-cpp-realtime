@@ -319,7 +319,7 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
   mesh::PendingDones<LivePathDone> dones;
   std::atomic<bool> ignore_path_requests_for_test{false};
   std::atomic<bool> takes_only_next_number_for_test{false};
-  std::atomic<bool> busy_while_retiring_for_test{false};
+  std::atomic<bool> busy_for_test{false};
   std::atomic<mesh::PeerLinkKind> silenced_kind_for_test{mesh::PeerLinkKind::Unknown};
   std::atomic<uint64_t> next_id{1};
   pp::amp::AmpGuest::IoTickId tick_id = 0;
@@ -1409,8 +1409,7 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
     if (message.media_epoch != target->options.media_epoch) {
       return reject("media_epoch");
     }
-    if ((target->migration && !target->migration->initiator) ||
-        (target->retiring && busy_while_retiring_for_test.load(std::memory_order_relaxed))) {
+    if ((target->migration && !target->migration->initiator) || busy_for_test.load(std::memory_order_relaxed)) {
       return reject("busy");
     }
     if (!TakesNumber(*target, gen, standby_only)) {
@@ -2247,8 +2246,8 @@ void LivePaths::SetTakesOnlyNextNumberForTest(const bool only_next) {
   impl_->takes_only_next_number_for_test.store(only_next, std::memory_order_relaxed);
 }
 
-void LivePaths::SetBusyWhileRetiringForTest(const bool busy) {
-  impl_->busy_while_retiring_for_test.store(busy, std::memory_order_relaxed);
+void LivePaths::SetBusyForTest(const bool busy) {
+  impl_->busy_for_test.store(busy, std::memory_order_relaxed);
 }
 
 void LivePaths::SetSilencedKindForTest(const mesh::PeerLinkKind kind) {

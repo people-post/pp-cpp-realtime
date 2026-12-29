@@ -354,8 +354,8 @@ public:
   void SetIgnorePathRequestsForTest(bool ignore);
   /** Without a path, still take the next number only, as a release before this rule does. */
   void SetTakesOnlyNextNumberForTest(bool only_next);
-  /** Refuse the peer's moves (`busy`) while a path retires here, as a release before v1.5.1 does. */
-  void SetBusyWhileRetiringForTest(bool busy);
+  /** Refuse the peer's moves as `busy`, as a release before K016 does while a path retires there. */
+  void SetBusyForTest(bool busy);
   /** Send nothing (media, heartbeats) on paths of `kind`: the path goes quiet while its link stays up. */
   void SetSilencedKindForTest(mesh::PeerLinkKind kind);
   /** Inbound control channels held for their first message. */
