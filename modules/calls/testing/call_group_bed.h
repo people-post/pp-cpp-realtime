@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <iostream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -51,6 +52,8 @@ struct Envelope {
   std::string sender;
   std::optional<CallControlType> kind;
   std::optional<std::string> group_kind;
+  /** When it was sent, which a message held back keeps. */
+  int64_t sent_at_ms = util::NowUnixMs();
 };
 
 /**
@@ -82,9 +85,16 @@ public:
   /** No rule from now on (what is held stays held until ReleaseHeld). */
   void Clear() { rules_.clear(); }
 
-  /** Drop `share` of the call control of `kinds` (empty: every kind) between any two devices, from `seed`. */
-  void SeedDrops(uint32_t seed, double share, std::set<CallControlType> kinds = {}) {
+  /**
+   * Drop `share` of the call control of `kinds` (empty: every kind) between any two devices, from `seed`. `by_link`: each
+   * kind has draws of its own from each device to each other, so a seed replays where messages of different devices
+   * overtake each other (attaches do: each goes when its sender's seat is ready).
+   */
+  void SeedDrops(uint32_t seed, double share, std::set<CallControlType> kinds = {}, bool by_link = false) {
     rng_.seed(seed);
+    seed_ = seed;
+    by_link_ = by_link;
+    link_rngs_.clear();
     seeded_kinds_ = std::move(kinds);
     seeded_share_ = share;
   }
@@ -111,7 +121,7 @@ public:
       return rule.fate;
     }
     if (seeded_share_ > 0 && env.kind && (seeded_kinds_.empty() || seeded_kinds_.count(*env.kind) > 0) &&
-        Draw() < seeded_share_) {
+        SeededDraw(env) < seeded_share_) {
       Note(env, Fate::Drop);
       return Fate::Drop;
     }
@@ -128,7 +138,22 @@ public:
   const std::vector<std::string>& Log() const { return log_; }
 
 private:
-  double Draw() { return std::uniform_real_distribution<double>(0.0, 1.0)(rng_); }
+  double Draw() { return Draw(rng_); }
+  static double Draw(std::mt19937& rng) { return std::uniform_real_distribution<double>(0.0, 1.0)(rng); }
+
+  double SeededDraw(const Envelope& env) {
+    if (!by_link_) {
+      return Draw();
+    }
+    const auto link = std::make_tuple(*env.kind, env.from, env.to);
+    auto it = link_rngs_.find(link);
+    if (it == link_rngs_.end()) {
+      std::seed_seq seq{seed_, static_cast<uint32_t>(*env.kind), static_cast<uint32_t>(env.from),
+                        static_cast<uint32_t>(env.to)};
+      it = link_rngs_.emplace(link, std::mt19937(seq)).first;
+    }
+    return Draw(it->second);
+  }
 
   void Note(const Envelope& env, Fate fate) {
     const std::string kind = env.kind ? CallControlTypeToWire(*env.kind) : env.group_kind.value_or("?");
@@ -144,6 +169,9 @@ private:
   std::vector<RuleState> rules_;
   std::map<std::tuple<CallControlType, size_t, size_t>, int> sent_;
   std::mt19937 rng_{0};
+  uint32_t seed_ = 0;
+  bool by_link_ = false;
+  std::map<std::tuple<CallControlType, size_t, size_t>, std::mt19937> link_rngs_;
   std::set<CallControlType> seeded_kinds_;
   double seeded_share_ = 0;
   std::vector<std::string> log_;
@@ -376,6 +404,9 @@ public:
     return n;
   }
 
+  /** Device `i` took a seat on `relay` at some time. */
+  bool EverSeatedOn(size_t i, const std::string& relay) const { return hop_.EverAttached(relays_[i].get(), relay); }
+
   /** Every device's view, with `playing` measured over `window_ms` of the call running. */
   std::vector<DeviceView> Read(const std::string& call_id, int window_ms = 1500) {
     const size_t n = sides_.size();
@@ -418,9 +449,10 @@ public:
   /**
    * The invariants among the devices in the call (`in_call`): (2) one Joined set, and it is the devices in the call;
    * (3) one media epoch; (4) each plays exactly its Joined others; with a group handed in, (1) its devices' copies
-   * agree. Returns one line per break; empty when all hold.
+   * agree. Returns one line per break; empty when all hold. `but_never_told`: a device may lack someone of whom it got no
+   * attach, no answer and no roster that names them joined; those are printed, a line each ("[ not told  ] ...").
    */
-  std::vector<std::string> Check(const std::string& call_id, int window_ms = 1500) {
+  std::vector<std::string> Check(const std::string& call_id, int window_ms = 1500, bool but_never_told = false) {
     const std::vector<DeviceView> views = Read(call_id, window_ms);
     std::set<size_t> in_call;
     for (size_t i = 0; i < views.size(); ++i) {
@@ -431,9 +463,22 @@ public:
     std::vector<std::string> broken;
     for (size_t i : in_call) {
       const DeviceView& v = views[i];
-      if (v.joined != in_call) {
+      std::set<size_t> expected = in_call;
+      if (but_never_told) {
+        std::set<size_t> not_told;
+        for (size_t j : in_call) {
+          if (v.joined.count(j) == 0 && told_.count({i, j}) == 0) {
+            not_told.insert(j);
+            expected.erase(j);
+          }
+        }
+        if (!not_told.empty()) {
+          std::cout << "[ not told  ] device " << i << " lacks " << Names(not_told) << "\n";
+        }
+      }
+      if (v.joined != expected) {
         broken.push_back("(2) device " + std::to_string(i) + " has Joined " + Names(v.joined) + ", the call is " +
-                         Names(in_call));
+                         Names(in_call) + (but_never_told ? ", and it was told of " + Names(expected) : ""));
       }
       if (v.epoch != views[*in_call.begin()].epoch) {
         broken.push_back("(3) device " + std::to_string(i) + " is at epoch " + std::to_string(v.epoch) + ", device " +
@@ -476,7 +521,23 @@ private:
       }
       return;
     }
-    (void)sides_[env.to].Deliver(env.msg, env.sender);
+    NoteTold(env);
+    (void)sides_[env.to].Deliver(env.msg, env.sender, env.sent_at_ms);
+  }
+
+  /** Whom `env` tells its receiver to be in the call: its sender (an attach, an answer), those a roster has joined. */
+  void NoteTold(const Envelope& env) {
+    if (env.kind == CallControlType::CallSfuAttach || env.kind == CallControlType::CallAccept) {
+      told_.insert({env.to, env.from});
+    } else if (env.kind == CallControlType::CallRoster) {
+      if (const auto roster = CallControlCodec::DecodeRoster(env.msg.detail_json)) {
+        for (const CallRosterEntry& row : roster->participants) {
+          if (const auto who = IndexOf(row.identity); who && row.state == CallParticipantState::Joined) {
+            told_.insert({env.to, *who});
+          }
+        }
+      }
+    }
   }
 
   void Route(size_t from, const std::string& peer, const CallControl& msg) {
@@ -533,6 +594,8 @@ private:
   std::mutex wire_mu_;
   std::vector<std::deque<Envelope>> inboxes_;
   std::vector<Envelope> held_;
+  /** Device, and whom it was told to be in the call. */
+  std::set<std::pair<size_t, size_t>> told_;
   BedGroup group_;
 };
 

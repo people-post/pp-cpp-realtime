@@ -123,7 +123,7 @@ private:
                                 const std::string& local_identity);
   Roe<void> HandleInboundDecline(const std::string& detail_json, const std::string& sender_identity);
   Roe<void> HandleInboundLeave(const std::string& detail_json, const std::string& sender_identity,
-                               const std::string& local_identity);
+                               const std::string& local_identity, int64_t sent_at_ms);
   Roe<void> HandleInboundRoster(const std::string& detail_json, const std::string& sender_identity);
   /**
    * A peer's CallMediaKey: its key taken, the workflow moves the call to its epoch. The removed set it carries is taken
@@ -131,7 +131,8 @@ private:
    */
   Roe<void> HandleInboundMediaKey(const std::string& detail_json, const std::string& sender_identity,
                                   const std::string& local_identity);
-  Roe<void> HandleInboundSfuAttach(const std::string& detail_json, const std::string& sender_identity);
+  Roe<void> HandleInboundSfuAttach(const std::string& detail_json, const std::string& sender_identity,
+                                   int64_t sent_at_ms);
   Roe<void> HandleInboundSfuAttachFailed(const std::string& detail_json, const std::string& sender_identity);
   Roe<void> HandleInboundHopRefuse(const std::string& detail_json, const std::string& sender_identity);
   Roe<void> HandleInboundVideoRefresh(const std::string& detail_json, const std::string& sender_identity);

@@ -298,6 +298,8 @@ private:
   void FinishInviteHintAttach(const std::string& call_id, const LiveRelayPath::Take& take, const Roe<void>& ok);
   /** Take the group's relay as recorded (the owner's latest word); false when this call does not take one now. */
   bool TakeGroupRelay(const std::string& call_id);
+  /** The owner's last numbered word, if this device holds one and has no seat nor a take on its way (LS009 change 5). */
+  void TakeRecordedGroupRelay(const std::string& call_id);
   void JoinGroupWithoutHint(const std::string& call_id, size_t n_joined);
   void StayDirectAfterAccept(const std::string& call_id, size_t n_joined);
   // Remote accept steps.

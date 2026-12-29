@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 #include "calls/types/Names.h"
+#include "live/types/MediaRelayStream.h"
 
 namespace pp::calls {
 namespace {
@@ -36,9 +37,7 @@ struct KnownRed {
   bool may_hold = false;
 };
 
-const std::vector<KnownRed> kKnownReds = {
-    {.scenario = "SeededControlDrops 218", .fixed_by = "a step of its own", .may_hold = true},
-};
+const std::vector<KnownRed> kKnownReds = {};
 
 const KnownRed* KnownRedOf(const std::string& scenario) {
   for (const KnownRed& red : kKnownReds) {
@@ -118,6 +117,23 @@ protected:
     auto detail = CallControlCodec::EncodeRoster(roster);
     ASSERT_TRUE(detail);
     bed.Inject(from, to, CallControlType::CallRoster, *detail);
+  }
+
+  /** An attach of `from`'s own to `to`, naming `relay` (`through`: whatever the switchboard's rules say). */
+  static void SendAttach(GroupCallBed& bed, const std::string& call_id, size_t from, size_t to,
+                         const std::string& relay, const std::string& relay_addr, const bool through = false) {
+    CallSfuAttachDetail attach;
+    attach.call_id = call_id;
+    attach.hop_peer_id = relay;
+    attach.hop_multiaddr = relay_addr;
+    attach.publisher_stream_id = live::PublisherStreamIdForIdentity(bed.Id(from));
+    auto detail = CallControlCodec::EncodeSfuAttach(attach);
+    ASSERT_TRUE(detail);
+    if (through) {
+      bed.Redeliver(from, to, CallControlType::CallSfuAttach, *detail);
+    } else {
+      bed.Inject(from, to, CallControlType::CallSfuAttach, *detail);
+    }
   }
 
   /** A roster from `from` to `to` that lists everyone Joined, nobody with a join stamp. */
@@ -950,32 +966,162 @@ INSTANTIATE_TEST_SUITE_P(Lost, CallMembershipLostAnswerTest, ::testing::Values(0
 // Every later message in turn: run by `ctest -L membership-full`, left out of CI.
 INSTANTIATE_TEST_SUITE_P(LostFull, CallMembershipLostAnswerTest, ::testing::Range(3, 80));
 
-// Seeded drops (MC006): a share of the call's accepts, rosters and keys lost between devices, replayed by seed. Every
-// invariant must hold once the call settles: what one device missed, the others' later messages repair.
-class CallMembershipSeededTest : public CallMembershipBedTest, public ::testing::WithParamInterface<uint32_t> {};
+// --- Every roster naming the others lost (MC003 8) ---------------------------------------------------------------------
 
-TEST_P(CallMembershipSeededTest, SeededControlDrops) {
+/** Device 1 answers first, and no roster ever reaches it: what tells it who is in is each one's own attach. */
+class CallMembershipNoRosterTest : public CallMembershipBedTest {
+protected:
+  static int Signals(const GroupCallBed& bed) {
+    int n = 0;
+    for (const CallControlType kind :
+         {CallControlType::CallRoster, CallControlType::CallAccept, CallControlType::CallSfuAttach}) {
+      for (size_t from = 0; from < bed.Size(); ++from) {
+        for (size_t to = 0; to < bed.Size(); ++to) {
+          n += bed.board.Sent(kind, from, to);
+        }
+      }
+    }
+    return n;
+  }
+};
+
+TEST_F(CallMembershipNoRosterTest, TheCallSettles) {
   GroupCallBed& bed = Make(5);
-  bed.board.SeedDrops(GetParam(), 0.3,
-                      {CallControlType::CallAccept, CallControlType::CallRoster, CallControlType::CallMediaKey});
+  bed.board.Add({.kind = CallControlType::CallRoster, .to = 1});
   const std::string call_id = CallEveryone(bed);
   ASSERT_FALSE(call_id.empty());
-  bed.RunFor(5000); // time to repair
-  std::vector<std::string> broken = bed.Check(call_id);
-  if (!broken.empty()) {
-    broken.push_back("seed " + std::to_string(GetParam()) + ", dropped:");
-    for (const std::string& line : bed.board.Log()) {
-      broken.push_back("  " + line);
-    }
-  }
-  ExpectHolds("SeededControlDrops " + std::to_string(GetParam()), broken);
+  ExpectHolds("NoRosterReachesADevice", bed.Check(call_id));
 }
 
-INSTANTIATE_TEST_SUITE_P(Seeds, CallMembershipSeededTest, ::testing::Values(1u, 2u, 3u));
+// One attach is enough: the roster that goes out when its sender is taken as joined lacks the others, so theirs come
+// back (MC003 6).
+TEST_F(CallMembershipNoRosterTest, OneAttachBringsTheRostersThatNameTheRest) {
+  GroupCallBed& bed = Make(5);
+  bed.board.Add({.kind = CallControlType::CallRoster, .to = 1});
+  for (const size_t from : {2, 3, 4}) {
+    bed.board.Add({.kind = CallControlType::CallSfuAttach, .from = from, .to = 1});
+  }
+  const std::string call_id = CallEveryone(bed);
+  ASSERT_FALSE(call_id.empty());
+  ASSERT_NE(StateOn(bed, 1, call_id, 3), CallParticipantState::Joined) << "it knows of nobody but the caller";
+  bed.board.Clear();
+  const int sent = bed.board.Sent(CallControlType::CallRoster, 1, 4);
+  SendAttach(bed, call_id, /*from=*/3, /*to=*/1, GroupCallBed::kHopPeerId, GroupCallBed::kHopMultiaddr);
+  bed.RunFor(3000);
+  EXPECT_GE(bed.board.Sent(CallControlType::CallRoster, 1, 4), sent + 1) << "to those it does not know are in, too";
+  ExpectHolds("OneAttachBringsTheRostersThatNameTheRest", bed.Check(call_id));
+}
+
+// It says who is in, not where the group is: that is its owner's word, held here by number.
+TEST_F(CallMembershipNoRosterTest, AnAttachNamingAnotherRelayIsNotFollowed) {
+  constexpr char kOther[] = "12D3KooWAnotherRelayThanTheGroupsOne";
+  constexpr char kOtherAddr[] = "/ip4/5.6.7.8/udp/443/adp/2/p2p/12D3KooWAnotherRelayThanTheGroupsOne";
+  GroupCallBed& bed = Make(5);
+  bed.board.Add({.kind = CallControlType::CallRoster, .to = 1});
+  for (const size_t from : {2, 3, 4}) {
+    bed.board.Add({.kind = CallControlType::CallSfuAttach, .from = from, .to = 1});
+  }
+  const std::string call_id = CallEveryone(bed);
+  ASSERT_FALSE(call_id.empty());
+  ASSERT_FALSE(bed.EverSeatedOn(1, GroupCallBed::kHopPeerId)) << "a call of two, by its count";
+  SendAttach(bed, call_id, /*from=*/3, /*to=*/1, kOther, kOtherAddr, /*through=*/true);
+  bed.RunFor(3000);
+  EXPECT_EQ(StateOn(bed, 1, call_id, 3), CallParticipantState::Joined);
+  EXPECT_FALSE(bed.EverSeatedOn(1, kOther));
+  EXPECT_TRUE(bed.EverSeatedOn(1, GroupCallBed::kHopPeerId)) << "the relay its owner named";
+}
+
+// An answer lost as well: what answers a roster that lacks someone (6), what asks for an answer (7) and what takes an
+// attach as a join (8) have all run, and do not feed each other.
+TEST_F(CallMembershipNoRosterTest, NothingIsSentOnceItHasSettled) {
+  GroupCallBed& bed = Make(5);
+  bed.board.Add({.kind = CallControlType::CallRoster, .to = 1});
+  bed.board.Add({.kind = CallControlType::CallAccept, .from = 3, .to = 0, .times = 1});
+  const std::string call_id = CallEveryone(bed);
+  ASSERT_FALSE(call_id.empty());
+  ExpectHolds("NothingIsSentOnceItHasSettled", bed.Check(call_id));
+  EXPECT_GE(bed.board.Sent(CallControlType::CallAccept, 3, 0), 2) << "asked for (7)";
+  const int settled = Signals(bed);
+  bed.RunFor(3000);
+  EXPECT_EQ(Signals(bed) - settled, 0);
+  std::cout << "[ messages  ] " << settled << " rosters, answers and attaches\n";
+}
+
+// Someone attaches, leaves, and is rung again: the attach that comes only now is of the stay that ended, so they ring on
+// here, and may still say no.
+TEST_F(CallMembershipBedTest, AnAttachOfAnEarlierStayIsNoAnswerToANewRing) {
+  GroupCallBed& bed = Make(4);
+  bed.board.Add({.kind = CallControlType::CallSfuAttach, .from = 3, .to = 0, .fate = bed::Switchboard::Fate::Hold});
+  const std::string call_id = CallEveryone(bed);
+  ASSERT_FALSE(call_id.empty());
+  ASSERT_EQ(StateOn(bed, 0, call_id, 3), CallParticipantState::Joined);
+  bed.board.Clear();
+  bed.Side(3).ui->Apply(CallLifecycleEvent::LeaveClicked, call_id);
+  bed.RunUntil([&]() { return StateOn(bed, 0, call_id, 3) == CallParticipantState::Left; }, 5000);
+  ASSERT_EQ(StateOn(bed, 0, call_id, 3), CallParticipantState::Left);
+
+  std::optional<Roe<void>> invited;
+  bed.Side(0).ui->InviteParticipant(call_id, bed.Id(3), [&](Roe<void> done) { invited = std::move(done); });
+  bed.RunUntil([&]() { return invited.has_value() && bed.Side(3).ui->Phase() == CallPhase::Ringing; }, 5000);
+  ASSERT_TRUE(invited && *invited) << (invited ? invited->error().message : "InviteParticipant did not report");
+  const auto rung = StateOn(bed, 0, call_id, 3);
+  ASSERT_TRUE(rung == CallParticipantState::Invited || rung == CallParticipantState::Ringing);
+  bed.ReleaseHeld();
+  bed.RunFor(500);
+  EXPECT_EQ(StateOn(bed, 0, call_id, 3), rung) << "still ringing";
+
+  bed.Side(3).ui->Apply(CallLifecycleEvent::DeclineClicked, call_id);
+  bed.RunUntil([&]() { return StateOn(bed, 0, call_id, 3) == CallParticipantState::Declined; }, 5000);
+  EXPECT_EQ(StateOn(bed, 0, call_id, 3), CallParticipantState::Declined);
+}
+
+// Seeded drops (MC006): a share of the call's accepts, rosters and keys lost between devices, replayed by seed. Every
+// invariant must hold once the call settles: what one device missed, the others' later messages repair.
+class CallMembershipSeededTest : public CallMembershipBedTest, public ::testing::WithParamInterface<uint32_t> {
+protected:
+  void SettlesWithDropsOf(const std::string& scenario, std::set<CallControlType> kinds, const bool by_link = false,
+                          const bool but_never_told = false) {
+    GroupCallBed& bed = Make(5);
+    bed.board.SeedDrops(GetParam(), 0.3, std::move(kinds), by_link);
+    const std::string call_id = CallEveryone(bed);
+    ASSERT_FALSE(call_id.empty());
+    bed.RunFor(5000); // time to repair
+    std::vector<std::string> broken = bed.Check(call_id, 1500, but_never_told);
+    if (!broken.empty()) {
+      broken.push_back("seed " + std::to_string(GetParam()) + ", dropped:");
+      for (const std::string& line : bed.board.Log()) {
+        broken.push_back("  " + line);
+      }
+    }
+    ExpectHolds(scenario + " " + std::to_string(GetParam()), broken);
+  }
+};
+
+TEST_P(CallMembershipSeededTest, SeededControlDrops) {
+  SettlesWithDropsOf("SeededControlDrops",
+                     {CallControlType::CallAccept, CallControlType::CallRoster, CallControlType::CallMediaKey});
+}
+
+// In 218 the first to answer loses every roster that names the others (MC003 8).
+INSTANTIATE_TEST_SUITE_P(Seeds, CallMembershipSeededTest, ::testing::Values(1u, 2u, 3u, 218u));
 // The larger set: run by `ctest -L membership-full`, left out of CI.
 INSTANTIATE_TEST_SUITE_P(SeedsFull, CallMembershipSeededTest, ::testing::Range(4u, 24u));
-// A known red: device 1 loses every roster that names the others.
-INSTANTIATE_TEST_SUITE_P(FaultsFull, CallMembershipSeededTest, ::testing::Values(218u));
+
+/**
+ * The attaches lost too, which tell a device who is in when no roster does. In a few of these a device gets neither of
+ * someone, and does not know them (MC003 8, "What is left"): that alone may be, and everyone it was told of is in.
+ */
+class CallMembershipAttachSeededTest : public CallMembershipSeededTest {};
+
+TEST_P(CallMembershipAttachSeededTest, SeededControlAndAttachDrops) {
+  SettlesWithDropsOf("SeededControlAndAttachDrops",
+                     {CallControlType::CallAccept, CallControlType::CallRoster, CallControlType::CallMediaKey,
+                      CallControlType::CallSfuAttach},
+                     /*by_link=*/true, /*but_never_told=*/true);
+}
+
+// Run by `ctest -L membership-full` too; with -V, `grep -c "not told"` counts the devices that ended without someone.
+INSTANTIATE_TEST_SUITE_P(SeedsFull, CallMembershipAttachSeededTest, ::testing::Range(4u, 304u));
 
 } // namespace
 } // namespace pp::calls

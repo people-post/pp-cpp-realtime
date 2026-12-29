@@ -204,9 +204,12 @@ struct StackSide {
   /** The conversation the stack reads (a group's thread, a person's standing); a test may set its answers. */
   std::shared_ptr<FakeCallConversation> conversation;
 
-  /** Deliver call control to this side as `sender`'s, as the receive path does. */
-  Roe<void> Deliver(const CallControl& control, const std::string& sender) const {
-    return inbound.Deliver(SentBy(ControlFrom(control.type, control.detail_json, control.from), sender));
+  /** Deliver call control to this side as `sender`'s, sent at `sent_at_ms` (none: now), as the receive path does. */
+  Roe<void> Deliver(const CallControl& control, const std::string& sender,
+                    const std::optional<int64_t> sent_at_ms = std::nullopt) const {
+    InboundCallControl received = SentBy(ControlFrom(control.type, control.detail_json, control.from), sender);
+    received.sent_at_ms = sent_at_ms.value_or(received.sent_at_ms);
+    return inbound.Deliver(std::move(received));
   }
 };
 

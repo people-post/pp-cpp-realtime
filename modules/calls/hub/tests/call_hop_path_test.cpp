@@ -1137,6 +1137,51 @@ TEST_F(CallHopPathTest, InboundSfuAttachIgnoredOnOneToOne) {
   EXPECT_FALSE(topo_->IsSoftMigrateInFlight());
 }
 
+// The owner named the group's relay while this device counted a call of two (LS009 change 5): once a third is in, an
+// attach naming another relay is not followed, and one naming the owner's is.
+TEST_F(CallHopPathTest, OnceAThirdIsInTheOwnersRelayIsFollowedAndNoOther) {
+  AppRuntime::Initialize(MediaSessionsManualRuntimeConfig());
+  AppRuntime::InitializeUI();
+  constexpr char kOwners[] = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
+  constexpr char kOther[] = "12D3KooWAnotherRelayThanTheGroupsOne";
+  const std::string call_id = "call:owners-relay-only";
+  SeedJoinedCall(call_id, {"account:A", "account:B"}, 1000);
+  host_->local_identity = "account:B";
+  for (const char* relay : {kOwners, kOther}) {
+    dial_->endpoints[relay] = std::string("/ip4/1.2.3.4/udp/443/adp/2/p2p/") + relay;
+    dial_->force_dialable[relay] = true;
+  }
+  CallGroupRelayDetail notice;
+  notice.call_id = call_id;
+  notice.version = 1;
+  notice.relay = kOwners;
+  notice.relay_multiaddr = dial_->endpoints[kOwners];
+  notice.owner = "account:A";
+  OnCallsOwner([&] { ASSERT_TRUE(topo_->OnInboundGroupRelay(call_id, notice, "account:A")); });
+  EXPECT_EQ(relay_->attach_calls, 0) << "a call of two by its count: recorded";
+
+  SeedJoinedCall(call_id, {"account:A", "account:B", "account:C"}, 1000);
+  const auto attach_naming = [&](const char* relay) {
+    CallSfuAttachDetail attach;
+    attach.call_id = call_id;
+    attach.hop_peer_id = relay;
+    attach.hop_multiaddr = dial_->endpoints[relay];
+    OnCallsOwner([&] { ASSERT_TRUE(topo_->OnInboundSfuAttach(call_id, attach, "account:C")); });
+  };
+  attach_naming(kOther);
+  EXPECT_FALSE(topo_->IsSoftMigrateInFlight());
+  EXPECT_EQ(relay_->attach_calls, 0);
+  attach_naming(kOwners);
+  for (int i = 0; i < 200 && !topo_->IsSfuAttached(); ++i) {
+    AppRuntime::RunUIAndOwnerTasks();
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  EXPECT_EQ(relay_->attach_calls, 1);
+  EXPECT_EQ(relay_->last_attach_hop, kOwners);
+  AppRuntime::Shutdown();
+  AppRuntime::ShutdownUI();
+}
+
 TEST_F(CallHopPathTest, StaleRemoteAcceptIgnoredWhenWaitingOtherCall) {
   // Dogfood: zombie non-Ended session still in ListActiveSessions while guest WaitForAttach
   // on a new call — must not SoftMigrate / ScheduleStartDirectMedia for the old call_id.

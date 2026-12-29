@@ -929,6 +929,7 @@ void CallHopPath::OnJoinedCountObserved(const std::string& call_id, size_t n_joi
             // Do not LeaveCall here — attach-wait / inviter eject paths handle failure.
           } else {
             FlushNextTake();
+            TakeRecordedGroupRelay(call_id); // named while this device still counted a call of two
             if (!path_.Seated()) {
               reports_.Emit(hop_report::InboxSyncWanted{call_id_});
             }
@@ -1024,6 +1025,10 @@ void CallHopPath::WaitForGroupRelay(const std::string& call_id) {
     n_joined = *joined;
   }
   JoinGroupWithoutHint(call_id, n_joined); // the attach wait, and the path waiting for the relay
+  TakeRecordedGroupRelay(call_id);
+}
+
+void CallHopPath::TakeRecordedGroupRelay(const std::string& call_id) {
   const std::string owner = GroupOwnerOf(call_id);
   if (group_relay_.version > 0 && !group_relay_.relay.empty() && !owner.empty() && group_relay_.owner == owner &&
       !path_.Seated() && !path_.InFlight()) {

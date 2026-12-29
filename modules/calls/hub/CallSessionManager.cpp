@@ -425,8 +425,8 @@ Roe<void> CallSessionManager::HandleInboundDecline(const std::string& detail_jso
 }
 
 Roe<void> CallSessionManager::HandleInboundLeave(const std::string& detail_json, const std::string& sender_identity,
-                                                 const std::string& local_identity) {
-  return workflow_.HandleInboundLeave(detail_json, sender_identity, local_identity);
+                                                 const std::string& local_identity, const int64_t sent_at_ms) {
+  return workflow_.HandleInboundLeave(detail_json, sender_identity, local_identity, sent_at_ms);
 }
 
 Roe<void> CallSessionManager::HandleInboundMediaKey(const std::string& detail_json, const std::string& sender_identity,
@@ -441,9 +441,9 @@ Roe<void> CallSessionManager::HandleInboundRoster(const std::string& detail_json
   return workflow_.HandleInboundRoster(detail_json, sender_identity);
 }
 
-Roe<void> CallSessionManager::HandleInboundSfuAttach(const std::string& detail_json,
-                                                     const std::string& sender_identity) {
-  return workflow_.HandleInboundSfuAttach(detail_json, sender_identity);
+Roe<void> CallSessionManager::HandleInboundSfuAttach(const std::string& detail_json, const std::string& sender_identity,
+                                                     const int64_t sent_at_ms) {
+  return workflow_.HandleInboundSfuAttach(detail_json, sender_identity, sent_at_ms);
 }
 
 Roe<void> CallSessionManager::HandleInboundSfuAttachFailed(const std::string& detail_json,
@@ -586,13 +586,13 @@ Roe<void> CallSessionManager::ApplyInboundControl(const InboundCallControl& rece
     case CallControlType::CallDecline:
       return HandleInboundDecline(detail_json, sender_identity);
     case CallControlType::CallLeave:
-      return HandleInboundLeave(detail_json, sender_identity, *local);
+      return HandleInboundLeave(detail_json, sender_identity, *local, received.sent_at_ms);
     case CallControlType::CallRoster:
       return HandleInboundRoster(detail_json, sender_identity);
     case CallControlType::CallMediaKey:
       return HandleInboundMediaKey(detail_json, sender_identity, *local);
     case CallControlType::CallSfuAttach:
-      return HandleInboundSfuAttach(detail_json, sender_identity);
+      return HandleInboundSfuAttach(detail_json, sender_identity, received.sent_at_ms);
     case CallControlType::CallSfuAttachFailed:
       return HandleInboundSfuAttachFailed(detail_json, sender_identity);
     case CallControlType::CallHopRefuse:
