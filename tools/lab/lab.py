@@ -771,6 +771,78 @@ def two_then_three(s):
     s.results["call_id"] = call_id
 
 
+def group_member_moves(s, mover="c"):
+    """C25 — a group call of three on the relay, each device behind its own cone NAT; one of the invited goes to another
+    network (as C22's: its interface goes down, a moment later another comes up behind another NAT, and the app says
+    so). Its link to the relay goes with the old address. The two others hear each other on, with no gap past 1 s; the
+    one who moved is in the same call again within NETWORK_MOVE_S, hearing both and heard by both."""
+    names = ["a", "b", "c"]
+    seeds, ips = behind_nats(s, names, "cone", routed=True)
+    s.net.bridge("mobile")
+    s.net.router("r4", "mid", "11.0.0.150/24", "mobile", "10.9.0.1/24", "cone")
+    s.net.service_routes("r4")
+    a, b, c = nodes = devices(s, names, seeds)
+    introduce([(n, ips[n.name]) for n in nodes])
+    for node in nodes:
+        node.group("g1", nodes)
+    placed = a.call(b, c, group_id="g1")
+    s.expect("the group call is placed", placed.get("ok"), placed)
+    call_id = placed.get("call_id")
+    until([b, c], lambda st: all(x.get("ringing") for x in st.values()), 20)
+    b.accept()
+    until([a, b], lambda st: all(in_call(x) for x in st.values()), 60)
+    c.accept()
+    three = until(nodes, lambda st: all(in_call(x) and x.get("media_path") == "hop" and len(publishers(x)) >= 2
+                                        for x in st.values()), 60)
+    s.expect("three on the relay", all(in_call(x) and x.get("media_path") == "hop" for x in three.values()), three)
+    if not all(in_call(x) for x in three.values()):
+        return
+    steady(s, nodes, seconds=5, publishers=2)
+    moving = next(n for n in nodes if n.name == mover)
+    others = [n for n in nodes if n is not moving]
+    for node in nodes:
+        node.watch()  # from before the change: what the two who stay miss in it counts
+    sh(f"ip -n {mover} link set eth0 down")
+    time.sleep(NETWORK_GAP_S)
+    s.net.attach(mover, "mobile0", "mobile", "10.9.0.2/24", "10.9.0.1")
+    moving.network()
+    moved = time.monotonic()
+    before = {node.name: stream_rx(node.state()) for node in nodes}
+
+    def hears_two(name, state):
+        since = [rx - before[name].get(stream, 0) for stream, rx in stream_rx(state).items()]
+        return in_call(state) and len([v for v in since if v > FRAMES_PER_SECOND]) >= 2
+
+    back = {}
+    states = {}
+    while time.monotonic() - moved < NETWORK_MOVE_S and len(back) < len(nodes):
+        for node in nodes:
+            states[node.name] = node.state()
+            if node.name not in back and hears_two(node.name, states[node.name]):
+                back[node.name] = round(time.monotonic() - moved, 1)
+        time.sleep(0.1)
+    s.results["back_after_s"] = back
+    for node in nodes:
+        s.expect(f"{node.name}: hears the two others again within {NETWORK_MOVE_S} s", node.name in back,
+                 states[node.name])
+        s.expect(f"{node.name}: the same call", call_row(states[node.name], call_id).get("state") == "Joined",
+                 states[node.name])
+    for node in others:
+        gaps = watch(states[node.name])
+        s.expect(f"{node.name}: no gap past 1000 ms (the two who stayed)", 0 < gaps.get("max_gap_ms", -1) <= 1000, gaps)
+    steady(s, nodes, seconds=5, publishers=2)
+    for node in nodes:
+        node.leave()
+    ended = until(nodes, lambda st: all(x.get("phase") == "Idle" for x in st.values()), 20)
+    for name, state in ended.items():
+        s.expect(f"{name}: idle after leaving", state.get("phase") == "Idle", state)
+
+
+def group_owner_moves(s):
+    """C26 — C25, but the one who moves is the call's owner (the caller), whose word names the group's relay."""
+    group_member_moves(s, mover="a")
+
+
 def owner_dies_with_relay(s):
     """C8 — a group call of three on a relay; the call's owner (the earliest joined: the caller) and that relay die at
     once. The two left lose their seat; past the gone window each probes the owner and the other (S5e 6d), finds the
@@ -1208,6 +1280,8 @@ SCENARIOS = {
     "C21": relayed_call_goes_direct,
     "C22": network_moved,
     "C24": network_moved_at_the_called,
+    "C25": group_member_moves,
+    "C26": group_owner_moves,
     "C30": direct_again_after_a_reconnect,
     "C31": direct_again_past_a_router_that_remembers,
     "C32": direct_again_for_the_called,
@@ -1222,6 +1296,8 @@ VERSIONS = {
     "C16": [{"c": "old"}, {"d": "old"}],
     "C21": [{"a": "old"}, {"b": "old"}],
     "C22": [{"a": "old"}, {"b": "old"}],
+    "C25": [{"c": "old"}, {"a": "old", "b": "old"}],
+    "C26": [{"a": "old"}, {"b": "old", "c": "old"}],
     "C30": [{"a": "old"}, {"b": "old"}],
 }
 
