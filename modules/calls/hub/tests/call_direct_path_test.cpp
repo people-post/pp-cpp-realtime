@@ -1499,6 +1499,31 @@ TEST_F(CallDirectPathTest, AReconnectOntoTheLinkTheCallRidesIsConnected) {
   OnCallsOwner([&] { bridge_->PrepareForTeardown(0); });
 }
 
+// K016: a punch lands but the call does not move onto the link (the peer refused): the next try comes, up to the last.
+TEST_F(CallDirectPathTest, ALandedPunchTheCallDoesNotMoveOntoIsFollowedByTheNextTry) {
+  const std::string call_id = "call:upgrade-refused";
+  SeedActiveCall(call_id);
+  ASSERT_TRUE(keys_->PutEpochKey(call_id, 1, TestMediaKey()));
+  host_->account_to_peer["account:peer"] = "12D3KooWUpgradeRefused";
+  transport_->link_kind = LiveLinkKind::Relayed;
+  circuit_->upgrade_result = true;
+  bridge_->SetDirectUpgradeDelayMsForTest(20);
+  Placed(call_id);
+  host_->live.NotePath(call_id, CallMediaPath::Direct); // the call's pick arms its path (LS009 change 8)
+  OnCallsOwner([&] { return bridge_->ScheduleStartMediaAsOfferer(call_id, "account:peer"); });
+  for (int i = 0; i < 400 && circuit_->upgrade_calls.load() < 3; ++i) {
+    AppRuntime::RunUIAndOwnerTasks();
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  EXPECT_EQ(circuit_->upgrade_calls.load(), 3);
+  for (int i = 0; i < 20; ++i) { // the schedule is used up: no fourth try
+    AppRuntime::RunUIAndOwnerTasks();
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  EXPECT_EQ(circuit_->upgrade_calls.load(), 3);
+  OnCallsOwner([&] { bridge_->PrepareForTeardown(0); });
+}
+
 // k5: a relayed call that used up its direct-upgrade attempts on one network starts them over when
 // the device moves to another (the new NAT may be punchable).
 TEST_F(CallDirectPathTest, NetworkChangeRestartsTheDirectUpgrade) {

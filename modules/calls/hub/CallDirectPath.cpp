@@ -612,7 +612,10 @@ void CallDirectPath::OnDirectUpgradeFire() {
                          if (result) {
                            log().info << "direct upgrade: direct link up call_id=" << pp::logging::LogId(call_id)
                                       << " (the call moves onto it)";
-                           return; // PathMigrated cancels the schedule; a failed migration retries from the transport
+                           // The move cancels the schedule. A peer may refuse it (an older one, while a path it left
+                           // retires), and the link, unused, dies: the next try stands until the call has moved.
+                           (void)pair_.ScheduleUpgrade();
+                           return;
                          }
                          log().info << "direct upgrade miss call_id=" << pp::logging::LogId(call_id)
                                     << " err=" << result.error().message;
