@@ -648,8 +648,8 @@ def network_moved_at_the_called(s):
 
 def direct_again(s, within_s, firewall=True, mover_calls=True, may_stay=False):
     """C22 or C24, and then the call that came back over the relay moves onto a direct link again within `within_s`,
-    make-before-break: no gap past 1 s. A caller of an older build never tries: its call stays on the relay, and lasts.
-    So may one of this build where its tries may all miss (`may_stay`)."""
+    make-before-break: no gap past 1 s. A caller of an older build tries only after a failover of its own: its call may
+    stay on the relay, and lasts. So may one of this build where its tries may all miss (`may_stay`)."""
     a, b, call_id = network_moved(s, mover_calls, firewall, then_hang_up=False)
     caller = "a" if mover_calls else "b"
     for node in (a, b):
