@@ -14,6 +14,15 @@ fi
 lib="$(realpath "${lib}")"
 node="$(realpath "$1")"
 shift
+# One lab at a time on a machine: labs disturb each other's timing (one that ends takes its network namespaces down). The
+# lock is every lab's here, so its path is fixed; `docker run` below holds it (fd 9) until the lab ends.
+lock="${LAB_LOCK:-/tmp/pp-lab.lock}"
+exec 9>>"${lock}"
+if ! flock -n 9; then
+  echo "lab: waiting for the lab running now: $(cat "${lock}.who" 2>/dev/null || echo "(it did not say)")" >&2
+  flock 9
+fi
+echo "pid $$, node ${node}, from ${PWD}, since $(date -u +%Y-%m-%dT%H:%M:%SZ)" >"${lock}.who"
 mounts=(-v "${node}:/lab/bin/node:ro")
 args=(--node /lab/bin/node)
 if [ "${1:-}" = "--old-node" ]; then
