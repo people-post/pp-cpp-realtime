@@ -107,7 +107,8 @@ verified (a member could make a stranger look like a member).
 
 **Date:** 2026-12-12
 **Status:** Accepted (Hongwei, 2026-12-12); amended 2026-12-13 (Hongwei): a person's own frames are their join (5);
-amended 2026-12-24 (Hongwei): the coordinator's Left leaves alone a device's own ring still waiting (1).
+amended 2026-12-24 (Hongwei): the coordinator's Left leaves alone a device's own ring still waiting (1); 7 added
+2026-12-28.
 Amends V067 7 (a roster that no longer lists someone as joined) and V053 (rejoin stamps).
 
 **Context:** F7, F8, F10. Every device sends its whole call roster after any change, and its view of others overwrites
@@ -147,6 +148,21 @@ theirs; a decline about anyone is taken from anyone.
    Found by the test bed (a seeded run where two members could not hear each other at all). Only a device that is in the
    call answers (2026-12-25): of one who is not, the other takes its own row alone, and that may be older than its asking
    to join.
+7. **An answer that did not come is asked for** (2026-12-28). A `CallAccept` goes to who rang alone, and carries what no
+   roster does: the hop report the call's owner picks the relay by (V050), the answer's terms, its reach.
+   - **Who asks:** a device that rang X, once a roster or X's frames tell it that X is in while X's answer has not come.
+     Its roster goes to X, at most four times for one ring. That roster lists X joined without a join stamp, which only
+     an accept brings. It shows X nothing new: everyone rung is sent the rosters after each accept already, answered or
+     not.
+   - **Who answers:** a device still in the call, to the one whose ring it accepted and to nobody else, on a roster of
+     theirs that lists it so. It sends the same bytes again, at most four times for one ring whatever arrives.
+   - **What stays:** no new wire, no timer. V050's rule stands (the owner decides on the accept), and so does 1: the
+     stamp comes from the person's own accept. A roster that overtakes its accept costs a few small messages. 6 and 7 do
+     not feed each other: 7's roster lists everyone its sender has in, and 7's answer is no roster.
+   - **What is left:** both devices need this rule. With an older version at either end, or with every ask or every
+     answer lost, a call that waits for that accept to move onto its relay still does not settle.
+
+   Shown by the test bed: a call with its answers lost, and one answer lost with each later message lost in turn.
 
 **Rationale:** One writer per fact removes the class of bug, not one path of it. The coordinator's rotation is the
 only "gone" that also cuts the person off, so it is the only one that can be everyone's without leaving them half in.

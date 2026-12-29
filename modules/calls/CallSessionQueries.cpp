@@ -92,17 +92,23 @@ Roe<bool> AwaitingExplicitAnswer(const ICallSessionReader& sessions, const std::
   return false;
 }
 
-bool AwaitsOwnInviteeAccept(const ICallSessionReader& sessions, const std::string& call_id,
-                            const std::string& local_identity) {
+std::vector<std::string> JoinedWithoutTheirAccept(const ICallSessionReader& sessions, const std::string& call_id,
+                                                  const std::string& local_identity) {
+  std::vector<std::string> out;
   for (const std::string& identity : JoinedRemoteIdentities(sessions, call_id, local_identity)) {
     auto invite = sessions.LoadPendingInvite(call_id, identity);
     // Inbound CallAccept marks the row "accepted" before the topology sees the join.
     if (invite && invite->has_value() && (*invite)->inviter_identity == local_identity &&
         (*invite)->status == "pending") {
-      return true;
+      out.push_back(identity);
     }
   }
-  return false;
+  return out;
+}
+
+bool AwaitsOwnInviteeAccept(const ICallSessionReader& sessions, const std::string& call_id,
+                            const std::string& local_identity) {
+  return !JoinedWithoutTheirAccept(sessions, call_id, local_identity).empty();
 }
 
 std::string GroupOwner(const ICallSessionReader& sessions, const std::string& call_id) {

@@ -55,7 +55,8 @@ struct Envelope {
 
 /**
  * Decides each call-control message's fate: deliver, drop, or hold until released. Rules match on kind, sender and
- * receiver (unset: any); the first match decides, `times` of them (-1: every one). A seeded rule drops a share of what
+ * receiver (unset: any); the first match decides, `times` of them (-1: every one) from the one `after` so many. A
+ * seeded rule drops a share of what
  * it matches with its own generator, so a seed replays the same drops. Everything it did not deliver is in Log().
  */
 class Switchboard {
@@ -72,9 +73,11 @@ public:
     double share = 1.0;
     /** A group message's kind (a rule with `kind` set matches call control only). */
     std::optional<std::string> group_kind;
+    /** Let this many matches pass before the rule counts one. */
+    int after = 0;
   };
 
-  void Add(Rule rule) { rules_.push_back({rule, 0}); }
+  void Add(Rule rule) { rules_.push_back({std::move(rule), 0, 0}); }
 
   /** No rule from now on (what is held stays held until ReleaseHeld). */
   void Clear() { rules_.clear(); }
@@ -90,10 +93,14 @@ public:
     if (env.kind) {
       ++sent_[{*env.kind, env.from, env.to}];
     }
-    for (auto& [rule, used] : rules_) {
+    for (auto& [rule, used, passed] : rules_) {
       if ((rule.kind && rule.kind != env.kind) || (rule.group_kind && rule.group_kind != env.group_kind) ||
           (rule.from && *rule.from != env.from) || (rule.to && *rule.to != env.to) ||
           (rule.times >= 0 && used >= rule.times)) {
+        continue;
+      }
+      if (passed < rule.after) {
+        ++passed;
         continue;
       }
       if (rule.share < 1.0 && Draw() >= rule.share) {
@@ -129,7 +136,12 @@ private:
                    std::to_string(env.to));
   }
 
-  std::vector<std::pair<Rule, int>> rules_;
+  struct RuleState {
+    Rule rule;
+    int used = 0;
+    int passed = 0;
+  };
+  std::vector<RuleState> rules_;
   std::map<std::tuple<CallControlType, size_t, size_t>, int> sent_;
   std::mt19937 rng_{0};
   std::set<CallControlType> seeded_kinds_;

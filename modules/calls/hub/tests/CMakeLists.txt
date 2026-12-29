@@ -4,7 +4,7 @@
 # (pp_live_testing, live-sessions S2) with their golden traces in live_traces/ (PP_UPDATE_LIVE_TRACES=1 rewrites them).
 pp_realtime_add_folder_tests(pp_calls_hub pp_calls_hub_test
   PRIVATE_DEFINITIONS PP_LIVE_TRACES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/live_traces"
-  # The bed's larger seeded set: run by `ctest -L membership-full`, left out of CI.
-  LABELLED_FILTER "SeedsFull/*"
+  # The bed's larger sets (seeded drops, each message lost in turn): `ctest -L membership-full`, left out of CI.
+  LABELLED_FILTER "SeedsFull/*:LostFull/*:FaultsFull/*"
   LABEL membership-full
   LINK_LIBS pp_core_diagnostics pp_crypto pp_core_base pp_mesh_testing pp_calls_testing pp_live_testing)
