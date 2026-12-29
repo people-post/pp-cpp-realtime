@@ -53,7 +53,10 @@ struct LiveControl {
 /** A repair names at most this many seqs (the media relay's `repair` op takes as many). */
 inline constexpr size_t kLiveRepairMaxSeqs = 64;
 
-/** None when `json` is not a JSON object; a `type` that is no session message decodes as Unknown. */
+/**
+ * None when `json` is not a JSON object, or its epoch is above 32 bits, or a repair's channel above 15; a `type` that is no
+ * session message decodes as Unknown.
+ */
 std::optional<LiveControl> DecodeLiveControl(const std::string& json);
 
 std::string EncodeLiveHello(const std::string& session_id, uint32_t media_epoch, bool offerer);

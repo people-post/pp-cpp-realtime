@@ -1,0 +1,2 @@
+call_roster
+{"call_id":"call:1","media_epoch":4,"participants":[{"identity":"account:guest","state":"joined","audio_muted":true,"video_enabled":true,"on_hold":true,"video_paused":true,"guest":true,"brought_by":"account:ann","joined_at":1700000000123},{"identity":"account:bob","state":"joined","audio_muted":false,"video_enabled":false}],"removals":[{"identity":"account:eve","n":1},{"identity":"account:dan","n":2}]}

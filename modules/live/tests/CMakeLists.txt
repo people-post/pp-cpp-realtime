@@ -8,3 +8,6 @@ pp_realtime_add_folder_tests(
   PRIVATE_DEFINITIONS
     PP_MEDIA_RELAY_SEAT_VECTORS_PATH="${PP_SPECS_VECTORS_DIR}/media_relay_seat_vectors.json"
   LINK_LIBS pp_live_transport)
+pp_realtime_add_fuzz_target(live_control LINK pp_live)
+pp_realtime_add_fuzz_target(live_signal LINK pp_live)
+pp_realtime_add_fuzz_target(live_data_payload LINK pp_live)

@@ -171,6 +171,12 @@ ctest --test-dir build-fuzz -L fuzz --output-on-failure
 | Target | Decodes | Who can send it |
 |--------|---------|-----------------|
 | `pp_realtime_fuzz_live_path_messages` | the live paths' control messages (`DecodeLivePathMessage`) | the other end of a live session |
+| `pp_realtime_fuzz_live_control` | a pair's control channel (`DecodeLiveControl`) | the other end of a 1:1 call |
+| `pp_realtime_fuzz_live_signal` | live's signals on the data channel and the identity key that goes ahead of them (`DecodeLiveSignal`, `DecodeLiveIdentityKey`) | anyone in the session |
+| `pp_realtime_fuzz_live_data_payload` | a message on the data channel, opened (`DecodeLiveDataPayload`) | anyone in the session |
+| `pp_realtime_fuzz_call_control` | the detail of each type of a call's control (`CallControlCodec`) | anyone who may send this device a call's control |
+
+Calls are not in a headless build, nor is their target: leave out `-DPP_HEADLESS=ON` to run it.
 
 ## Checks
 

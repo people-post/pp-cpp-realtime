@@ -1,0 +1,2 @@
+call_sfu_attach_failed
+{"call_id":"call:1","identity":"account:bob","failed_hop_peer_id":"12D3KooWHop","error":"timeout","preferred_hop_peer_ids":["12D3KooWR1"],"report_id":"report-1"}

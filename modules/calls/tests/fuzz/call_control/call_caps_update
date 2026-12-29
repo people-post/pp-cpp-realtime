@@ -1,0 +1,2 @@
+call_caps_update
+{"call_id":"call:1","identity":"account:bob","caps":{"v":1,"media_relay":true,"mobility":"mobile"}}

@@ -1,0 +1,2 @@
+call_accept
+{"call_id":"call:1","identity":"account:bob","audio_muted":true,"video_enabled":true,"listen_multiaddrs":["/ip4/192.0.2.3/tcp/4001/p2p/12D3KooWBob"],"libp2p_peer_id":"12D3KooWBob","caps":{"v":1,"media_relay":true,"mobility":"mobile"},"charge_decision":"take_all","offer_amount_minor":250,"video_allowed":false,"planned_hop_ok":true,"reachable_hops":["12D3KooWHop"],"circuit_parked":["12D3KooWR1"]}

@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace pp::live {
@@ -22,6 +23,7 @@ struct Side {
   std::optional<PunchSignal> sent_offer;
   std::optional<PunchSignal> sent_answer;
   std::vector<std::vector<std::string>> bursts;
+  std::vector<int> windows;
   std::map<std::string, std::vector<std::string>> registered;
   SignalingPunchExchange::DoneFn pending_burst;
   bool carrier_up = true;
@@ -40,8 +42,9 @@ struct Side {
       sent_answer = answer;
       return {};
     };
-    ports.burst = [this](const std::vector<std::string>& addrs, int, SignalingPunchExchange::DoneFn done) {
+    ports.burst = [this](const std::vector<std::string>& addrs, int window_ms, SignalingPunchExchange::DoneFn done) {
       bursts.push_back(addrs);
+      windows.push_back(window_ms);
       pending_burst = std::move(done);
     };
     ports.register_listen = [this](const std::string& key, const std::vector<std::string>& addrs) {
@@ -110,6 +113,31 @@ TEST(SignalingPunchExchangeTest, ABurstAnsweredAfterItsExchangeWentReachesNothin
   initiator(Roe<void>(Error("the mesh stopped")));
   answerer(Roe<void>(Error("the mesh stopped")));
   EXPECT_EQ(done, 0) << "the exchange went with its epoch";
+}
+
+TEST(SignalingPunchExchangeTest, AWindowIsAtMostTheLongestBurst) {
+  constexpr int kMax = SignalingPunchExchange::kMaxWindowMs;
+  constexpr int kDefault = SignalingPunchExchange::kDefaultWindowMs;
+  for (const auto& [asked, used] : std::vector<std::pair<int, int>>{
+           {1500, 1500}, {kMax, kMax}, {kMax + 1, kMax}, {2147483647, kMax}, {0, kDefault}, {-1, kDefault}}) {
+    Side a;
+    Side b;
+    b.candidates = {"/ip4/2.2.2.2/tcp/2"};
+    a.Bind();
+    b.Bind();
+    a.exchange.Request("12D3b", {"/ip4/1.1.1.1/tcp/1"}, [](Roe<void>) {});
+    ASSERT_TRUE(a.sent_offer);
+    PunchSignal offer = *a.sent_offer;
+    offer.window_ms = asked;
+    ASSERT_TRUE(b.exchange.OnOffer(offer, "account:a"));
+    EXPECT_EQ(b.windows, std::vector<int>{used}) << "an offer asking " << asked;
+    EXPECT_EQ(b.sent_answer->window_ms, used) << "the answer to an offer asking " << asked;
+
+    PunchSignal answer = *b.sent_answer;
+    answer.window_ms = asked;
+    ASSERT_TRUE(a.exchange.OnAnswer(answer));
+    EXPECT_EQ(a.windows, std::vector<int>{used}) << "an answer asking " << asked;
+  }
 }
 
 // Answering sends our candidates and bursts from our IP — not for a peer the address-disclosure audience leaves out.

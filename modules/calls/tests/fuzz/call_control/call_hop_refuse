@@ -1,0 +1,2 @@
+call_hop_refuse
+{"call_id":"call:1","identity":"account:bob","reason":"no_shared_hop","message":"No way to reach the call","in_reply_to":"report-1"}

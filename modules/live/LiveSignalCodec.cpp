@@ -165,17 +165,19 @@ Roe<LiveInBandBody> DecodeBody(const LiveSignalKind kind, const std::span<const 
   switch (kind) {
     case LiveSignalKind::SeatNotice: {
       LiveSeatNotice s;
-      ok = r.Str8(s.relay_peer_id) && r.Str8(s.relay_addr) && r.U32(s.stream_id);
+      ok = r.Str8(s.relay_peer_id) && r.Str8(s.relay_addr) && s.relay_addr.size() <= kLiveSignalAddrMax &&
+           r.U32(s.stream_id);
       signal = s;
       break;
     }
     case LiveSignalKind::SeatTrouble: {
       LiveSeatTrouble s;
       uint8_t n = 0;
-      ok = r.Str8(s.relay_peer_id) && r.Str8(s.error) && r.U8(n) && n <= kLiveSignalAddrsMax;
+      ok = r.Str8(s.relay_peer_id) && r.Str8(s.error) && s.error.size() <= kLiveSignalErrorMax && r.U8(n) &&
+           n <= kLiveSignalAddrsMax;
       for (uint8_t i = 0; ok && i < n; ++i) {
         std::string addr;
-        ok = r.Str8(addr);
+        ok = r.Str8(addr) && addr.size() <= kLiveSignalAddrMax;
         s.reachable.push_back(std::move(addr));
       }
       ok = ok && r.Str8(s.report_id);
@@ -324,7 +326,7 @@ Roe<LiveSignalRead> DecodeLiveSignal(const std::span<const uint8_t> message) {
   LiveSignalRead read;
   uint16_t body_size = 0;
   if (!r.U8(kind) || kind < kFirstSignedKind || kind > kLastSignedKind || !r.U32(read.signal.number) ||
-      !r.Str8(read.signal.to) || !r.U16(body_size) || body_size != r.Left()) {
+      !r.Str8(read.signal.to) || !r.U16(body_size) || body_size > kLiveSignalBodyMax || body_size != r.Left()) {
     return Error("live signal: a malformed header");
   }
   auto signal = DecodeBody(static_cast<LiveSignalKind>(kind), message.subspan(r.Pos(), body_size));

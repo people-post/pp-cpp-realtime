@@ -1,0 +1,2 @@
+call_summary
+{"call_id":"call:1","media_mode":"video","outcome":"completed","duration_ms":61000,"talk_started_at":1700000000123,"group":true,"started":true}

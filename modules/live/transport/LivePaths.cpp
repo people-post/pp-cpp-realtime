@@ -590,7 +590,7 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
     const std::string json(body.begin(), body.end());
     const auto message = DecodeLivePathMessage(json);
     if (!message) {
-      return; // not a JSON object: nobody's message
+      return; // none this build can read: nobody's message
     }
     Locked lock(*this);
     if (auto held = placeholders.find(token); held != placeholders.end()) {
