@@ -321,6 +321,7 @@ public:
                                const std::string& local_identity);
   /** `sender_identity`: the lane's verified sender — joined, and in a call we are in, it gets our relay grant. */
   Roe<void> HandleInboundRoster(const std::string& detail_json, const std::string& sender_identity);
+  /** The sender has its seat on the call's relay: its own word that it is in (MC003 8), then the media's to follow. */
   Roe<void> HandleInboundSfuAttach(const std::string& detail_json, const std::string& sender_identity);
   /** LS009 change 5: the group's owner named the group's relay by number (`call_group_relay`). */
   Roe<void> HandleInboundGroupRelay(const std::string& detail_json, const std::string& sender_identity);
@@ -681,6 +682,14 @@ private:
   void TakeKey(const std::string& call_id, const CallKeyOffer& offer, std::set<std::string> without);
   /** The session moves to the key at `epoch`, stored already, and the call's media installs it. */
   void MoveToKey(const std::string& call_id, uint32_t epoch, const std::string& key_id, CallMediaKeyOrigin origin);
+  /** Someone is in by a sign of their own that is no accept (MC003 5, 8): their row becomes Joined, our roster goes out. */
+  void TakeAsJoined(CallParticipant row);
+  /**
+   * MC003 8: `sender`'s own `CallSfuAttach` came: they have a seat on the call's relay, so they are in. Their row alone,
+   * and only while it is Invited or Ringing, this device is in the call and they may hold its key (as their accept). True:
+   * the row moved.
+   */
+  bool TakeAttachAsTheirJoin(const std::string& call_id, const std::string& sender);
   /** `who` is in the call now: the key's coordinator sends them its key. */
   void NoteJoined(const std::string& call_id, const std::string& who, const std::string& local_identity);
   /** NoteJoined for everyone joined now who was not in `joined_before` (a roster just applied). */

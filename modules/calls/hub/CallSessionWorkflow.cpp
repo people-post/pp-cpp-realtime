@@ -2590,20 +2590,42 @@ void CallSessionWorkflow::NotePublisherHeard(const std::string& call_id, const s
   }
   log().info << "taken as joined: their frames open under the call's key call_id=" << pp::logging::LogId(call_id)
              << " who=" << pp::logging::LogId(identity) << " was=" << CallParticipantStateToString((*row)->state);
-  CallParticipant joined = **row;
-  joined.state = CallParticipantState::Joined;
-  (void)WriteParticipant(joined);
-  if (auto self =
-          host_.wire.local_account_identity ? host_.wire.local_account_identity() : Roe<std::string>(Error(""))) {
-    NoteJoined(call_id, identity, *self);
-  }
+  TakeAsJoined(**row);
+}
+
+void CallSessionWorkflow::TakeAsJoined(CallParticipant row) {
+  row.state = CallParticipantState::Joined;
+  (void)WriteParticipant(row);
   // As their accept would: our roster goes out, so the others who missed it learn it too.
   if (auto local =
           host_.wire.local_account_identity ? host_.wire.local_account_identity() : Roe<std::string>(Error(""));
       local) {
-    outbox_.Emit(workflow_event::RosterAfterRemoteAccept{call_id, identity, *local, followup_epoch_});
+    NoteJoined(row.call_id, row.identity, *local);
+    outbox_.Emit(workflow_event::RosterAfterRemoteAccept{row.call_id, row.identity, *local, followup_epoch_});
   }
   reports_.Emit(workflow_report::Changed{});
+}
+
+bool CallSessionWorkflow::TakeAttachAsTheirJoin(const std::string& call_id, const std::string& sender) {
+  auto local =
+      host_.wire.local_account_identity ? host_.wire.local_account_identity() : Roe<std::string>(std::string());
+  if (!local || !call_queries::SenderIsJoined(sessions_, call_id, *local)) {
+    return false; // not in the call here: whoever is in is learned when this device joins
+  }
+  auto row = sessions_.FindParticipant(call_id, sender);
+  if (!row || !row->has_value() ||
+      ((*row)->state != CallParticipantState::Invited && (*row)->state != CallParticipantState::Ringing)) {
+    return false;
+  }
+  if (!MayHoldCallKey(call_id, sender, KeyHandout::ToTheirRow)) {
+    log().info << "CallSfuAttach: its sender may not hold the call's key, not taken as joined call_id="
+               << pp::logging::LogId(call_id) << " from=" << pp::logging::LogId(sender);
+    return false; // as their accept would be refused; a call that has ended too
+  }
+  log().info << "taken as joined: they have a seat on the call's relay call_id=" << pp::logging::LogId(call_id)
+             << " who=" << pp::logging::LogId(sender) << " was=" << CallParticipantStateToString((*row)->state);
+  TakeAsJoined(**row);
+  return true;
 }
 
 Roe<void> CallSessionWorkflow::ParticipantGone(const std::string& call_id, const std::string& identity,
@@ -2857,7 +2879,12 @@ Roe<void> CallSessionWorkflow::HandleInboundSfuAttach(const std::string& detail_
   if (!attach) {
     return attach.error();
   }
+  // MC003 8, before the media counts who is in: the row is the call's, whether or not its media is made here yet.
+  const bool joined_by_it = TakeAttachAsTheirJoin(attach->call_id, sender_identity);
   if (CallMedia* call = call_media_.Media(attach->call_id)) {
+    if (auto joined = sessions_.CountJoined(attach->call_id); joined_by_it && joined) {
+      call->OnJoinedCountObserved(*joined); // as after a roster: a call of two leaves its direct path at three
+    }
     (void)call->OnInboundSfuAttach(*attach, sender_identity);
   }
   reports_.Emit(workflow_report::Changed{});

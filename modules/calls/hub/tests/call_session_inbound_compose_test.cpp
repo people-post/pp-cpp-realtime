@@ -2168,7 +2168,94 @@ protected:
     auto row = sessions_->FindParticipant(call_id, identity);
     return row && row->has_value() ? (*row)->state : CallParticipantState::Invited;
   }
+
+  void PutRow(const std::string& call_id, const std::string& who, const CallParticipantState state,
+              const std::string& brought_by = {}) {
+    CallParticipant row;
+    row.call_id = call_id;
+    row.identity = who;
+    row.state = state;
+    row.brought_by = brought_by;
+    ASSERT_TRUE(sessions_->UpsertParticipant(row));
+  }
+
+  /** `from` says that it has its seat on the call's relay. */
+  void ReceiveAttach(const std::string& call_id, const std::string& from) {
+    CallSfuAttachDetail attach;
+    attach.call_id = call_id;
+    attach.hop_peer_id = "12D3KooWHop";
+    attach.hop_multiaddr = "/ip4/203.0.113.9/udp/4001/adp/2/p2p/12D3KooWHop";
+    attach.publisher_stream_id = 7;
+    auto detail = CallControlCodec::EncodeSfuAttach(attach);
+    ASSERT_TRUE(detail);
+    const InboundCallControl msg = ControlFrom(CallControlType::CallSfuAttach, *detail, from);
+    ASSERT_TRUE(OnCallsOwner([&] { return csm_->ApplyInboundControl(msg); }));
+  }
 };
+
+// MC003 8: whose attach comes is in the call, while their row waits for their answer; it is about nobody else, and it
+// needs no media of the call here (these rows are the store's alone: no call is live on this device).
+TEST_F(CallGuestComposeTest, SomeonesOwnAttachIsTheirJoin) {
+  const std::string call_id = "call:attach-joins";
+  SeedGroupCallWithGuest(call_id);
+  for (const CallParticipantState waiting : {CallParticipantState::Invited, CallParticipantState::Ringing}) {
+    PutRow(call_id, "account:bob", waiting);
+    PutRow(call_id, "account:peer", CallParticipantState::Ringing);
+    ReceiveAttach(call_id, "account:bob");
+    EXPECT_EQ(StateOf(call_id, "account:bob"), CallParticipantState::Joined) << CallParticipantStateToString(waiting);
+    EXPECT_EQ(StateOf(call_id, "account:peer"), CallParticipantState::Ringing) << "about its sender alone";
+  }
+}
+
+TEST_F(CallGuestComposeTest, AnAttachBringsBackNobodyWhoIsOut) {
+  const std::string call_id = "call:attach-out";
+  SeedGroupCallWithGuest(call_id);
+  for (const CallParticipantState out : {CallParticipantState::Left, CallParticipantState::Declined,
+                                         CallParticipantState::Missed, CallParticipantState::Removed}) {
+    PutRow(call_id, "account:bob", out);
+    ReceiveAttach(call_id, "account:bob");
+    EXPECT_EQ(StateOf(call_id, "account:bob"), out);
+  }
+}
+
+// Whom the key gate refuses stays out, as by their accept.
+TEST_F(CallGuestComposeTest, AnAttachFromWhoMayNotHoldTheKeyLetsNobodyIn) {
+  const std::string call_id = "call:attach-refused";
+  SeedGroupCallWithGuest(call_id);
+  ASSERT_TRUE(ReceiveRemove(call_id, "account:erin", "account:peer"));
+  ReceiveAttach(call_id, "account:erin");
+  EXPECT_EQ(StateOf(call_id, "account:erin"), CallParticipantState::Removed) << "a guest taken out";
+
+  ReceiveAttach(call_id, "account:mallory");
+  auto row = sessions_->FindParticipant(call_id, "account:mallory");
+  ASSERT_TRUE(row);
+  EXPECT_FALSE(row->has_value()) << "nobody asked them in";
+
+  PutRow(call_id, "account:gus", CallParticipantState::Ringing);
+  ReceiveAttach(call_id, "account:gus");
+  EXPECT_EQ(StateOf(call_id, "account:gus"), CallParticipantState::Ringing) << "not in the group, and nobody's guest";
+  PutRow(call_id, "account:gus", CallParticipantState::Ringing, "account:bob");
+  ReceiveAttach(call_id, "account:gus");
+  EXPECT_EQ(StateOf(call_id, "account:gus"), CallParticipantState::Joined) << "Bob's guest";
+}
+
+TEST_F(CallGuestComposeTest, AnAttachMovesNobodyInACallThisDeviceIsNotIn) {
+  const std::string call_id = "call:attach-not-in";
+  SeedGroupCallWithGuest(call_id);
+  PutRow(call_id, "account:bob", CallParticipantState::Ringing);
+  PutRow(call_id, local_identity_, CallParticipantState::Ringing);
+  ReceiveAttach(call_id, "account:bob");
+  EXPECT_EQ(StateOf(call_id, "account:bob"), CallParticipantState::Ringing) << "still ringing here";
+
+  PutRow(call_id, local_identity_, CallParticipantState::Joined);
+  auto session = sessions_->LoadSession(call_id);
+  ASSERT_TRUE(session && session->has_value());
+  CallSession ended = **session;
+  ended.state = CallSessionState::Ended;
+  ASSERT_TRUE(sessions_->UpsertSession(ended));
+  ReceiveAttach(call_id, "account:bob");
+  EXPECT_EQ(StateOf(call_id, "account:bob"), CallParticipantState::Ringing) << "the call is over";
+}
 
 // V062 3: a plain member's call_remove is refused; the owner's takes the guest out (her leave: the key rotates).
 TEST_F(CallGuestComposeTest, TheOwnerRemovesAGuestAPlainMemberCannot) {

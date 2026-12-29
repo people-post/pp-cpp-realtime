@@ -376,6 +376,9 @@ public:
     return n;
   }
 
+  /** Device `i` took a seat on `relay` at some time. */
+  bool EverSeatedOn(size_t i, const std::string& relay) const { return hop_.EverAttached(relays_[i].get(), relay); }
+
   /** Every device's view, with `playing` measured over `window_ms` of the call running. */
   std::vector<DeviceView> Read(const std::string& call_id, int window_ms = 1500) {
     const size_t n = sides_.size();

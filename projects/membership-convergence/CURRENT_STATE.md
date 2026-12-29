@@ -79,12 +79,12 @@ Ordering and checkboxes: [PHASES.md](PHASES.md). Why: [DECISIONS.md](DECISIONS.m
     joiner's answer, so it asks for the ones it lacks and they come again. The bed's red for it is gone. Left: an older
     version at either end, and every ask or every answer lost.
 
-11. **Known fault: a device that lost every roster naming the others** (found 2026-12-28, not of 10: no answer was
-    lost). Seed 218 of the bed's seeded drops (30 % of answers, rosters and keys): device 1, the first to answer, never
-    gets a roster that names devices 2, 3 and 4. It stays with the caller alone, on its direct path, and hears nobody,
-    while the four others agree and count it in. It does not settle by itself: the same after 45 s, the drops going on,
-    and by 90 s some of them have taken it as gone.
-    Why MC003 6 does not cover it is not looked into yet. In `kKnownReds`, run with the larger set.
+11. **A device that lost every roster naming the others** (MC003 8, 2026-12-28; found the same day, not of 10: no
+    answer was lost). In seed 218 of the bed's seeded drops (30 % of answers, rosters and keys) device 1, the first to
+    answer, never got a roster that names devices 2, 3 and 4. It stayed with the caller alone, on its direct path, and
+    heard nobody, while the four others agreed and counted it in; it did not settle by itself. Each of the three had sent
+    it their own attach, which it now takes as their join. The bed's red for it is gone, and `kKnownReds` is empty. Left:
+    a device that gets neither a roster naming the others nor an attach from any of them.
 
 12. **Known fault: who left before their join stamp was known, and came back** (found 2026-12-28 by a test of
     10). A device that holds someone Left without a join stamp has nothing to compare a roster's stamp with, so no

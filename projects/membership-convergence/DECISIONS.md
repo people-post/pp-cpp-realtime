@@ -107,8 +107,8 @@ verified (a member could make a stranger look like a member).
 
 **Date:** 2026-12-12
 **Status:** Accepted (Hongwei, 2026-12-12); amended 2026-12-13 (Hongwei): a person's own frames are their join (5);
-amended 2026-12-24 (Hongwei): the coordinator's Left leaves alone a device's own ring still waiting (1); 7 added
-2026-12-28.
+amended 2026-12-24 (Hongwei): the coordinator's Left leaves alone a device's own ring still waiting (1); 7 and 8
+added 2026-12-28.
 Amends V067 7 (a roster that no longer lists someone as joined) and V053 (rejoin stamps).
 
 **Context:** F7, F8, F10. Every device sends its whole call roster after any change, and its view of others overwrites
@@ -120,7 +120,7 @@ theirs; a decline about anyone is taken from anyone.
 
    | A row's move | Taken from |
    |--------------|-----------|
-   | to Joined | the person's own accept or join; their own frames under the call's current key (5); a roster entry with a join stamp newer than the one held (V053, as today) |
+   | to Joined | the person's own accept or join; their own frames under the call's current key (5); their own attach (8); a roster entry with a join stamp newer than the one held (V053, as today) |
    | to Left | the person's own leave; a signed removal (V062 3); the key's coordinator's roster sent with a rotation (V067 7) — whatever this device holds of them except its own ring still waiting: that ring is newer than the join the Left ends (2). Once it is answered or has run out, the coordinator's next roster counts again. A Left from anyone else taken while they still ring here would refuse their own accept that follows. Both found by the test bed (the exception on 2026-12-24) |
    | to Declined | the person's own decline (the sender is the account it names), never over Joined; a roster's word only of a row that is not Joined (how the others learn an invitee's answer), and not of one this device's own ring still waits for: that ring is newer than the answer the roster tells (extended 2026-12-25) |
    | to Missed | this device's own ring; a roster's word as for Declined |
@@ -166,6 +166,25 @@ theirs; a decline about anyone is taken from anyone.
      answer lost (however many a quiet call sent), a call that waits for that accept to move onto its relay still does not settle.
 
    Shown by the test bed: a call with its answers lost, and one answer lost with each later message lost in turn.
+8. **A person's own attach is their join** (2026-12-28). A device sends `CallSfuAttach` once it has its seat on the
+   call's relay, to those it has joined. So one that comes from X says that X is in.
+   - **What it moves:** X's own row and no other, when that row is Invited or Ringing, on a device that is in the call
+     itself, in a call that has not ended, and only if X may hold the call's key, as for X's accept. The row becomes
+     Joined and this device's roster goes out, as when X is heard (5). The row is the call's: it moves whether or not the
+     call's media is made on this device yet. Of a row that is Joined an attach says nothing new. From anyone who is
+     Left, Declined, Missed or Removed it is dropped, as before.
+   - **The relay:** the count is looked at as when a roster lists X, so a call of two leaves its direct path at three.
+     Which relay the group is on stays its owner's word: a device that holds that word (LS009 change 5) takes the relay
+     it names, also when it came while this device still counted two, and does not follow an attach that names another.
+   - **Why 5 and 6 do not cover it:** a device that never learned of the others stays on its direct path, so it hears no
+     frames from the relay (5). Its only roster went out before the others were in, so nobody saw it lack them (6).
+   - **Bounds:** once for each person and stay, since the row moves once. No ask, no counter, no timer, no new wire. 6
+     keeps its once per gap, and 7 its four. An older version sends this attach already: only the device that takes it
+     needs the rule.
+   - **What is left:** a device that gets neither a roster naming the others nor an attach from any of them. The owner's
+     attach alone does not tell it who is in.
+
+   Shown by the test bed: a call in which no roster ever reaches one device, and seeded drops that lose attaches too.
 
 **Rationale:** One writer per fact removes the class of bug, not one path of it. The coordinator's rotation is the
 only "gone" that also cuts the person off, so it is the only one that can be everyone's without leaving them half in.
