@@ -616,6 +616,89 @@ def network_moved_at_the_called(s):
     network_moved(s, mover_calls=False)
 
 
+def reconnect_counts(s, name, since):
+    """What `name`'s log says of its reconnect after its last `since` line: the bridges it asked relays for."""
+    with open(os.path.join(s.out, f"{s.name}-{name}.log"), errors="replace") as log:
+        lines = log.read().splitlines()
+    starts = [i for i, line in enumerate(lines) if since in line]
+    tail = lines[starts[-1]:] if starts else []
+    end = next((i for i, line in enumerate(tail) if " gone set=" in line), len(tail))
+    return {"reaches": sum("reach reanchor" in line for line in tail[:end]),
+            "bridges_asked": sum("EnsureViaCircuit try" in line for line in tail[:end])}
+
+
+def peer_gone_behind_nats(s):
+    """C27 — C22's call, but the other device loses its network for good: the caller reconnects for the whole window and
+    then the call ends. What that costs a relay: the bridges the caller asked for in the window (`results`)."""
+    seeds, ips = behind_nats(s, ["a", "b"], "cone", routed=True)
+    a, b = devices(s, ["a", "b"], seeds)
+    introduce([(a, ips["a"]), (b, ips["b"])])
+    call_id, _ = place_and_answer(s, a, b, timeout=60)
+    first = until([a, b], lambda st: all(x.get("path_kind") in DIRECT for x in st.values()), MOVE_S, step=0.5)
+    s.expect("the call is on a direct link", all(x.get("path_kind") in DIRECT for x in first.values()), first)
+    steady(s, [a, b], seconds=5)
+    cut("b")
+    ended = until([a], lambda st: call_row(st["a"], call_id).get("state") == "Ended", 60, step=0.5)
+    s.expect("a: the call ended", call_row(ended["a"], call_id).get("state") == "Ended", ended["a"])
+    s.results["window"] = reconnect_counts(s, "a", "reconnecting (window")
+    mend("b")
+
+
+def network_moved_to_a_public_peer(s, direct_after=0):
+    """C28 — C22, but the other device has a public address, so the direct dial of the reconnect lands. `direct_after`
+    (C29, 4 s): the direct way opens only that long after the change, so the relay lands first, and the call then
+    moves onto the direct link with the relay behind it."""
+    seeds, ips = behind_nats(s, ["a"], "cone", routed=True)
+    s.net.host("b", "mid", "11.0.0.50/24")
+    s.net.service_routes("b")
+    s.net.bridge("mobile")
+    s.net.router("r3", "mid", "11.0.0.150/24", "mobile", "10.9.0.1/24", "cone")
+    s.net.service_routes("r3")
+    a, b = devices(s, ["a", "b"], seeds)
+    introduce([(a, ips["a"]), (b, "11.0.0.50")])
+    call_id, _ = place_and_answer(s, a, b, timeout=60)
+    first = until([a, b], lambda st: all(x.get("path_kind") in DIRECT for x in st.values()), MOVE_S, step=0.5)
+    s.expect("the call is on a direct link", all(x.get("path_kind") in DIRECT for x in first.values()), first)
+    steady(s, [a, b], seconds=7)  # past the standby's first wait (K003: 5 s)
+    if direct_after:
+        drop_udp_from("b", "11.0.0.150")
+    sh("ip -n a link set eth0 down")
+    time.sleep(NETWORK_GAP_S)
+    s.net.attach("a", "mobile0", "mobile", "10.9.0.2/24", "10.9.0.1")
+    a.network(False)
+    moved = time.monotonic()
+    for node in (a, b):
+        node.watch()
+    opened = False
+    seen = []
+    states = {}
+    while time.monotonic() - moved < NETWORK_MOVE_S:
+        now = round(time.monotonic() - moved, 1)
+        if direct_after and not opened and now >= direct_after:
+            allow_udp("b")
+            opened = True
+        states = {n.name: n.state() for n in (a, b)}
+        if all(watch(x).get("rx", 0) >= FRAMES_PER_SECOND for x in states.values()):
+            s.results.setdefault("back_after_s", now)
+        kind = states["a"].get("path_kind") if "back_after_s" in s.results else None
+        if kind and (not seen or seen[-1][1] != kind):
+            seen.append((now, kind))
+        if "back_after_s" in s.results and kind in DIRECT and now > s.results["back_after_s"] + 8:
+            break  # past the standby's wait again
+        time.sleep(0.1)
+    s.results["path_kinds"] = seen
+    s.results["reconnect"] = reconnect_counts(s, "a", "reconnecting (window")
+    s.expect("the call is back", "back_after_s" in s.results, states)
+    s.expect("on a direct link in the end", states["a"].get("path_kind") in DIRECT, seen)
+    steady(s, [a, b], seconds=4)
+    hang_up(s, b, a, call_id)
+
+
+def direct_link_opens_late(s):
+    """C29 — C28, the direct way opening 4 s after the change."""
+    network_moved_to_a_public_peer(s, direct_after=4)
+
+
 def link_lost_for_good(s):
     """C5 — a 1:1 call on a LAN; one device loses its network for good. Past the reconnect window (30 s) the call
     ends on the side still online, as dropped, and on the cut-off side too."""
@@ -1129,6 +1212,9 @@ SCENARIOS = {
     "C22": network_moved,
     "C23": network_moved_to_mobile_data,
     "C24": network_moved_at_the_called,
+    "C27": peer_gone_behind_nats,
+    "C28": network_moved_to_a_public_peer,
+    "C29": direct_link_opens_late,
 }
 
 # Run again between versions (CL004): which devices take the older build, each way round.
