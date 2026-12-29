@@ -207,3 +207,38 @@ Without a standby, primary-path loss goes to k4 re-anchor (`Reconnecting…`, re
 **Rationale:** Lab C30 and C32: a call between two home-type NATs, one device moving to another network, comes back over the relay. The first punch brings it onto a direct link about 3 s later, with no gap past 1 s, whichever end moved. Without this it stayed on the relay for the rest of the call.  
 **A limit, not mended here:** the reconnect dials the peer's old addresses for 12 s before the relay carries the call. A NAT that remembers a datagram nobody inside asked for gives the peer's own ones another port as long as the entry lives, and each punch renews it. On Linux with no firewall in front that is 30 s, and up to a clean-up round more (at most 60 s) when the peer dials several addresses: the port given for one is given for the others until the round removes the expired entry. There the tries at 3 and 20 s miss. The third landed in 9 of 10 lab runs, 83 to 88 s after the call was back (C31); in the tenth the old port was still given, and the call stayed on the relay. A router that drops such datagrams, as a home router's firewall does, keeps no entry: there the first try lands (C30, C32).  
 **Alternatives rejected:** keep punching for the whole call (three misses say that this pair's NATs let none through; a network change starts them over); space the punches past the entry's life (every other call would wait longer for its direct link); a `path_release` from the end that reconnected (it has no path to name, and older peers would still answer `busy`).
+
+---
+
+## K017 — Every reconnect races the relay beside the direct dial
+
+**Date:** 2026-12-29  
+**Status:** Proposed (normative once accepted: [CALLS.md § Call media paths](../../docs/architecture/CALLS.md#call-media-paths-11--call-path-resilience))  
+**Decision:**
+- **A re-anchor asks for the circuit together with its direct dial, for every pair** (`MeshReachRequest`, `LivePairReachCase::Reanchor`). K015 did so for a pair with a Mobile end alone. The first connect stays as K015 has it: a pair without one dials first.
+- **The first link up carries the call.** A direct link that lands later takes the call over: the dial that is still out, then K016's punches.
+- **The raced circuit asks as a call's own path, with no standby priority.** It carries the call until a direct link does. A relay that keeps few standbys refuses those first, and a refusal here would bring the dial's 12 s back.
+
+**What it costs a relay:**
+- **Direct dial first:** the circuit is up as well, and becomes the pair's standby at 5 s without another request. One bridge, as without the race, where the pair asks for its standby then.
+- **Circuit first:** one bridge. The relay carries the call from about 0.2 s after the reconnect began until a direct link lands. Without the race it carries nothing while the dial runs, 12 s at most: so the race adds **at most 12 s of relayed call per reconnect**. When no direct link lands, the call ends on the relay either way.
+- **The peer is gone:** two bridge requests in the 30 s window, as without the race.
+- **The relay refuses:** one more request (the reach's own second one). The dial goes on beside it, and the call comes back when it lands, as without the race.
+- A bridge kept as the standby after a race is not counted among the relay's standbys, as one kept from a relayed first connect is not (K003).
+
+**Older peers:** nothing on the wire changes. The end that reconnects races, whatever the other runs; an older end that reconnects dials first, as today. An older answerer that has not noticed the loss may still refuse the first move back onto a direct link (K016), and the next try takes the call there.
+
+**Not covered:** a group call, whose members reconnect to its relay with no direct dial before it.
+
+**Rationale:** a call that lost its path is silent until the next link lands. A device that moves to another Wi-Fi or wired network, behind a NAT its peer's old address does not pass, waited out the dial. Lab, seconds until both hear each other again, four runs each:
+
+| Case | Dial first | Raced |
+|---|---|---|
+| C22: the caller moves, both behind home NATs | 15.8 to 15.9 | 4.0 |
+| C24: the called device moves | 6.7 to 6.8 | 3.9 to 4.1 |
+| C29: the direct way opens 4 s after the change | 5.2 | 3.7, on a direct link 0.5 to 0.6 s later |
+| C28: the direct dial lands at once | 3.6 to 3.7 | 3.6 to 3.7 |
+| C33: C29, the relay refuses | 5.2 to 5.3 | 5.2 |
+
+About 3 s of each are the old links' loss and the wait for the new network to settle (K012).  
+**Alternatives rejected:** race only at the end that moved (the other end cannot tell a lost network from a moved peer, and is as silent); a shorter dial budget for a reconnect (a slow direct path would be given up too soon, and the wait, though shorter, stays); the pair's standby priority on the raced circuit (above).
