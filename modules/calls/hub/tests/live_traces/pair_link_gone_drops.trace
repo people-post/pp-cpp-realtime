@@ -33,6 +33,8 @@
 +8580 A dial peerB timed out
 +13080 A dial peerB timed out
 +18080 A reach peerB punch failed
++22580 A dial peerB timed out
++27080 A dial peerB timed out
 +31080 A dropped call:sim-pair
 +31080 A report changed
 +31080 A report media-error
@@ -40,6 +42,7 @@
 +31080 A report progress Stopped
 +31080 A status None phase=Idle
 +31080 B dropped call:sim-pair
++31580 A dial peerB timed out
 +36080 A frames none
 +36080 A person account:peer stream=3369783730 sender=- heard
 +36080 A stopped sending
