@@ -569,7 +569,12 @@ private:
   /** V070: the caller's ring park renewal. */
   std::chrono::milliseconds ring_park_renew_every_ = kRingParkRenewEvery;
   /** V070 3: the CallAccept details this device sent, newest last (a few calls): the leg carries them again. */
-  std::vector<std::pair<std::string, std::string>> accepts_sent_;
+  struct AcceptSent {
+    std::string call_id;
+    std::string detail;
+    int again = 0; // how often who rang us was sent it again (MC003 7), at most kAcceptRepeatsMax times
+  };
+  std::vector<AcceptSent> accepts_sent_;
   /**
    * K014: byes still waiting for their peer's call_leave, by call and peer → the bye's number. The
    * peer's leave or rejoin settles one: the grace then never ends the peer's next join.
@@ -582,6 +587,15 @@ private:
   std::map<std::pair<std::string, std::string>, std::string> roster_gaps_answered_;
   void AnswerARosterThatLacksSomeone(const CallRosterDetail& roster, const std::string& sender,
                                      const std::string& local);
+  /**
+   * MC003 7: someone this device rang is in the call by the others' word, and their CallAccept has not come: this
+   * device's roster goes to them (it lists them without a join stamp, which only an accept brings). At most
+   * `kAcceptRepeatsMax` times for one ring (call, who → how often).
+   */
+  std::map<std::pair<std::string, std::string>, int> accept_asks_;
+  void AskForAcceptsThatDidNotCome(const std::string& call_id, const std::string& local);
+  /** MC003 7: the roster of who rang us lists us joined with no stamp: our CallAccept never came there, it goes again. */
+  void SendAcceptAgainIfAsked(const CallRosterDetail& roster, const std::string& sender, const std::string& local);
   uint64_t last_peer_bye_ = 0;
   void EndForPeerBye(const workflow_event::PeerByeGraceOver& over);
   /**

@@ -1,6 +1,6 @@
 # Membership convergence — current state
 
-**Updated:** 2026-12-21
+**Updated:** 2026-12-28
 **Phase:** M6, a guest's removal travels with the key (MC007, accepted 2026-12-21): built; the mixed-version lab run
 left. M1–M5 done (M1–M2 released in v0.27.0, M3 in v0.28.0, M4 in v0.31.0). MC001–MC006 accepted (Hongwei,
 2026-12-12).
@@ -73,9 +73,23 @@ Ordering and checkboxes: [PHASES.md](PHASES.md). Why: [DECISIONS.md](DECISIONS.m
    bed's eleven scenarios. Found on the way: the owner's refusal at the hop answered one report, so a joiner that had
    sent a newer one took it as stale and stayed; it is final now. And two devices left out together kept hearing each
    other, so neither noticed; they ask back in now. And a device that left and asked back in at once was refused by
-   whoever rang it back, on the coordinator's word about its earlier stay (MC003 1's amendment). Known red, a step of
-   its own: a call whose answers are all lost on their way to the caller never settles
-   (`CallMembershipLostAnswersTest`, with the larger set).
+   whoever rang it back, on the coordinator's word about its earlier stay (MC003 1's amendment).
+
+10. **An answer lost on its way to the caller** (MC003 7, 2026-12-28). The caller moves a call onto the relay on a
+    joiner's answer, so it asks for the ones it lacks and they come again. The bed's red for it is gone. Left: an older
+    version at either end, and every ask or every answer lost.
+
+11. **Known fault: a device that lost every roster naming the others** (found 2026-12-28, not of 10: no answer was
+    lost). Seed 218 of the bed's seeded drops (30 % of answers, rosters and keys): device 1, the first to answer, never
+    gets a roster that names devices 2, 3 and 4. It stays with the caller alone, on its direct path, and hears nobody,
+    while the four others agree and count it in. It does not settle by itself: the same after 45 s, the drops going on,
+    and by 90 s some of them have taken it as gone.
+    Why MC003 6 does not cover it is not looked into yet. In `kKnownReds`, run with the larger set.
+
+12. **Known fault: who left before their join stamp was known, and came back** (found 2026-12-28 by a test of
+    10). A device that holds someone Left without a join stamp has nothing to compare a roster's stamp with, so no
+    roster brings them back there (V053's rule in `ApplyCallRosterToStore`); who rang them again has them in. It takes
+    an answer that never came before they left. 10 makes it rarer; it is there with and without it.
 
 ## Related
 

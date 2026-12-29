@@ -36,7 +36,10 @@ std::vector<std::string> JoinedRemoteIdentities(const ICallSessionReader& sessio
 /** A participant whose invite was accepted implicitly: the call waits for their explicit answer. */
 Roe<bool> AwaitingExplicitAnswer(const ICallSessionReader& sessions, const std::string& call_id);
 
-/** A joined remote that `local_identity` invited has not accepted yet (its invite still pending). */
+/** The joined remotes that `local_identity` invited and whose accept has not come (their invites still pending). */
+std::vector<std::string> JoinedWithoutTheirAccept(const ICallSessionReader& sessions, const std::string& call_id,
+                                                  const std::string& local_identity);
+/** There is one of them. */
 bool AwaitsOwnInviteeAccept(const ICallSessionReader& sessions, const std::string& call_id,
                             const std::string& local_identity);
 

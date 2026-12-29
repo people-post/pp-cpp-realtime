@@ -37,8 +37,7 @@ struct KnownRed {
 };
 
 const std::vector<KnownRed> kKnownReds = {
-    {.scenario = "ACallWhoseAnswersAreLostSettles", .fixed_by = "a step of its own"},
-    {.scenario = "SeededControlDrops 21", .fixed_by = "the same: the answers' accepts all lost", .may_hold = true},
+    {.scenario = "SeededControlDrops 218", .fixed_by = "a step of its own", .may_hold = true},
 };
 
 const KnownRed* KnownRedOf(const std::string& scenario) {
@@ -119,6 +118,25 @@ protected:
     auto detail = CallControlCodec::EncodeRoster(roster);
     ASSERT_TRUE(detail);
     bed.Inject(from, to, CallControlType::CallRoster, *detail);
+  }
+
+  /** A roster from `from` to `to` that lists everyone Joined, nobody with a join stamp. */
+  static void SendWhoIsIn(GroupCallBed& bed, const std::string& call_id, size_t from, size_t to) {
+    CallRosterDetail roster;
+    roster.call_id = call_id;
+    auto session = bed.Side(from).stack->Sessions()->LoadSession(call_id);
+    ASSERT_TRUE(session && session->has_value());
+    roster.media_epoch = (*session)->media_epoch;
+    for (size_t i = 0; i < bed.Size(); ++i) {
+      CallRosterEntry entry;
+      entry.identity = bed.Id(i);
+      entry.state = CallParticipantState::Joined;
+      roster.participants.push_back(entry);
+    }
+    auto detail = CallControlCodec::EncodeRoster(roster);
+    ASSERT_TRUE(detail);
+    bed.Inject(from, to, CallControlType::CallRoster, *detail);
+    bed.RunFor(200);
   }
 };
 
@@ -560,7 +578,6 @@ TEST_F(CallKeyAuthorityBedTest, TwoDevicesTakeTheirTurnAtOnce) {
   ExpectHolds("TwoDevicesTakeTheirTurnAtOnce", CheckWithKeys(bed, call_id));
 }
 
-/** Known not to hold: run with the larger set (`ctest -L membership-full`), out of CI. */
 // A device leaves, the key moves on, and somebody who is not its coordinator lets the device back in. The relay hands it
 // the coordinator's old pair again before the fresh one: it never goes back to the old key, and ends on the call's.
 TEST_F(CallKeyAuthorityBedTest, AnOldPairAgainAfterALeaveAndARejoin) {
@@ -685,11 +702,11 @@ TEST_F(CallKeyAuthorityBedTest, AKeyAfterALeaveIsNotTaken) {
   EXPECT_FALSE(stored->has_value());
 }
 
-class CallMembershipLostAnswersTest : public CallMembershipBedTest, public ::testing::WithParamInterface<uint32_t> {};
+// --- An answer lost on its way to who rang (MC003 7) --------------------------------------------------------------------
 
-// Three of the four answers lost on their way to the caller, and some of the rosters after them: what is left of the
-// answerers' rosters tells who is in, and the call settles.
-TEST_P(CallMembershipLostAnswersTest, ACallWhoseAnswersAreLostSettles) {
+// Three of the four answers lost on their way to the caller, and some of the rosters after them. The caller moves the
+// call onto the relay on a joiner's answer, so it asks for the ones it lacks, and the call settles.
+TEST_F(CallMembershipBedTest, ACallWhoseAnswersAreLostSettles) {
   GroupCallBed& bed = Make(5);
   const auto drop = [&bed](const CallControlType kind, const size_t from, const size_t to) {
     bed.board.Add({.kind = kind, .from = from, .to = to, .fate = Switchboard::Fate::Drop, .times = 1});
@@ -704,11 +721,234 @@ TEST_P(CallMembershipLostAnswersTest, ACallWhoseAnswersAreLostSettles) {
   drop(CallControlType::CallRoster, 4, 2);
   const std::string call_id = CallEveryone(bed);
   ASSERT_FALSE(call_id.empty());
-  bed.RunFor(5000);
   ExpectHolds("ACallWhoseAnswersAreLostSettles", bed.Check(call_id));
+  for (const size_t who : {2, 3, 4}) {
+    EXPECT_GE(bed.board.Sent(CallControlType::CallAccept, who, 0), 2) << "device " << who << " answered again";
+  }
 }
 
-INSTANTIATE_TEST_SUITE_P(SeedsFull, CallMembershipLostAnswersTest, ::testing::Values(0u));
+TEST_F(CallMembershipBedTest, AnAnswerThatCameIsNotAskedForAgain) {
+  GroupCallBed& bed = Make(4);
+  const std::string call_id = CallEveryone(bed);
+  ASSERT_FALSE(call_id.empty());
+  for (size_t who = 1; who < bed.Size(); ++who) {
+    EXPECT_EQ(bed.board.Sent(CallControlType::CallAccept, who, 0), 1) << "device " << who;
+  }
+}
+
+// Every copy of one device's answer is lost: the caller asks a few times, not for as long as rosters come.
+TEST_F(CallMembershipBedTest, AnAnswerThatNeverComesIsAskedForAFewTimes) {
+  GroupCallBed& bed = Make(4);
+  bed.board.Add({.kind = CallControlType::CallAccept, .from = 2, .to = 0, .fate = Switchboard::Fate::Drop});
+  const std::string call_id = CallEveryone(bed);
+  ASSERT_FALSE(call_id.empty());
+  const auto hear_from_it = [&](const int rosters) {
+    for (int i = 0; i < rosters; ++i) {
+      SendWhoIsIn(bed, call_id, /*from=*/2, /*to=*/0);
+    }
+  };
+  hear_from_it(5);
+  EXPECT_EQ(bed.board.Sent(CallControlType::CallAccept, 2, 0), 1 + 4) << "its own answer, and again a few times";
+  const int asked = bed.board.Sent(CallControlType::CallRoster, 0, 2);
+  hear_from_it(5);
+  EXPECT_EQ(bed.board.Sent(CallControlType::CallRoster, 0, 2), asked) << "asked for no more";
+}
+
+// The few times are one ring's: who left and is rung again has a new answer to give, asked for as the first was.
+TEST_F(CallMembershipBedTest, ANewRingsAnswerIsAskedForAfresh) {
+  GroupCallBed& bed = Make(4);
+  bed.board.Add({.kind = CallControlType::CallAccept, .from = 2, .to = 0, .fate = Switchboard::Fate::Drop});
+  const std::string call_id = CallEveryone(bed);
+  ASSERT_FALSE(call_id.empty());
+  for (int i = 0; i < 5; ++i) {
+    SendWhoIsIn(bed, call_id, /*from=*/2, /*to=*/0);
+  }
+  const auto state = [&](const size_t on, const size_t who) {
+    auto row = bed.Side(on).stack->Sessions()->FindParticipant(call_id, bed.Id(who));
+    return row && row->has_value() ? (*row)->state : CallParticipantState::Missed;
+  };
+  bed.Side(2).ui->Apply(CallLifecycleEvent::LeaveClicked, call_id);
+  bed.RunUntil([&]() { return state(0, 2) == CallParticipantState::Left; }, 5000);
+  ASSERT_EQ(state(0, 2), CallParticipantState::Left);
+  const int before = bed.board.Sent(CallControlType::CallAccept, 2, 0);
+  bed.Side(2).stack->RunOnOwner([&](CallDevice& device) { EXPECT_TRUE(device.Workflow().JoinCall(call_id)); });
+  bed.RunUntil([&]() { return state(2, 2) == CallParticipantState::Joined; }, 10000);
+  ASSERT_EQ(state(2, 2), CallParticipantState::Joined) << "rung again, and in";
+  for (int i = 0; i < 5; ++i) {
+    SendWhoIsIn(bed, call_id, /*from=*/2, /*to=*/0);
+  }
+  EXPECT_GE(bed.board.Sent(CallControlType::CallAccept, 2, 0) - before, 1 + 4);
+}
+
+// A roster that lists a device joined without a stamp asks for its answer: only who rang it is answered, and only while
+// it is in the call (its answer would bring it back in).
+TEST_F(CallMembershipBedTest, OnlyWhoRangADeviceGetsItsAnswerAgain) {
+  GroupCallBed& bed = Make(4);
+  const std::string call_id = CallEveryone(bed);
+  ASSERT_FALSE(call_id.empty());
+  const auto answers = [&bed](const size_t to) { return bed.board.Sent(CallControlType::CallAccept, 2, to); };
+  ASSERT_EQ(answers(0), 1);
+  SendWhoIsIn(bed, call_id, /*from=*/1, /*to=*/2);
+  EXPECT_EQ(answers(1), 0) << "it did not ring this device";
+  EXPECT_EQ(answers(0), 1);
+  SendWhoIsIn(bed, call_id, /*from=*/0, /*to=*/2);
+  EXPECT_EQ(answers(0), 2) << "who rang it, without its answer";
+  bed.Side(2).ui->Apply(CallLifecycleEvent::LeaveClicked, call_id);
+  bed.RunFor(500);
+  SendWhoIsIn(bed, call_id, /*from=*/0, /*to=*/2);
+  EXPECT_EQ(answers(0), 2) << "it has left since";
+}
+
+// A copy of an answer that comes while its sender is in changes nothing: they came in when they first did.
+TEST_F(CallMembershipBedTest, ACopyOfAnAnswerKeepsTheJoinItMade) {
+  GroupCallBed& bed = Make(4);
+  const std::string call_id = CallEveryone(bed);
+  ASSERT_FALSE(call_id.empty());
+  const auto stamps = [&]() {
+    std::vector<std::optional<int64_t>> out;
+    for (size_t on = 0; on < bed.Size(); ++on) {
+      auto row = bed.Side(on).stack->Sessions()->FindParticipant(call_id, bed.Id(2));
+      out.push_back(row && row->has_value() ? (*row)->joined_at : std::nullopt);
+    }
+    return out;
+  };
+  const auto before = stamps();
+  ASSERT_TRUE(before[0]);
+  SendWhoIsIn(bed, call_id, /*from=*/0, /*to=*/2);
+  ASSERT_EQ(bed.board.Sent(CallControlType::CallAccept, 2, 0), 2);
+  bed.RunFor(500);
+  EXPECT_EQ(stamps(), before);
+  ExpectHolds("ACopyOfAnAnswerKeepsTheJoinItMade", bed.Check(call_id));
+}
+
+// By their frames alone too: the roster that goes out when someone is heard asks for the answer that did not come.
+TEST_F(CallMembershipBedTest, SomeoneHeardIsAskedForTheirAnswer) {
+  GroupCallBed& bed = Make(4);
+  bed.board.Add({.kind = CallControlType::CallAccept, .from = 2, .to = 0, .times = 1});
+  bed.board.Add({.kind = CallControlType::CallRoster, .from = 2, .to = 0});
+  const std::string call_id = bed.StartGroupCall(0, {1, 2, 3});
+  ASSERT_FALSE(call_id.empty());
+  ASSERT_TRUE(bed.Accept(2, call_id));
+  bed.RunFor(200);
+  ASSERT_EQ(bed.board.Sent(CallControlType::CallAccept, 2, 0), 1);
+  bed.Side(0).stack->RunOnOwner([&](CallDevice& device) { device.Workflow().NotePublisherHeard(call_id, bed.Id(2)); });
+  bed.RunFor(200);
+  EXPECT_GE(bed.board.Sent(CallControlType::CallAccept, 2, 0), 2);
+}
+
+/** An answer on its way (its first copy: false, one asked for: true) while its sender leaves. */
+class CallMembershipLateAnswerTest : public CallMembershipBedTest, public ::testing::WithParamInterface<bool> {};
+
+// The copy comes after the leave: they stay out, here and on everyone's device, until they are rung again (who has left
+// may not signal in the call: CallSessionManager::SenderMaySend).
+TEST_P(CallMembershipLateAnswerTest, ACopyOfAnAnswerAfterALeaveBringsNobodyBack) {
+  GroupCallBed& bed = Make(4);
+  if (GetParam()) {
+    bed.board.Add({.kind = CallControlType::CallAccept, .from = 2, .to = 0, .times = 1});
+    bed.board.Add({.kind = CallControlType::CallAccept, .from = 2, .to = 0, .fate = Switchboard::Fate::Hold});
+  }
+  const std::string call_id = CallEveryone(bed);
+  ASSERT_FALSE(call_id.empty());
+  if (!GetParam()) {
+    bed.board.Add({.kind = CallControlType::CallAccept, .from = 2, .to = 0, .fate = Switchboard::Fate::Hold});
+    SendWhoIsIn(bed, call_id, /*from=*/0, /*to=*/2);
+  }
+  ASSERT_GE(bed.board.Sent(CallControlType::CallAccept, 2, 0), 2) << "a copy is on its way";
+  const auto out_of_it = [&]() {
+    std::set<size_t> out;
+    for (const size_t on : {0, 1, 3}) {
+      auto row = bed.Side(on).stack->Sessions()->FindParticipant(call_id, bed.Id(2));
+      if (row && row->has_value() && (*row)->state == CallParticipantState::Left) {
+        out.insert(on);
+      }
+    }
+    return out;
+  };
+  bed.Side(2).ui->Apply(CallLifecycleEvent::LeaveClicked, call_id);
+  bed.RunUntil([&]() { return out_of_it().size() == 3; }, 5000);
+  ASSERT_EQ(out_of_it(), (std::set<size_t>{0, 1, 3}));
+  bed.board.Clear();
+  bed.ReleaseHeld();
+  bed.RunFor(1000);
+  EXPECT_EQ(out_of_it(), (std::set<size_t>{0, 1, 3})) << "it left, and nobody rang it since";
+
+  bed.Side(2).stack->RunOnOwner([&](CallDevice& device) { EXPECT_TRUE(device.Workflow().JoinCall(call_id)); });
+  bed.RunUntil([&]() { return out_of_it().count(0) == 0; }, 10000);
+  EXPECT_EQ(out_of_it().count(0), 0u) << "rung again: its new answer brings it back";
+}
+
+INSTANTIATE_TEST_SUITE_P(FirstCopyLost, CallMembershipLateAnswerTest, ::testing::Bool());
+
+// Whatever asks, a device sends its answer again a few times for one ring.
+TEST_F(CallMembershipBedTest, WhoeverKeepsAskingGetsTheAnswerAFewTimes) {
+  GroupCallBed& bed = Make(4);
+  const std::string call_id = CallEveryone(bed);
+  ASSERT_FALSE(call_id.empty());
+  ASSERT_EQ(bed.board.Sent(CallControlType::CallAccept, 2, 0), 1);
+  for (int i = 0; i < 20; ++i) {
+    SendWhoIsIn(bed, call_id, /*from=*/0, /*to=*/2);
+  }
+  EXPECT_EQ(bed.board.Sent(CallControlType::CallAccept, 2, 0), 1 + 4);
+}
+
+/**
+ * One answer lost, and then the message `GetParam()` places later, whatever it is (none: 0): the call settles, and what
+ * asks for the answer (MC003 7) and what answers a roster that lacks someone (MC003 6) do not feed each other.
+ */
+class CallMembershipLostAnswerTest : public CallMembershipBedTest, public ::testing::WithParamInterface<int> {
+protected:
+  static int RostersAndAnswers(const GroupCallBed& bed) {
+    int n = 0;
+    for (size_t from = 0; from < bed.Size(); ++from) {
+      for (size_t to = 0; to < bed.Size(); ++to) {
+        n += bed.board.Sent(CallControlType::CallRoster, from, to) +
+             bed.board.Sent(CallControlType::CallAccept, from, to);
+      }
+    }
+    return n;
+  }
+};
+
+TEST_P(CallMembershipLostAnswerTest, TheCallSettlesInABoundedNumberOfMessages) {
+  GroupCallBed& bed = Make(4);
+  const std::string call_id = bed.StartGroupCall(0, {1, 2, 3});
+  ASSERT_FALSE(call_id.empty());
+  bed.board.Add({.kind = CallControlType::CallAccept, .from = 2, .to = 0, .times = 1});
+  ASSERT_TRUE(bed.Accept(1, call_id));
+  bed.RunFor(300);
+  if (GetParam() > 0) {
+    bed.board.Add({.times = 1, .after = GetParam() - 1}); // counts from device 2's lost answer on
+  }
+  for (const size_t who : {2, 3}) {
+    ASSERT_TRUE(bed.Accept(who, call_id));
+    bed.RunFor(300);
+  }
+  bed.RunUntil(
+      [&]() {
+        for (size_t i = 0; i < bed.Size(); ++i) {
+          if (bed.Side(i).ui->Phase() != CallPhase::InCall) {
+            return false;
+          }
+        }
+        return true;
+      },
+      8000);
+  std::vector<std::string> broken = bed.Check(call_id);
+  const int settled = RostersAndAnswers(bed);
+  bed.RunFor(1500);
+  const int later = RostersAndAnswers(bed);
+  if (!broken.empty()) {
+    broken.insert(broken.end(), bed.board.Log().begin(), bed.board.Log().end());
+  }
+  ExpectHolds("TheCallSettlesInABoundedNumberOfMessages " + std::to_string(GetParam()), broken);
+  EXPECT_LE(settled, 60) << "about 36 when every later message arrives";
+  EXPECT_LE(later - settled, 2) << "settled: the resends of a key at most";
+  std::cout << "[ messages  ] " << settled << " rosters and answers, then " << later - settled << " in 1.5 s\n";
+}
+
+INSTANTIATE_TEST_SUITE_P(Lost, CallMembershipLostAnswerTest, ::testing::Values(0, 1, 2));
+// Every later message in turn: run by `ctest -L membership-full`, left out of CI.
+INSTANTIATE_TEST_SUITE_P(LostFull, CallMembershipLostAnswerTest, ::testing::Range(3, 80));
 
 // Seeded drops (MC006): a share of the call's accepts, rosters and keys lost between devices, replayed by seed. Every
 // invariant must hold once the call settles: what one device missed, the others' later messages repair.
@@ -734,6 +974,8 @@ TEST_P(CallMembershipSeededTest, SeededControlDrops) {
 INSTANTIATE_TEST_SUITE_P(Seeds, CallMembershipSeededTest, ::testing::Values(1u, 2u, 3u));
 // The larger set: run by `ctest -L membership-full`, left out of CI.
 INSTANTIATE_TEST_SUITE_P(SeedsFull, CallMembershipSeededTest, ::testing::Range(4u, 24u));
+// A known red: device 1 loses every roster that names the others.
+INSTANTIATE_TEST_SUITE_P(FaultsFull, CallMembershipSeededTest, ::testing::Values(218u));
 
 } // namespace
 } // namespace pp::calls

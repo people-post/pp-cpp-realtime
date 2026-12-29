@@ -32,6 +32,12 @@ namespace {
 constexpr int kUnreadRosterMaxReads = 5;
 
 /**
+ * How often one ring's missing CallAccept is asked for, and how often it is sent again whatever asks for it (MC003 7):
+ * each ask or answer may be lost as the first was.
+ */
+constexpr int kAcceptRepeatsMax = 4;
+
+/**
  * Whether a call is a group's without reading its people: a group's call, or a live call with more than one peer
  * (read before anyone is removed from it). A 1:1 call needs no count to end: its one peer gone is the end.
  */
@@ -142,6 +148,62 @@ void CallSessionWorkflow::DropFollowUps() {
   ++followup_epoch_;
   pending_peer_byes_.clear();
   roster_gaps_answered_.clear();
+  accept_asks_.clear();
+}
+
+void CallSessionWorkflow::AskForAcceptsThatDidNotCome(const std::string& call_id, const std::string& local) {
+  if (!call_queries::SenderIsJoined(sessions_, call_id, local)) {
+    return;
+  }
+  std::vector<std::string> ask;
+  for (const std::string& who : call_queries::JoinedWithoutTheirAccept(sessions_, call_id, local)) {
+    if (accept_asks_.size() > 256) {
+      accept_asks_.clear(); // calls long over: asking again costs a few messages
+    }
+    if (int& asked = accept_asks_[{call_id, who}]; asked < kAcceptRepeatsMax) {
+      ++asked;
+      ask.push_back(who);
+    }
+  }
+  if (ask.empty()) {
+    return;
+  }
+  auto ours = BuildRoster(call_id);
+  if (!ours) {
+    return;
+  }
+  auto json = CallControlCodec::EncodeRoster(*ours);
+  if (!json) {
+    return;
+  }
+  for (const std::string& who : ask) {
+    log().info << "CallRoster: they are in and their CallAccept has not come, ours goes to them call_id="
+               << pp::logging::LogId(call_id) << " to=" << pp::logging::LogId(who);
+    (void)host_.wire.send_direct(who, CallControlType::CallRoster, *json, "Call roster", true);
+  }
+}
+
+void CallSessionWorkflow::SendAcceptAgainIfAsked(const CallRosterDetail& roster, const std::string& sender,
+                                                 const std::string& local) {
+  const bool lacks_our_accept =
+      std::any_of(roster.participants.begin(), roster.participants.end(), [&local](const CallRosterEntry& e) {
+        return e.identity == local && e.state == CallParticipantState::Joined && !e.joined_at;
+      });
+  if (!lacks_our_accept || !call_queries::SenderIsJoined(sessions_, roster.call_id, local)) {
+    return;
+  }
+  auto invite = sessions_.LoadPendingInvite(roster.call_id, local);
+  if (!invite || !invite->has_value() || (*invite)->inviter_identity != sender) {
+    return; // only who rang us takes our accept, and stamps our join
+  }
+  const auto accept = std::find_if(accepts_sent_.begin(), accepts_sent_.end(),
+                                   [&roster](const AcceptSent& sent) { return sent.call_id == roster.call_id; });
+  if (accept != accepts_sent_.end() && accept->again < kAcceptRepeatsMax) {
+    ++accept->again;
+    log().info << "CallAccept again: who rang us has us in without it call_id=" << pp::logging::LogId(roster.call_id)
+               << " to=" << pp::logging::LogId(sender);
+    (void)host_.wire.send_direct(sender, CallControlType::CallAccept, accept->detail, "Call accepted", true);
+  }
 }
 
 void CallSessionWorkflow::AnswerARosterThatLacksSomeone(const CallRosterDetail& roster, const std::string& sender,
@@ -611,6 +673,7 @@ Roe<void> CallSessionWorkflow::RecordInviteSent(const CallSession& session, cons
   if (auto saved = sessions_.UpsertPendingInvite(pending); !saved) {
     return saved.error();
   }
+  accept_asks_.erase({session.call_id, invite.invitee_identity}); // a new ring: its own answer to come
   billing_.NoteInviteSent(invite.invitee_identity, invite);
   live_calls_.AddPeer(session.call_id, invite.invitee_identity);
   return {};
@@ -799,11 +862,11 @@ Roe<CallAcceptDetail> CallSessionWorkflow::SendCallAccept(const std::string& cal
     return sent.error();
   }
   billing_.NoteAccepted(inviter);
-  std::erase_if(accepts_sent_, [&call_id](const auto& sent) { return sent.first == call_id; });
+  std::erase_if(accepts_sent_, [&call_id](const AcceptSent& sent) { return sent.call_id == call_id; });
   if (accepts_sent_.size() >= 4) {
     accepts_sent_.erase(accepts_sent_.begin());
   }
-  accepts_sent_.emplace_back(call_id, *detail);
+  accepts_sent_.push_back({call_id, *detail});
   return accept;
 }
 
@@ -2260,9 +2323,9 @@ Roe<void> CallSessionWorkflow::ApplyAcceptOnLeg(const std::string& call_id, cons
 }
 
 std::optional<std::string> CallSessionWorkflow::AcceptSentForCall(const std::string& call_id) const {
-  for (const auto& [id, detail] : accepts_sent_) {
-    if (id == call_id) {
-      return detail;
+  for (const AcceptSent& sent : accepts_sent_) {
+    if (sent.call_id == call_id) {
+      return sent.detail;
     }
   }
   return std::nullopt;
@@ -2712,6 +2775,8 @@ Roe<void> CallSessionWorkflow::HandleInboundRoster(const std::string& detail_jso
   }
   if (local) {
     AnswerARosterThatLacksSomeone(*roster, sender_identity, *local);
+    AskForAcceptsThatDidNotCome(roster->call_id, *local);
+    SendAcceptAgainIfAsked(*roster, sender_identity, *local);
   }
   TellMediaWhoIsIn(roster->call_id);
   const std::vector<std::string> joined_after =
