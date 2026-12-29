@@ -187,16 +187,18 @@ Without a standby, primary-path loss goes to k4 re-anchor (`Reconnecting…`, re
 ## K016 — A call back over the relay after a lost path goes for a direct link again
 
 **Date:** 2026-12-29  
-**Status:** Accepted (normative: [CALLS.md § Call media paths](../../docs/architecture/CALLS.md#call-media-paths-11--call-path-resilience))  
+**Status:** Proposed (normative once accepted: [CALLS.md § Call media paths](../../docs/architecture/CALLS.md#call-media-paths-11--call-path-resilience))  
 **Decision:**
 - **The upgrade punches start over when a reconnect lands on a relayed link**, as they do after a failover onto the relayed standby: from the offerer, by the pair's policy (a pair with a Mobile end and a relay-only pair do not punch, K013). The TX-only escalation starts none: it left a direct link that carried nothing.
-- **An end lets its retiring path go when the peer asks for the next move.** An end starts a move, or a standby add, only with no retiring path of its own, so its asking says that it holds that path no more. An end that lost its last path has none to release: a peer that had not noticed the loss waits for a `path_release` that never comes, and without this rule answers `busy` until the path's abandon time (10 s), to a direct link and to the next reconnect alike.
+- **An end lets its retiring path go when the peer asks for a move, or a standby, with the number after its active path's.** That number says that the peer is not on the retiring path. A retiring path that is alive has the number just before the active one's, so a peer that went back onto it asks for the active path's own number: that is refused (`path_gen`) and nothing is let go, until this end has gone back too. A new direct link between the two brings it back at once, since Amp keeps one direct link to a peer and the dead one ends. Nor is the path retiring at the peer: an end asks only with none of its own.
+- **Why it is needed.** An end that lost its last path has none to release: a peer that had not noticed the loss waits for a `path_release` that never comes, and without this rule answers `busy` until the path's abandon time (10 s), to a direct link and to the next reconnect alike.
 
 **The bound:**
 - At most **three tries** each time the call lands on a relay, 3 s after it and then 20 s and 60 s after the last miss (`kDirectUpgradeDelaysMs`). Then the call stays on the relay until its path or a network changes.
 - They end with the first of: a direct link the call moved onto, the third miss, the path lost, the policy turning against it (an end on mobile data), the call's end. A new landing cancels what the last one left, so there is one schedule at a time and one try under way.
 - One try is **one punch request** at the circuit's relay when the offerer dialled the circuit. When the peer did, the offerer does not know which relay carries it: it asks the relays it is parked on (the mesh keeps two), one after another, until one knows the peer. No bridge is asked for a try.
-- So a call that lost its path once asks relays for three punches (six when the peer dialled and the wrong relay is asked first each time), over 83 s and the misses' own time (2 to 3 s each). A call that keeps losing its path pays the same per landing at most, and one try when it is lost again within 20 s. Each landing has cost a relay a bridge already.
+- So a call that lost its path once asks relays for three punches (six when the peer dialled and the wrong relay is asked first each time), over 83 s and the misses' own time (2 to 3 s each). A call that keeps losing its path pays the same per landing at most, and one try when it is lost again within 20 s.
+- **Nothing here caps the landings of a call.** Each one needs a lost path and a reconnect, and a try only comes after 3 s on the relay. Each landing also asks a relay for a bridge, so past that the relay's own admission is the bound, and a private relay may set none.
 
 **Older peers:**
 - An older answerer refuses a move as `busy` while its path retires. The refusal ends that move alone: the call stays on the relay with its sound, and the next try comes 20 s later, past the 10 s.

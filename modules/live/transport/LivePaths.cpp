@@ -1398,8 +1398,9 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
       return reject(kRefusedNumber);
     }
     if (target->retiring) {
-      // The peer asks for a move only with no path retiring at its end (CannotMigrate): it holds that one no more. After
-      // a reconnect it never did, and this end would refuse its next move until the path's abandon time.
+      // The number says that the peer is not on that path: from there it would have asked for this end's own number,
+      // refused above. Nor is it retiring at the peer (CannotMigrate). After a reconnect the peer has no path to release,
+      // and this end would refuse its next move until the path's abandon time.
       Log().info << "live paths: path let go set=" << target->id << " path_gen=" << target->retiring->gen
                  << " (the peer moves on)";
       DropPath(*target->retiring);

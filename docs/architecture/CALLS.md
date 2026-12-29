@@ -190,7 +190,7 @@ A 1:1 call's media rides a **path**: control + media channels bound on one link 
 |------|---------|
 | **active** | TX goes here; RX is taken from every path of the call (transport-side seq de-dupe) |
 | **candidate** | Being brought up by a migration (make-before-break) |
-| **retiring** | The previous active path, drained until the driver's `path_release` is acknowledged, or until the driver asks for its next move (it does so only with none of its own: K016) |
+| **retiring** | The previous active path, drained until the driver's `path_release` is acknowledged, or until the peer asks for a move or a standby with the number after the active path's (a peer still on the retiring path asks for the active path's own number, which is refused: K016) |
 | **standby** | A warm fallback path (bound channels, 10 s heartbeat) — relayed preferred. Either what a migration left behind, or added on purpose: the offerer of a call Live on a direct / punched path adds a relayed one (`path_add`, K003 — best-effort, a loaded relay refuses the least needed first) |
 
 | Situation | Behaviour | Home |
