@@ -158,8 +158,7 @@ theirs; a decline about anyone is taken from anyone.
    - **Who answers:** a device still in the call, to the one whose ring it accepted and to nobody else, on a roster of
      theirs that lists it so. It sends the same bytes again, at most four times for one ring whatever arrives.
    - **A second copy changes nothing.** While X is in, X's join keeps its stamp (a stay's is its earliest). Once X has
-     left it is dropped, as everything of who has left is until they are rung again. Accepts do not name their ring: a
-     copy that comes while a new ring of X still waits is taken as its answer, as any late accept is.
+     left it is dropped, as everything of who has left is until they are rung again.
    - **What stays:** no new wire, no timer. V050's rule stands (the owner decides on the accept), and so does 1: the
      stamp comes from the person's own accept. A roster that overtakes its accept costs a few small messages. 6 and 7 do
      not feed each other: 7's roster lists everyone its sender has in, and 7's answer is no roster.
