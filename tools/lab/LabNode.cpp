@@ -25,6 +25,7 @@
 //      {"cmd":"network","cellular":C}                          (the device's network moved, as a monitor says; C: onto
 //                                                               mobile data, else false or absent)
 //      {"cmd":"state"}  {"cmd":"snapshot"}  {"cmd":"quit"}
+// --serve: {"cmd":"serve_circuits","on":B}                       (false: every new circuit and reservation is refused)
 // --tone/--phone: {"cmd":"audio_state"}                     (the cross-call ledger, B2; and the phone's model)
 //      {"cmd":"other_app_audio","args":["start"|"stop", "mixable"?, "no_end"?]}  {"cmd":"os_call","args":["start"|"end"]}
 //      {"cmd":"assistant","args":["start"|"end"]}  {"cmd":"route","args":["bt_on"|"bt_off"|"wired_on"|"wired_off"|
@@ -777,6 +778,11 @@ private:
       } else {
         Fail(name, "the live mode takes no calls");
       }
+    } else if (options_.serve && name == "serve_circuits") {
+      const bool on = cmd.getIf<bool>("on").value_or(true);
+      Object o = Event("serve_circuits");
+      o.set("ok", host_->SetCircuitRelayServeInbound(on));
+      Emit(o);
     } else if (options_.serve) {
       Fail(name, "a serving node takes no calls");
     } else if (name == "contact") {

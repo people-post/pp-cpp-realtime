@@ -115,6 +115,10 @@ class RealtimeNode(LabNode):
         """The device's network moved, onto mobile data when `cellular` (an older node knows no difference)."""
         return self.command("network", 15, cmd="network", cellular=cellular)
 
+    def serve_circuits(self, on):
+        """A serving node takes new circuits, or refuses them (those it carries go on)."""
+        return self.command("serve_circuits", 15, cmd="serve_circuits", on=on)
+
     def state(self):
         return self.command("state", 20, cmd="state")
 
@@ -701,14 +705,15 @@ def peer_gone_behind_nats(s):
     mend("b")
 
 
-def network_moved_to_a_public_peer(s, direct_after=0):
+def network_moved_to_a_public_peer(s, direct_after=0, relay_refuses=False):
     """C28 — C22, but the other device has a public address, so the direct dial of the reconnect lands. `direct_after`
     (C29, 4 s): the direct way opens only that long after the change, so the relay lands first, and the call then
-    moves onto the direct link with the relay behind it."""
+    moves onto the direct link with the relay behind it. `relay_refuses` (C33): the relay takes no circuit any more."""
     seeds, ips = behind_nats(s, ["a"], "cone", routed=True)
     s.net.host("b", "mid", "11.0.0.50/24")
     s.net.service_routes("b")
     another_network(s)
+    sh("ip -n b route add 11.0.3.0/24 via 11.0.0.3")
     a, b = devices(s, ["a", "b"], seeds)
     introduce([(a, ips["a"]), (b, "11.0.0.50")])
     call_id, _ = place_and_answer(s, a, b, timeout=60)
@@ -717,6 +722,9 @@ def network_moved_to_a_public_peer(s, direct_after=0):
     steady(s, [a, b], seconds=7)  # past the standby's first wait (K003: 5 s)
     if direct_after:
         drop_udp_from("b", "11.0.3.2")
+    if relay_refuses:
+        refuses = next(n for n in s.nodes if n.name == "relay1").serve_circuits(False)
+        s.expect("the relay refuses circuits", refuses.get("ok"), refuses)
     sh("ip -n a link set eth0 down")
     time.sleep(NETWORK_GAP_S)
     s.net.attach("a", "mobile0", "mobile", "10.9.0.2/24", "10.9.0.1")
@@ -781,6 +789,12 @@ def direct_again_for_the_called(s):
     """C32 — C30, but the device that moves was called (C24): the caller punches, through a relay the called one came
     back by."""
     direct_again(s, DIRECT_AGAIN_S, mover_calls=False)
+
+
+def relay_refuses_the_reconnect(s):
+    """C33 — C29 with a relay that refuses the circuit the reconnect asks for: the direct dial goes on beside it, and
+    brings the call back once the direct way opens."""
+    network_moved_to_a_public_peer(s, direct_after=4, relay_refuses=True)
 
 
 def link_lost_for_good(s):
@@ -1376,6 +1390,7 @@ SCENARIOS = {
     "C30": direct_again_after_a_reconnect,
     "C31": direct_again_past_a_router_that_remembers,
     "C32": direct_again_for_the_called,
+    "C33": relay_refuses_the_reconnect,
 }
 
 # Run again between versions (CL004): which devices take the older build, each way round.
