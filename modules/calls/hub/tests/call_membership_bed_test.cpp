@@ -799,6 +799,86 @@ TEST_F(CallMembershipBedTest, OnlyWhoRangADeviceGetsItsAnswerAgain) {
   EXPECT_EQ(answers(0), 2) << "it has left since";
 }
 
+// A copy of an answer that comes while its sender is in changes nothing: they came in when they first did.
+TEST_F(CallMembershipBedTest, ACopyOfAnAnswerKeepsTheJoinItMade) {
+  GroupCallBed& bed = Make(4);
+  const std::string call_id = CallEveryone(bed);
+  ASSERT_FALSE(call_id.empty());
+  const auto stamps = [&]() {
+    std::vector<std::optional<int64_t>> out;
+    for (size_t on = 0; on < bed.Size(); ++on) {
+      auto row = bed.Side(on).stack->Sessions()->FindParticipant(call_id, bed.Id(2));
+      out.push_back(row && row->has_value() ? (*row)->joined_at : std::nullopt);
+    }
+    return out;
+  };
+  const auto before = stamps();
+  ASSERT_TRUE(before[0]);
+  SendWhoIsIn(bed, call_id, /*from=*/0, /*to=*/2);
+  ASSERT_EQ(bed.board.Sent(CallControlType::CallAccept, 2, 0), 2);
+  bed.RunFor(500);
+  EXPECT_EQ(stamps(), before);
+  ExpectHolds("ACopyOfAnAnswerKeepsTheJoinItMade", bed.Check(call_id));
+}
+
+// By their frames alone too: the roster that goes out when someone is heard asks for the answer that did not come.
+TEST_F(CallMembershipBedTest, SomeoneHeardIsAskedForTheirAnswer) {
+  GroupCallBed& bed = Make(4);
+  bed.board.Add({.kind = CallControlType::CallAccept, .from = 2, .to = 0, .times = 1});
+  bed.board.Add({.kind = CallControlType::CallRoster, .from = 2, .to = 0});
+  const std::string call_id = bed.StartGroupCall(0, {1, 2, 3});
+  ASSERT_FALSE(call_id.empty());
+  ASSERT_TRUE(bed.Accept(2, call_id));
+  bed.RunFor(200);
+  ASSERT_EQ(bed.board.Sent(CallControlType::CallAccept, 2, 0), 1);
+  bed.Side(0).stack->RunOnOwner([&](CallDevice& device) { device.Workflow().NotePublisherHeard(call_id, bed.Id(2)); });
+  bed.RunFor(200);
+  EXPECT_GE(bed.board.Sent(CallControlType::CallAccept, 2, 0), 2);
+}
+
+/** An answer on its way (its first copy: false, one asked for: true) while its sender leaves. */
+class CallMembershipLateAnswerTest : public CallMembershipBedTest, public ::testing::WithParamInterface<bool> {};
+
+// The copy comes after the leave: they stay out, here and on everyone's device, until they are rung again (who has left
+// may not signal in the call: CallSessionManager::SenderMaySend).
+TEST_P(CallMembershipLateAnswerTest, ACopyOfAnAnswerAfterALeaveBringsNobodyBack) {
+  GroupCallBed& bed = Make(4);
+  if (GetParam()) {
+    bed.board.Add({.kind = CallControlType::CallAccept, .from = 2, .to = 0, .times = 1});
+    bed.board.Add({.kind = CallControlType::CallAccept, .from = 2, .to = 0, .fate = Switchboard::Fate::Hold});
+  }
+  const std::string call_id = CallEveryone(bed);
+  ASSERT_FALSE(call_id.empty());
+  if (!GetParam()) {
+    bed.board.Add({.kind = CallControlType::CallAccept, .from = 2, .to = 0, .fate = Switchboard::Fate::Hold});
+    SendWhoIsIn(bed, call_id, /*from=*/0, /*to=*/2);
+  }
+  ASSERT_GE(bed.board.Sent(CallControlType::CallAccept, 2, 0), 2) << "a copy is on its way";
+  const auto out_of_it = [&]() {
+    std::set<size_t> out;
+    for (const size_t on : {0, 1, 3}) {
+      auto row = bed.Side(on).stack->Sessions()->FindParticipant(call_id, bed.Id(2));
+      if (row && row->has_value() && (*row)->state == CallParticipantState::Left) {
+        out.insert(on);
+      }
+    }
+    return out;
+  };
+  bed.Side(2).ui->Apply(CallLifecycleEvent::LeaveClicked, call_id);
+  bed.RunUntil([&]() { return out_of_it().size() == 3; }, 5000);
+  ASSERT_EQ(out_of_it(), (std::set<size_t>{0, 1, 3}));
+  bed.board.Clear();
+  bed.ReleaseHeld();
+  bed.RunFor(1000);
+  EXPECT_EQ(out_of_it(), (std::set<size_t>{0, 1, 3})) << "it left, and nobody rang it since";
+
+  bed.Side(2).stack->RunOnOwner([&](CallDevice& device) { EXPECT_TRUE(device.Workflow().JoinCall(call_id)); });
+  bed.RunUntil([&]() { return out_of_it().count(0) == 0; }, 10000);
+  EXPECT_EQ(out_of_it().count(0), 0u) << "rung again: its new answer brings it back";
+}
+
+INSTANTIATE_TEST_SUITE_P(FirstCopyLost, CallMembershipLateAnswerTest, ::testing::Bool());
+
 // Whatever asks, a device sends its answer again a few times for one ring.
 TEST_F(CallMembershipBedTest, WhoeverKeepsAskingGetsTheAnswerAFewTimes) {
   GroupCallBed& bed = Make(4);

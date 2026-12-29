@@ -86,6 +86,11 @@ Ordering and checkboxes: [PHASES.md](PHASES.md). Why: [DECISIONS.md](DECISIONS.m
     and by 90 s some of them have taken it as gone.
     Why MC003 6 does not cover it is not looked into yet. In `kKnownReds`, run with the larger set.
 
+12. **Known fault: who left before their join stamp was known, and came back** (found 2026-12-28 by a test of
+    10). A device that holds someone Left without a join stamp has nothing to compare a roster's stamp with, so no
+    roster brings them back there (V053's rule in `ApplyCallRosterToStore`); who rang them again has them in. It takes
+    an answer that never came before they left. 10 makes it rarer; it is there with and without it.
+
 ## Related
 
 | Item | State |

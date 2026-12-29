@@ -153,14 +153,18 @@ theirs; a decline about anyone is taken from anyone.
    - **Who asks:** a device that rang X, once a roster or X's frames tell it that X is in while X's answer has not come.
      Its roster goes to X, at most four times for one ring. That roster lists X joined without a join stamp, which only
      an accept brings. It shows X nothing new: everyone rung is sent the rosters after each accept already, answered or
-     not.
+     not. An ask goes when a roster arrives, and once with the roster that goes out when X is heard (5). There is no
+     timer, so in a quiet call fewer than four go.
    - **Who answers:** a device still in the call, to the one whose ring it accepted and to nobody else, on a roster of
      theirs that lists it so. It sends the same bytes again, at most four times for one ring whatever arrives.
+   - **A second copy changes nothing.** While X is in, X's join keeps its stamp (a stay's is its earliest). Once X has
+     left it is dropped, as everything of who has left is until they are rung again. Accepts do not name their ring: a
+     copy that comes while a new ring of X still waits is taken as its answer, as any late accept is.
    - **What stays:** no new wire, no timer. V050's rule stands (the owner decides on the accept), and so does 1: the
      stamp comes from the person's own accept. A roster that overtakes its accept costs a few small messages. 6 and 7 do
      not feed each other: 7's roster lists everyone its sender has in, and 7's answer is no roster.
    - **What is left:** both devices need this rule. With an older version at either end, or with every ask or every
-     answer lost, a call that waits for that accept to move onto its relay still does not settle.
+     answer lost (however many a quiet call sent), a call that waits for that accept to move onto its relay still does not settle.
 
    Shown by the test bed: a call with its answers lost, and one answer lost with each later message lost in turn.
 
