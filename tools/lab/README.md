@@ -85,6 +85,10 @@ says which build fetched Amp's machinery, default `build/`; logs, inboxes and `s
 `./lab-out`). With `--old-node`, each scenario in `VERSIONS` runs again once per line there, the named devices on the
 older build (`C7@v1`, …).
 
+One lab runs at a time on a machine: a lab that ends takes its network namespaces down, which can hold another's sound
+for up to a second. `run.sh` takes the lock every lab here takes (`/tmp/pp-lab.lock`, or `LAB_LOCK`) and says whom it
+waits for.
+
 Every call case's `steady` also checks hearing: each current device hears every other current device's tone (`lab.py`
 `devices` gives each its own; an older build sends silence and says nothing, so it is left out). A case that passes on
 counters and fails on hearing is a finding.

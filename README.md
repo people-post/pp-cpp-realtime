@@ -67,6 +67,9 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v1.4.0**: takes pp-cpp-amp v9.21.0 and pp-cpp-mesh v16.9.0, which move together (no relay-chosen split in this mesh).
+  A link that is let go of stays for a cold window from then, so the last data sent on it, such as a call's end, goes
+  out. Labs run one at a time on a machine (`tools/lab/run.sh`). No API or wire change here.
 - **v1.3.0**: a fuzz target for each decoder of live and calls (docs/BUILD.md). A number or a length its field has no room
   for is refused, never cut; a punch's window is at most 10 s. Nothing a released version sends is refused.
   `live/testing/FuzzChecks.h` is new, for tests.
