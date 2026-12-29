@@ -35,8 +35,8 @@ Ordering and checkboxes: [PHASES.md](PHASES.md). Why: [DECISIONS.md](DECISIONS.m
      network change does (`pair_relayed_standby_failover`, `pair_link_drop_quiet_rebind`: back on direct 3 s after,
      a relayed standby behind it). The simulator's pair transport now models the auto-migration onto a direct link
      that lands (`840ba4028`).
-   - Open: a re-anchor from Reconnecting onto a relayed link, and the TX-only escalation onto a circuit, still do not
-     arm the upgrade (left as they were: the escalation's direct link is the one that failed).
+   - Since: a re-anchor from Reconnecting onto a relayed link arms it too (call-path-resilience K016). The TX-only
+     escalation onto a circuit still does not, on purpose: its direct link is the one that failed.
    - Smaller: the first connect reports `connected` twice and `media-attempted` twice; an owner's attach fans out
      `call_sfu_attach` twice at once and again 2 s later; a voice-only call asks each publisher for a keyframe
      (`call_video_refresh`) on first subscribe.

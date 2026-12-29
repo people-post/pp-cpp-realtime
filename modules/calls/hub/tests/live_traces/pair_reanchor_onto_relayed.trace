@@ -44,8 +44,14 @@
 +14260 A the direct link is back
 +14260 B frames A:24
 +14260 net A-B direct up
-+44260 A frames B:750
++16340 A migrate call:sim-pair direct
++16340 A reached B direct
++16360 B migrated call:sim-pair direct
++16360 B path changed
++16380 A migrated call:sim-pair direct
++21380 A standby call:sim-pair relayed
++44260 A frames B:751
 +44260 A person account:peer stream=3369783730 sender=- heard
 +44260 A stopped sending
-+44260 B frames A:750
++44260 B frames A:751
 +44260 B stopped sending

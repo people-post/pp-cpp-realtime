@@ -654,6 +654,71 @@ TEST_F(LivePathNumberTest, AnEndWithoutAPathMeetsAPeerStillOnOne) {
   ExpectBackOn(2);
 }
 
+/** The offerer came back over the relay with no path to let go of, so it never releases the one its peer left. */
+class LivePathBackOnTheRelayTest : public LivePathNumberTest {
+protected:
+  void BackOnTheRelayWithThePeersPathRetiring() {
+    ASSERT_NO_FATAL_FAILURE(LoseOnDifferentPaths(/*a_fell_back=*/true, /*both_know=*/false));
+    Result back;
+    call_.set->MigrateTo(LivePathSpec{}, 2s, back.Fn());
+    ASSERT_TRUE(SendUntil([&] { return back.done.load() && !AState().reconnecting; }));
+    ASSERT_TRUE(back.ok()) << back.Message();
+    ASSERT_EQ(AKind(), mesh::PeerLinkKind::Relayed);
+    ConnectDirectLink("b-again");
+    ASSERT_FALSE(AState().retiring);
+    ASSERT_TRUE(BState().retiring) << "the case these tests are for";
+  }
+};
+
+// The peer takes the offerer's next move, onto a direct link that comes up soon after.
+TEST_F(LivePathBackOnTheRelayTest, APeerStillLettingGoOfAPathTakesTheNextMove) {
+  ASSERT_NO_FATAL_FAILURE(BackOnTheRelayWithThePeersPathRetiring());
+  Result direct;
+  call_.set->MigrateTo(direct_link_, direct.Fn());
+  ASSERT_TRUE(SendUntil([&] { return direct.done.load(); }));
+  ASSERT_TRUE(direct.ok()) << direct.Message();
+  ExpectBackOn(3);
+  EXPECT_EQ(AKind(), mesh::PeerLinkKind::Direct);
+  EXPECT_EQ(BKind(), mesh::PeerLinkKind::Direct);
+}
+
+// Only a move it takes: one refused for its number leaves the path that is still draining.
+TEST_F(LivePathBackOnTheRelayTest, AMoveRefusedForItsNumberLeavesThePathDraining) {
+  ASSERT_NO_FATAL_FAILURE(BackOnTheRelayWithThePeersPathRetiring());
+  const uint32_t gen = BState().active_gen;
+  for (const uint32_t asked : {0u, gen, gen + 2, UINT32_MAX}) {
+    const auto ack = AskB(direct_link_, asked);
+    ASSERT_TRUE(ack.has_value()) << asked;
+    EXPECT_FALSE(ack->ok) << asked;
+    EXPECT_EQ(ack->error, "path_gen") << asked;
+    EXPECT_TRUE(BState().retiring) << asked;
+  }
+}
+
+// An older peer refuses that move until it has let its path go. The refusal costs the session nothing: it stays on the
+// relay with its frames, and the same move lands afterwards.
+TEST_F(LivePathBackOnTheRelayTest, AnOlderPeersRefusalLeavesTheSessionOnTheRelay) {
+  ASSERT_NO_FATAL_FAILURE(BackOnTheRelayWithThePeersPathRetiring());
+  b_->paths->SetBusyWhileRetiringForTest(true);
+  Result refused;
+  call_.set->MigrateTo(direct_link_, refused.Fn());
+  ASSERT_TRUE(SendUntil([&] { return refused.done.load(); }));
+  ASSERT_FALSE(refused.ok());
+  EXPECT_NE(refused.Message().find("busy"), std::string::npos) << refused.Message();
+  ExpectBackOn(2);
+  EXPECT_EQ(AKind(), mesh::PeerLinkKind::Relayed);
+  EXPECT_EQ(BKind(), mesh::PeerLinkKind::Relayed);
+
+  ASSERT_TRUE(PumpVirtualUntil([&] { return !BState().retiring; }, 12s));
+  ConnectDirectLink("b-later");
+  Result direct;
+  call_.set->MigrateTo(direct_link_, direct.Fn());
+  ASSERT_TRUE(SendUntil([&] { return direct.done.load(); }));
+  ASSERT_TRUE(direct.ok()) << direct.Message();
+  ExpectBackOn(3);
+  EXPECT_EQ(BKind(), mesh::PeerLinkKind::Direct);
+}
+
 // The same with an added standby (path 1): the answerer failed over to it, the offerer lost it first and never did.
 TEST_F(LivePathNumberTest, AnAddedStandbysNumberIsOfferedToo) {
   LiveRelayedCallWithDirectLink();
