@@ -561,6 +561,52 @@ TEST_F(OwnerTraceTest, PairToHopAtTheThirdJoin) {
   Finish("hop_v050_third_join");
 }
 
+// A relay is learned while the roster has the third in and their CallAccept is not handled yet (an accept often brings
+// that news itself). The move that starts is the one move: the accept, and the same accept again, join it, and it is in
+// flight until C has its seat.
+TEST_F(OwnerTraceTest, AMoveARelaysNewsStartsIsTheOneMoveUntilTheSeat) {
+  OnCallsOwner([&] { topo_->OnPeerMediaRelayCapLearned(kCall, "peerB"); });
+  EXPECT_TRUE(topo_->IsSoftMigrateInFlight());
+  ThirdJoins();
+  int waited = 0;
+  for (; !topo_->IsSfuAttached() && waited < 1'000; ++waited) {
+    ASSERT_TRUE(topo_->IsSoftMigrateInFlight()) << sim_.Trace().Text();
+    ThirdJoins();
+    sim_.Advance(5);
+  }
+  EXPECT_GT(waited, 5) << "the seat takes a few round trips";
+  TalkOnceAttached();
+  sim_.Advance(2'000);
+  EXPECT_FALSE(topo_->IsSoftMigrateInFlight());
+  Finish("");
+}
+
+// With a planned hop the owner moves the group on the joiner's CallAccept, which says whether they reach it: news of a
+// relay does not get ahead of it.
+TEST_F(OwnerTraceTest, ARelaysNewsWaitsForTheJoinersAcceptWithAPlannedHop) {
+  auto session = sessions_.LoadSession(kCall);
+  ASSERT_TRUE(session && session->has_value());
+  CallPlannedHop plan;
+  plan.peer_id = kHop;
+  (*session)->planned_hop = plan;
+  ASSERT_TRUE(sessions_.UpsertSession(**session));
+  PendingCallInvite invite;
+  invite.call_id = kCall;
+  invite.invitee_identity = "account:B";
+  invite.inviter_identity = "account:C";
+  invite.status = "pending";
+  ASSERT_TRUE(sessions_.UpsertPendingInvite(invite));
+
+  OnCallsOwner([&] { topo_->OnPeerMediaRelayCapLearned(kCall, "peerB"); });
+  EXPECT_FALSE(topo_->IsSoftMigrateInFlight());
+  invite.status = "accepted";
+  ASSERT_TRUE(sessions_.UpsertPendingInvite(invite));
+  ThirdJoins();
+  EXPECT_TRUE(topo_->IsSoftMigrateInFlight());
+  TalkOnceAttached();
+  Finish("");
+}
+
 TEST_F(OwnerTraceTest, APickedHopIsAnnouncedOnceThenOnceMore) {
   // The owner's pick is told to the others once as its seat goes live, and once more 2 s later (a roster still
   // filling): one call_sfu_attach each time, not the pick's and the seat's own side by side.

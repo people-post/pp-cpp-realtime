@@ -857,13 +857,41 @@ void CallHopPath::OnPeerMediaRelayCapLearned(const std::string& call_id, const s
                << " n=" << in.joined_count << " peer=" << pp::logging::LogId(peer_id);
     return;
   }
+  // One take at a time, as every other start of one: a move beside the take in flight would join its dial and end it
+  // early for the takes after it. And the group forms from the joiner's CallAccept (V050), which often brings this news
+  // itself: the move it starts comes right after. The news is not held for later: each pick reads the relays known when
+  // it starts, so if the take in flight fails, the next roster or accept picks with it.
+  if (path_.InFlight() || !path_.DialingRelay().empty() || AwaitsJoinersAcceptForPlan(call_id)) {
+    log().info << "SoftMigrate relay-cap nudge skipped (a move is under way or due with the joiner's accept) call_id="
+               << pp::logging::LogId(call_id) << " peer=" << pp::logging::LogId(peer_id);
+    return;
+  }
   StepMove(call_id);
-  MaybeSoftMigrateToSfuAsync(call_id, SoftMigrateTrigger::JoinedCountObserved, {}, 0, [this](Roe<void> mig) {
-    if (!mig) {
-      log().warning << "SoftMigrate (relay-cap nudge) failed: " << mig.error().message;
-    }
-    Defer([this]() { reports_.Emit(hop_report::Changed{call_id_}); });
-  });
+  const LiveRelayPath::Take take = path_.BeginTake();
+  MaybeSoftMigrateToSfuAsync(call_id, SoftMigrateTrigger::JoinedCountObserved, {}, take.gen,
+                             [this, call_id, take](Roe<void> mig) {
+                               if (!mig) {
+                                 log().warning << "SoftMigrate (relay-cap nudge) failed: " << mig.error().message;
+                               }
+                               Defer([this, call_id, take]() {
+                                 if (!path_.EndTake(take)) {
+                                   return; // superseded
+                                 }
+                                 if (!SettleFinishedMigrate(call_id)) {
+                                   FlushNextTake();
+                                   reports_.Emit(hop_report::Changed{call_id_});
+                                 }
+                               });
+                             });
+}
+
+bool CallHopPath::AwaitsJoinersAcceptForPlan(const std::string& call_id) const {
+  auto session = sessions_.LoadSession(call_id);
+  if (!session || !session->has_value() || !(*session)->planned_hop.has_value()) {
+    return false;
+  }
+  auto local = host_.local_account_identity();
+  return local && IsStickyInitiator(call_id, *local) && AwaitsOwnInviteeAccept(call_id, *local);
 }
 
 void CallHopPath::OnJoinedCountObserved(const std::string& call_id, size_t n_joined) {
@@ -879,11 +907,7 @@ void CallHopPath::OnJoinedCountObserved(const std::string& call_id, size_t n_joi
     in.has_sfu_hint = (*session)->sfu_hint && !(*session)->sfu_hint->empty();
     in.planned_hop = (*session)->planned_hop.has_value();
   }
-  if (in.planned_hop) {
-    auto local = host_.local_account_identity();
-    in.initiator_awaits_own_invitee =
-        local && IsStickyInitiator(call_id, *local) && AwaitsOwnInviteeAccept(call_id, *local);
-  }
+  in.initiator_awaits_own_invitee = AwaitsJoinersAcceptForPlan(call_id);
   switch (DecideJoinedCountHop(in)) {
     case JoinedCountHopAction::None:
       return;

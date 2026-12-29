@@ -187,7 +187,7 @@ Without a standby, primary-path loss goes to k4 re-anchor (`Reconnecting…`, re
 ## K016 — A call back over the relay after a lost path goes for a direct link again
 
 **Date:** 2026-12-29  
-**Status:** Proposed (normative once accepted: [CALLS.md § Call media paths](../../docs/architecture/CALLS.md#call-media-paths-11--call-path-resilience))  
+**Status:** Accepted (Hongwei, 2026-12-29; normative: [CALLS.md § Call media paths](../../docs/architecture/CALLS.md#call-media-paths-11--call-path-resilience))  
 **Decision:**
 - **The upgrade punches start over when a reconnect lands on a relayed link**, as they do after a failover onto the relayed standby: from the offerer, by the pair's policy (a pair with a Mobile end and a relay-only pair do not punch, K013). The TX-only escalation starts none: it left a direct link that carried nothing.
 - **An end lets its retiring path go when the peer asks for a move, or a standby, with the number after its active path's.** That number says that the peer is not on the retiring path. A retiring path that is alive has the number just before the active one's, so a peer that went back onto it asks for the active path's own number: that is refused (`path_gen`) and nothing is let go, until this end has gone back too. A new direct link between the two brings it back at once, since Amp keeps one direct link to a peer and the dead one ends. Nor is the path retiring at the peer: an end asks only with none of its own.
@@ -227,7 +227,7 @@ Without a standby, primary-path loss goes to k4 re-anchor (`Reconnecting…`, re
 - **The relay refuses:** one more request (the reach's own second one). The dial goes on beside it for the whole 30 s window, and the call comes back when it lands, as without the race (C33, C36). The mesh redials a raced reach until its deadline (pp-cpp-mesh v16.12.0).
 - A bridge kept as the standby after a race is not counted among the relay's standbys, as one kept from a relayed first connect is not (K003).
 
-**Older peers:** nothing on the wire changes. The end that reconnects races, whatever the other runs; an older end that reconnects dials first, as today. An older answerer that has not noticed the loss may still refuse the first move back onto a direct link (K016), and the next try takes the call there. An older offerer whose peer moved comes back sooner, but its one punch may be refused its move, and the call then stays on the relay, where a slower reconnect would have ended on a direct link (C32, 4 of 4).
+**Older peers:** nothing on the wire changes. The end that reconnects races, whatever the other runs; an older end that reconnects dials first, as today. An older answerer that has not noticed the loss may still refuse the first move back onto a direct link (K016), and the next try takes the call there. An older offerer whose peer moved comes back sooner, but its one punch may be refused its move, and the call then stays on the relay, where a slower reconnect would have ended on a direct link (C32, 5 of 5).
 
 **Not covered:** a group call, whose members reconnect to its relay with no direct dial before it.
 
@@ -240,7 +240,7 @@ Without a standby, primary-path loss goes to k4 re-anchor (`Reconnecting…`, re
 | C29: the direct way opens 4 s after the change | 5.2 | 3.7, on a direct link 0.5 to 0.6 s later |
 | C28: the direct dial lands at once | 3.6 to 3.7 | 3.6 to 3.7 |
 | C33: C29, the relay refuses | 5.2 to 5.3 | 5.2 |
-| C36: the relay refuses, the direct way opens 20 s after the change | 22.7 to 22.8 (2 runs) | 22.6 to 22.7 (3 runs) |
+| C36: the relay refuses, the direct way opens 20 s after the change | 22.7 to 22.8 (2 runs) | 22.6 to 22.7 (7 runs) |
 
 About 3 s of each are the old links' loss and the wait for the new network to settle (K012).  
 **Alternatives rejected:** race only at the end that moved (the other end cannot tell a lost network from a moved peer, and is as silent); a shorter dial budget for a reconnect (a slow direct path would be given up too soon, and the wait, though shorter, stays); the pair's standby priority on the raced circuit (above).

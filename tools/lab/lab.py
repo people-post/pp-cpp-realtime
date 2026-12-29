@@ -40,6 +40,7 @@ DIRECT_AGAIN_S = 15  # the first punch, 3 s after the call is back, and the move
 DIRECT_AGAIN_OLDER_S = 40  # the second punch: an older peer refuses the first move for 10 s after the reconnect
 DIRECT_AGAIN_LAST_S = 100  # the third punch (3, 20 and 60 s apart, and the misses' own time)
 OLDER_CALLER_S = 20
+LATE_ACCEPT_MS = 300  # C37: past the roster the joiner sends with its accept, and what they say to each other then
 # The kinds of path that are direct, as a node's `path_kind` says them.
 DIRECT = ("direct", "punched")
 # The hearing check's tones (media/HearingMeter.h kHearingToneHz): a current device sends the one at its place in
@@ -118,6 +119,10 @@ class RealtimeNode(LabNode):
     def serve_circuits(self, on):
         """A serving node takes new circuits, or refuses them (those it carries go on)."""
         return self.command("serve_circuits", 15, cmd="serve_circuits", on=on)
+
+    def late_accepts(self, ms):
+        """A CallAccept reaches this device `ms` late: what was sent after it goes first."""
+        return self.command("late_accepts", 15, cmd="late_accepts", ms=ms)
 
     def state(self):
         return self.command("state", 20, cmd="state")
@@ -843,13 +848,14 @@ def calling_each_other(s):
     hang_up(s, a, b, winner)
 
 
-def two_then_three(s):
+def two_then_three(s, roster_first=False):
     """C7 — a group call of three on a LAN, a serving node outside. The first answer makes a 1:1 call (the pair); the
     third's answer moves the call onto the relay (V050), the pair's media closing at the seat's commit (S5e step 7).
     Expect each in the call on the relay, hearing the two others, and the two who were on the pair heard through the
-    move with no gap past 2 s."""
-    seeds, ips = lan(s, ["a", "b", "c"])
-    a, b, c = devices(s, ["a", "b", "c"], seeds)
+    move with no gap past 2 s. `roster_first`: C37."""
+    names = ["a", "b", "c"]
+    seeds, ips = behind_nats(s, names, "cone", routed=True) if roster_first else lan(s, names)
+    a, b, c = devices(s, names, seeds)
     introduce([(a, ips["a"]), (b, ips["b"]), (c, ips["c"])])
     for node in (a, b, c):
         node.group("g1", [a, b, c])
@@ -864,6 +870,9 @@ def two_then_three(s):
     s.results["pair_path"] = {n: st.get("media_path") for n, st in pair.items()}
     for node in (a, b):
         node.watch()
+    if roster_first:
+        late = a.late_accepts(LATE_ACCEPT_MS)
+        s.expect("accepts reach the caller late", late.get("ok"), late)
     c.accept()
     three = until([a, b, c], lambda st: all(in_call(x) and x.get("media_path") == "hop" and len(publishers(x)) >= 2
                                             for x in st.values()), 60)
@@ -881,6 +890,13 @@ def two_then_three(s):
     for name, state in ended.items():
         s.expect(f"{name}: idle after leaving", state.get("phase") == "Idle", state)
     s.results["call_id"] = call_id
+
+
+def roster_overtakes_the_accept(s):
+    """C37 — C7, each device behind its own NAT and the relay some round trips away; the third's CallAccept reaches the
+    caller after the roster that has them in, and once more while the caller's own attach to the relay is under way. The
+    caller moves onto the relay all the same: it hears the two others and they hear it."""
+    two_then_three(s, roster_first=True)
 
 
 def group_member_moves(s, mover="c"):
@@ -1404,6 +1420,7 @@ SCENARIOS = {
     "C33": relay_refuses_the_reconnect,
     "C34": direct_link_opens_last_on_mobile_data,
     "C36": direct_link_opens_last,
+    "C37": roster_overtakes_the_accept,
 }
 
 # Run again between versions (CL004): which devices take the older build, each way round.

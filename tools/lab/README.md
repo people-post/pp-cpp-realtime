@@ -34,6 +34,7 @@ simulator and its golden traces cannot show. Why and how it was decided: [comms-
   | `{"cmd":"leave"}` | `{"event":"leave","ok":…,"call_id":…}` (the active call) |
   | `{"cmd":"watch"}` | `{"event":"watch","ok":true}` (count media afresh: frames in and out, the longest gap, per stream) |
   | `{"cmd":"network","cellular":C}` | `{"event":"network","ok":true}` (the device's network moved: what a monitor tells the mesh and the calls; `cellular`, optional: onto mobile data) |
+  | `{"cmd":"late_accepts","ms":N}` | `{"event":"late_accepts","ok":true}`; a CallAccept reaches this device N ms late from then on, so what was sent after it goes first (C37) |
   | `{"cmd":"state"}` | `{"event":"state",…}`: `phase`, `active_call_id`, `media_status`, `media_take`, `media_path`, `path_kind`, `recovery`, `ringing`, `participants` (`id`, `stream`, `quiet`, `hearing`: `heard`, `reconnecting` or `cant_hear`), `roster` (the active call's rows but this device's: `id`, `state`, `membership`: `member`, `guest` or `unverified` by this device's copy of the group's list), `calls` (each call seen: `state`, `end_reason`), `media` (`tx`, `rx`, `streams`, `watch`: `rx`, `tx`, `max_gap_ms`, `streams`). With `--tone`: each participant's and each stream's `heard` (`tone`: the tone in what this device plays of them, 0 for none; `level`, `since_ms`), and `media`'s `played` (the speaker: `tone`, `level`) and `says` (I2's read-out: `os_has_session`, `capture_available`, `capture_lost`, `mic_missing_ms`, `mic_silent_ms`, `reconcile_device`) |
   | `{"cmd":"snapshot"}` | `{"event":"snapshot",…}` (the mesh: `links`; a serving node: `relay_sessions`, `relay_participants`) |
   | `{"cmd":"serve_circuits","on":B}` | `{"event":"serve_circuits","ok":…}` (a serving node: false, and it refuses every new circuit and reservation; those it carries go on) |
@@ -131,6 +132,7 @@ counters and fails on hearing is a finding.
 | C33 | C29, the relay refusing every new circuit | The direct dial goes on beside the refusals and brings the call back |
 | C34 | C36, the other network being mobile data: that pair races its relay at every reach | As C36 |
 | C36 | C33, the direct way opening only 20 s after the change | The dials go on beside the race to the end of the 30 s window: the call comes back once the direct way opens |
+| C37 | C7's, each device behind its own cone NAT (C25's network); the third's CallAccept reaches the caller 0.3 s late, after the roster that has them in, and again while the caller's attach to the relay is under way | As C7: the caller is on the relay with the others, hears both and is heard by both |
 
 Versions (`VERSIONS` in `lab.py`): C1 with either device older, C7 with the joiner older or the two others older, C9
 with the rejoiner or the one who stayed older, C10 with an answerer or the owner older, C16 with the device that missed
