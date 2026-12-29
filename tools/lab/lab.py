@@ -35,6 +35,12 @@ MOVE_SLACK_FRAMES = 5
 NETWORK_MOVE_S = 30
 # ... and how long it is on neither network between the two: its call finds both its paths dead, one after the other.
 NETWORK_GAP_S = 0.5
+# A call back over the relay is on a direct link again within this.
+DIRECT_AGAIN_S = 15  # the first punch, 3 s after the call is back, and the move onto its link
+DIRECT_AGAIN_OLDER_S = 40  # the second punch: an older peer refuses the first move for 10 s after the reconnect
+DIRECT_AGAIN_LAST_S = 100  # the third punch (3, 20 and 60 s apart, and the misses' own time)
+OLDER_CALLER_S = 20
+LATE_ACCEPT_MS = 300  # C37: past the roster the joiner sends with its accept, and what they say to each other then
 # The kinds of path that are direct, as a node's `path_kind` says them.
 DIRECT = ("direct", "punched")
 # The hearing check's tones (media/HearingMeter.h kHearingToneHz): a current device sends the one at its place in
@@ -108,6 +114,10 @@ class RealtimeNode(LabNode):
 
     def network(self):
         return self.command("network", 15, cmd="network")
+
+    def late_accepts(self, ms):
+        """A CallAccept reaches this device `ms` late: what was sent after it goes first."""
+        return self.command("late_accepts", 15, cmd="late_accepts", ms=ms)
 
     def state(self):
         return self.command("state", 20, cmd="state")
@@ -524,22 +534,46 @@ def link_lost_and_mended(s):
     hang_up(s, b, a, call_id)
 
 
-def path_lost_on(s, name):
-    """The number of the path `name`'s call lost last, from its log (an older build says it too); None: it lost none."""
-    number, lost = 0, None
+def counts_from(s, name):
+    """The path number `name`'s end counted the next path from when both its paths went: that of the path it was on before
+    the call's last switch, or is still on when there was none since. From its log (an older build says it too)."""
+    numbers = [0]
+    switched = False
     with open(os.path.join(s.out, f"{s.name}-{name}.log"), errors="replace") as log:
         for line in log:
             if "[LivePaths]" not in line:
                 continue
             on = re.search(r"(?:switched|failover|back onto the path it left) .*path_gen=(\d+)", line)
             if on:
-                number = int(on.group(1))
-            elif "path lost" in line:
-                lost = number
-    return lost
+                numbers.append(int(on.group(1)))
+                switched = "switched" in line
+    return numbers[-2] if switched else numbers[-1]
 
 
-def network_moved(s):
+def drop_unasked(router):
+    """`router` drops UDP from outside that answers nothing sent from inside, and keeps no memory of it: as a home
+    router's firewall does. Without it, Linux delivers the datagram to the router itself and remembers it."""
+    sh(f"ip netns exec {router} nft add table ip labwall")
+    sh(f"ip netns exec {router} nft 'add chain ip labwall in {{ type filter hook input priority 0; }}'")
+    sh(f"ip netns exec {router} nft add rule ip labwall in iifname wan meta l4proto udp drop")
+
+
+def another_network(s):
+    """A third edge of the routed internet (11.0.3.0/24), with a cone NAT r3 on it and the bridge `mobile` behind: the
+    network a device moves to. Four hops from the other NATs, as they are from each other: a punch's primers (TTL 2 and
+    3) must die on the way, for a NAT that sees one before its own side has sent maps that side to another port."""
+    n = s.net
+    for bridge in ("edgec", "mobile"):
+        n.bridge(bridge)
+    n.core("core3", [("edgec", "11.0.3.1/24"), ("mid", "11.0.0.3/24")],
+           [("11.0.1.0/24", "11.0.0.1"), ("11.0.2.0/24", "11.0.0.2")])
+    for ns in ("core1", "core2", "relay1"):
+        sh(f"ip -n {ns} route add 11.0.3.0/24 via 11.0.0.3")
+    n.router("r3", "edgec", "11.0.3.2/24", "mobile", "10.9.0.1/24", "cone", wan_gateway="11.0.3.1")
+    n.netem("r3", "wan", "delay 20ms")
+
+
+def network_moved(s, mover_calls=True, firewall=False, then_hang_up=True):
     """C22 — a 1:1 call between two devices, each behind its own cone NAT (C3's network), on a direct link with the relay
     behind it; one leaves its network for another, as a phone that goes from Wi-Fi to mobile: its interface goes down, a
     moment later another comes up with another address behind another NAT, and the app says that the network changed.
@@ -548,12 +582,14 @@ def network_moved(s):
     The call goes on: media both ways within NETWORK_MOVE_S, each hears the other, the same call; and the
     device advertises its new address, not the old."""
     seeds, ips = behind_nats(s, ["a", "b"], "cone", routed=True)
-    s.net.bridge("mobile")
-    s.net.router("r3", "mid", "11.0.0.150/24", "mobile", "10.9.0.1/24", "cone")
-    s.net.service_routes("r3")
+    another_network(s)
+    if firewall:
+        for router in ("r1", "r2", "r3"):
+            drop_unasked(router)
     a, b = devices(s, ["a", "b"], seeds)
     introduce([(a, ips["a"]), (b, ips["b"])])
-    call_id, _ = place_and_answer(s, a, b, timeout=60)
+    caller, called = (a, b) if mover_calls else (b, a)
+    call_id, _ = place_and_answer(s, caller, called, timeout=60)
     first = until([a, b], lambda st: all(x.get("path_kind") in DIRECT for x in st.values()), MOVE_S, step=0.5)
     s.expect("the call is on a direct link", all(x.get("path_kind") in DIRECT for x in first.values()),
              {n: st.get("path_kind") for n, st in first.items()})
@@ -587,10 +623,10 @@ def network_moved(s):
         time.sleep(0.1)
     s.results["advertises_new_after_s"] = listen_after
     s.results["path_kind"] = {n: st.get("path_kind") for n, st in states.items()}
-    lost = {n.name: path_lost_on(s, n.name) for n in (a, b)}
-    s.results["lost_path"] = lost
-    s.expect("each end lost another path (the case this scenario is for)",
-             None not in lost.values() and lost["a"] != lost["b"], lost)
+    counted = {n.name: counts_from(s, n.name) for n in (a, b)}
+    s.results["counts_from"] = counted
+    s.expect("the ends count the next path from different numbers (the case this scenario is for)",
+             counted["a"] != counted["b"], counted)
     if says_listen:
         s.expect("the device that moved advertises its new address alone", listen_after is not None,
                  states.get("a", {}).get("listen"))
@@ -598,8 +634,71 @@ def network_moved(s):
         s.expect(f"{name}: media flows again within {NETWORK_MOVE_S} s", in_call(state) and
                  watch(state).get("rx", 0) >= FRAMES_PER_SECOND, state)
         s.expect(f"{name}: the same call", call_row(state, call_id).get("state") == "Joined", state)
-    steady(s, [a, b], seconds=4)
+    if then_hang_up:
+        steady(s, [a, b], seconds=4)
+        hang_up(s, b, a, call_id)
+    return a, b, call_id
+
+
+def network_moved_at_the_called(s):
+    """C24 — C22, but the device that moves was called. It reaches the caller again after its network change; the caller
+    learns of the loss from the silence alone."""
+    network_moved(s, mover_calls=False)
+
+
+def direct_again(s, within_s, firewall=True, mover_calls=True, may_stay=False):
+    """C22 or C24, and then the call that came back over the relay moves onto a direct link again within `within_s`,
+    make-before-break: no gap past 1 s. A caller of an older build tries only after a failover of its own: its call may
+    stay on the relay, and lasts. So may one of this build where its tries may all miss (`may_stay`)."""
+    a, b, call_id = network_moved(s, mover_calls, firewall, then_hang_up=False)
+    caller = "a" if mover_calls else "b"
+    for node in (a, b):
+        node.watch()
+    began = time.monotonic()
+    if s.versions.get(caller) == "old":
+        within_s = OLDER_CALLER_S
+        may_stay = True
+    elif s.versions:
+        within_s = max(within_s, DIRECT_AGAIN_OLDER_S)
+    states = until([a, b], lambda st: all(x.get("path_kind") in DIRECT for x in st.values()), within_s, step=0.2)
+    direct = all(state.get("path_kind") in DIRECT for state in states.values())
+    s.results["direct_after_s"] = round(time.monotonic() - began, 1) if direct else None
+    s.results["tries"] = tries_for_direct(s, caller)
+    s.expect(f"on a direct link within {within_s} s", direct or may_stay, states)
+    s.expect("three tries at most", s.results["tries"]["tries"] <= 3, s.results["tries"])
+    for name, state in states.items():
+        s.expect(f"{name}: no gap past 1000 ms", 0 < watch(state).get("max_gap_ms", -1) <= 1000, watch(state))
+    steady(s, [a, b], seconds=5)
     hang_up(s, b, a, call_id)
+
+
+def tries_for_direct(s, name):
+    """What `name`'s log says of its tries for a direct link since its call came back: the tries, and the punches it asked
+    relays to introduce for them (what they cost a relay)."""
+    with open(os.path.join(s.out, f"{s.name}-{name}.log"), errors="replace") as log:
+        lines = log.read().splitlines()
+    back = max((i for i, line in enumerate(lines) if "live paths: reconnected" in line), default=0)
+    return {"tries": sum("direct upgrade attempt=" in line for line in lines[back:]),
+            "punches_asked": sum("upgrade punch via relay=" in line for line in lines[back:])}
+
+
+def direct_again_after_a_reconnect(s):
+    """C30 — C22 behind routers that drop what nobody asked for, as a home router does: the first punch lands."""
+    direct_again(s, DIRECT_AGAIN_S)
+
+
+def direct_again_past_a_router_that_remembers(s):
+    """C31 — C30 behind routers without that firewall. The reconnect dials the peer's old address first; the peer's
+    router remembers those datagrams for 30 s and gives the peer's own ones another port meanwhile, so the first two
+    punches miss. The third comes after that and lands, unless the router still gives the old port out (its clean-up of
+    expired entries runs once a minute at the slowest): then the call stays on the relay. Either way the sound goes on."""
+    direct_again(s, DIRECT_AGAIN_LAST_S, firewall=False, may_stay=True)
+
+
+def direct_again_for_the_called(s):
+    """C32 — C30, but the device that moves was called (C24): the caller punches, through a relay the called one came
+    back by."""
+    direct_again(s, DIRECT_AGAIN_S, mover_calls=False)
 
 
 def link_lost_for_good(s):
@@ -637,13 +736,14 @@ def calling_each_other(s):
     hang_up(s, a, b, winner)
 
 
-def two_then_three(s):
+def two_then_three(s, roster_first=False):
     """C7 — a group call of three on a LAN, a serving node outside. The first answer makes a 1:1 call (the pair); the
     third's answer moves the call onto the relay (V050), the pair's media closing at the seat's commit (S5e step 7).
     Expect each in the call on the relay, hearing the two others, and the two who were on the pair heard through the
-    move with no gap past 2 s."""
-    seeds, ips = lan(s, ["a", "b", "c"])
-    a, b, c = devices(s, ["a", "b", "c"], seeds)
+    move with no gap past 2 s. `roster_first`: C37."""
+    names = ["a", "b", "c"]
+    seeds, ips = behind_nats(s, names, "cone", routed=True) if roster_first else lan(s, names)
+    a, b, c = devices(s, names, seeds)
     introduce([(a, ips["a"]), (b, ips["b"]), (c, ips["c"])])
     for node in (a, b, c):
         node.group("g1", [a, b, c])
@@ -658,6 +758,9 @@ def two_then_three(s):
     s.results["pair_path"] = {n: st.get("media_path") for n, st in pair.items()}
     for node in (a, b):
         node.watch()
+    if roster_first:
+        late = a.late_accepts(LATE_ACCEPT_MS)
+        s.expect("accepts reach the caller late", late.get("ok"), late)
     c.accept()
     three = until([a, b, c], lambda st: all(in_call(x) and x.get("media_path") == "hop" and len(publishers(x)) >= 2
                                             for x in st.values()), 60)
@@ -675,6 +778,13 @@ def two_then_three(s):
     for name, state in ended.items():
         s.expect(f"{name}: idle after leaving", state.get("phase") == "Idle", state)
     s.results["call_id"] = call_id
+
+
+def roster_overtakes_the_accept(s):
+    """C37 — C7, each device behind its own NAT and the relay some round trips away; the third's CallAccept reaches the
+    caller after the roster that has them in, and once more while the caller's own attach to the relay is under way. The
+    caller moves onto the relay all the same: it hears the two others and they hear it."""
+    two_then_three(s, roster_first=True)
 
 
 def group_member_moves(s, mover="c"):
@@ -1185,8 +1295,13 @@ SCENARIOS = {
     "C20": os_events_in_a_call,
     "C21": relayed_call_goes_direct,
     "C22": network_moved,
+    "C24": network_moved_at_the_called,
     "C25": group_member_moves,
     "C26": group_owner_moves,
+    "C30": direct_again_after_a_reconnect,
+    "C31": direct_again_past_a_router_that_remembers,
+    "C32": direct_again_for_the_called,
+    "C37": roster_overtakes_the_accept,
 }
 
 # Run again between versions (CL004): which devices take the older build, each way round.
@@ -1200,6 +1315,8 @@ VERSIONS = {
     "C22": [{"a": "old"}, {"b": "old"}],
     "C25": [{"c": "old"}, {"a": "old", "b": "old"}],
     "C26": [{"a": "old"}, {"b": "old", "c": "old"}],
+    "C30": [{"a": "old"}, {"b": "old"}],
+    "C32": [{"a": "old"}, {"b": "old"}],
 }
 
 

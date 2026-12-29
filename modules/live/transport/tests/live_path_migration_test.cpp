@@ -593,6 +593,16 @@ protected:
     ConnectDirectLink("b-again");
   }
 
+  /** B's direct link `link` ends, if a newer one to the same peer has not ended it already. */
+  bool EndAtB(const pp::amp::LinkHandle link) {
+    for (const auto& seen : harness_->runtime_b->Guest().LinksOfPeer(harness_->peer_id_a)) {
+      if (seen.handle == link) {
+        return pp::amp::testing::LoseAssociation(*harness_->runtime_b, link, pp::amp::testing::AssociationLoss::Silent);
+      }
+    }
+    return true;
+  }
+
   void ExpectBackOn(const uint32_t gen) {
     ASSERT_TRUE(SendUntil([&] { return !AState().reconnecting && !BState().reconnecting; }));
     EXPECT_EQ(AState().active_gen, gen);
@@ -600,6 +610,9 @@ protected:
     EXPECT_EQ(call_.log->gone.load() + B().log->gone.load(), 0);
     ExpectMediaFlows("frames flow again");
   }
+
+  /** B's end of the direct link that A lost. */
+  pp::amp::LinkHandle b_dead_link_{};
 };
 
 /** Whether the offerer is the end that fell back to the relay. */
@@ -652,6 +665,185 @@ TEST_F(LivePathNumberTest, AnEndWithoutAPathMeetsAPeerStillOnOne) {
   ASSERT_TRUE(SendUntil([&] { return moved.done.load(); }));
   ASSERT_TRUE(moved.ok()) << moved.Message();
   ExpectBackOn(2);
+}
+
+/**
+ * The offerer came back over the relay with no path to let go of, so it never releases the one its peer left. That
+ * path's link is a dead direct one. A new direct link to the same peer may end it or leave it up (Amp's table decides):
+ * what is asked about the path still draining is asked over the relay link, with no other link up.
+ */
+class LivePathBackOnTheRelayTest : public LivePathNumberTest {
+protected:
+  void BackOnTheRelayWithThePeersPathRetiring() {
+    ASSERT_NO_FATAL_FAILURE(LoseOnDifferentPaths(/*a_fell_back=*/true, /*both_know=*/false));
+    b_dead_link_ = BState().active_link;
+    Result back;
+    call_.set->MigrateTo(LivePathSpec{}, 2s, back.Fn());
+    ASSERT_TRUE(SendUntil([&] { return back.done.load() && !AState().reconnecting; }));
+    ASSERT_TRUE(back.ok()) << back.Message();
+    ASSERT_EQ(AKind(), mesh::PeerLinkKind::Relayed);
+    ASSERT_FALSE(AState().retiring);
+    ASSERT_TRUE(BState().retiring) << "the case these tests are for";
+  }
+  /** The next number after the call's, asked over the relay link. */
+  std::optional<LivePathMessage> AskForTheNext(const bool standby_only = false) {
+    return AskB(AState().active_link, BState().active_gen + 1, standby_only);
+  }
+};
+
+// The number after its active path's says that the peer is past the path draining here: it is let go at once.
+TEST_F(LivePathBackOnTheRelayTest, TheNextMovesNumberLetsThePathGo) {
+  ASSERT_NO_FATAL_FAILURE(BackOnTheRelayWithThePeersPathRetiring());
+  const auto ack = AskForTheNext();
+  ASSERT_TRUE(ack.has_value());
+  EXPECT_TRUE(ack->ok) << ack->error;
+  EXPECT_FALSE(BState().retiring);
+}
+
+// The same for a standby (refused here only because it is asked for on the active path's own link).
+TEST_F(LivePathBackOnTheRelayTest, AStandbysNumberLetsThePathGo) {
+  ASSERT_NO_FATAL_FAILURE(BackOnTheRelayWithThePeersPathRetiring());
+  const auto ack = AskForTheNext(/*standby_only=*/true);
+  ASSERT_TRUE(ack.has_value());
+  EXPECT_EQ(ack->error, "same path");
+  EXPECT_FALSE(BState().retiring);
+}
+
+// Only a number it takes: a refused one leaves the path that is still draining.
+TEST_F(LivePathBackOnTheRelayTest, AMoveRefusedForItsNumberLeavesThePathDraining) {
+  ASSERT_NO_FATAL_FAILURE(BackOnTheRelayWithThePeersPathRetiring());
+  const uint32_t gen = BState().active_gen;
+  for (const uint32_t asked : {0u, gen, gen + 2, UINT32_MAX}) {
+    const auto ack = AskB(AState().active_link, asked);
+    ASSERT_TRUE(ack.has_value()) << asked;
+    EXPECT_FALSE(ack->ok) << asked;
+    EXPECT_EQ(ack->error, "path_gen") << asked;
+    EXPECT_TRUE(BState().retiring) << asked;
+  }
+}
+
+/** The offerer's direct link that comes up soon after: whether the dead one ends with it, or as Amp's table has it. */
+class LivePathNextLinkTest : public LivePathBackOnTheRelayTest, public ::testing::WithParamInterface<bool> {
+protected:
+  void ANewDirectLinkComesUp() {
+    ASSERT_NO_FATAL_FAILURE(BackOnTheRelayWithThePeersPathRetiring());
+    ConnectDirectLink("b-again");
+    if (GetParam()) {
+      ASSERT_TRUE(EndAtB(b_dead_link_));
+      ASSERT_TRUE(SendUntil([&] { return !BState().retiring; }));
+    }
+  }
+};
+
+TEST_P(LivePathNextLinkTest, TheMoveOntoItLands) {
+  ASSERT_NO_FATAL_FAILURE(ANewDirectLinkComesUp());
+  Result direct;
+  call_.set->MigrateTo(direct_link_, direct.Fn());
+  ASSERT_TRUE(SendUntil([&] { return direct.done.load(); }));
+  ASSERT_TRUE(direct.ok()) << direct.Message();
+  ExpectBackOn(3);
+  EXPECT_EQ(AKind(), mesh::PeerLinkKind::Direct);
+  EXPECT_EQ(BKind(), mesh::PeerLinkKind::Direct);
+}
+
+TEST_P(LivePathNextLinkTest, ItIsTakenAsTheStandby) {
+  ASSERT_NO_FATAL_FAILURE(ANewDirectLinkComesUp());
+  Result added;
+  call_.set->AddStandby(direct_link_, added.Fn());
+  ASSERT_TRUE(SendUntil([&] { return added.done.load(); }));
+  ASSERT_TRUE(added.ok()) << added.Message();
+  ASSERT_TRUE(SendUntil([&] { return BState().standby; }));
+  EXPECT_FALSE(BState().retiring);
+  ExpectBackOn(2);
+  EXPECT_EQ(BKind(), mesh::PeerLinkKind::Relayed) << "a standby moves nothing";
+}
+
+INSTANTIATE_TEST_SUITE_P(TheDeadLink, LivePathNextLinkTest, ::testing::Bool(),
+                         [](const auto& info) { return info.param ? "Ends" : "AsAmpHasIt"; });
+
+// An older peer refuses that move until it has let its path go, ten seconds at most. The refusal costs the session
+// nothing: it stays on the relay with its frames, and the same move lands afterwards.
+TEST_F(LivePathBackOnTheRelayTest, AnOlderPeersRefusalLeavesTheSessionOnTheRelay) {
+  ASSERT_NO_FATAL_FAILURE(BackOnTheRelayWithThePeersPathRetiring());
+  b_->paths->SetBusyForTest(true);
+  ConnectDirectLink("b-again");
+  Result refused;
+  call_.set->MigrateTo(direct_link_, refused.Fn());
+  ASSERT_TRUE(SendUntil([&] { return refused.done.load(); }));
+  ASSERT_FALSE(refused.ok());
+  EXPECT_NE(refused.Message().find("busy"), std::string::npos) << refused.Message();
+  ExpectBackOn(2);
+  EXPECT_EQ(AKind(), mesh::PeerLinkKind::Relayed);
+  EXPECT_EQ(BKind(), mesh::PeerLinkKind::Relayed);
+
+  ASSERT_TRUE(
+      PumpVirtualUntil([&] { return !BState().retiring; }, std::chrono::milliseconds(kLivePathRetireAbandonMs + 1000)));
+  b_->paths->SetBusyForTest(false);
+  ConnectDirectLink("b-later");
+  Result direct;
+  call_.set->MigrateTo(direct_link_, direct.Fn());
+  ASSERT_TRUE(SendUntil([&] { return direct.done.load(); }));
+  ASSERT_TRUE(direct.ok()) << direct.Message();
+  ExpectBackOn(3);
+  EXPECT_EQ(BKind(), mesh::PeerLinkKind::Direct);
+}
+
+// The end that never noticed may be the one to move next (it is the offerer, or a punch landed at it). It has a path to
+// let go of, which the peer will not release: it waits until that path has been silent as long as a lost one, no longer.
+// What it answers to a move onto the link it is on tells the two apart.
+TEST_F(LivePathBackOnTheRelayTest, AnEndWhosePeerReleasesNothingMovesOnOnceThePathIsSilent) {
+  ASSERT_NO_FATAL_FAILURE(BackOnTheRelayWithThePeersPathRetiring());
+  const auto move_onto = [&](const pp::amp::LinkHandle link, Result& moved) {
+    B().set->MigrateTo(link, moved.Fn());
+    ASSERT_TRUE(SendUntil([&] { return moved.done.load(); }));
+  };
+  Result early;
+  ASSERT_NO_FATAL_FAILURE(move_onto(BState().active_link, early));
+  EXPECT_EQ(early.err.load(), LivePathErr::InProgress) << "too soon to say";
+  EXPECT_TRUE(BState().retiring);
+  PumpVirtualUntil(
+      [&] {
+        SendNext();
+        return false;
+      },
+      std::chrono::milliseconds(kLivePathActiveSilenceLostMs));
+  ASSERT_TRUE(BState().retiring) << "it stays until this end wants to move";
+  Result silent;
+  ASSERT_NO_FATAL_FAILURE(move_onto(BState().active_link, silent));
+  EXPECT_EQ(silent.err.load(), LivePathErr::AlreadyOnLink) << "the draining path stands in the way no more";
+
+  ConnectDirectLink("b-again");
+  pp::amp::LinkHandle direct;
+  for (const auto& seen : harness_->runtime_b->Guest().LinksOfPeer(harness_->peer_id_a)) {
+    if (!seen.base.carrier_backed && seen.handle != b_dead_link_) {
+      direct = seen.handle;
+    }
+  }
+  ASSERT_TRUE(direct.valid());
+  Result moved;
+  ASSERT_NO_FATAL_FAILURE(move_onto(direct, moved));
+  ASSERT_TRUE(moved.ok()) << moved.Message();
+  ASSERT_TRUE(SendUntil([&] { return AKind() == mesh::PeerLinkKind::Direct; }));
+  ExpectBackOn(3);
+  EXPECT_EQ(BKind(), mesh::PeerLinkKind::Direct);
+}
+
+// An end that drove the switch releases the path it left itself (after 5 s here: the peer sends no media), and moves on
+// only then: a silent path is no reason to skip that, for the peer waits for the release.
+TEST_F(LivePathMigrationTest, AnEndThatDroveTheSwitchReleasesItsPathBeforeItMovesOn) {
+  LiveRelayedCallWithDirectLink();
+  Result moved;
+  call_.set->MigrateTo(direct_link_, moved.Fn());
+  ASSERT_TRUE(PumpVirtualUntil([&] { return moved.done.load() && BKind() == mesh::PeerLinkKind::Direct; }, 2s));
+  ASSERT_TRUE(moved.ok()) << moved.Message();
+  PumpVirtualUntil([] { return false; }, std::chrono::milliseconds(kLivePathActiveSilenceLostMs + 500));
+  ASSERT_TRUE(AState().retiring);
+  Result early;
+  call_.set->AddStandby(LivePathSpec{}, 1s, early.Fn());
+  ASSERT_TRUE(PumpVirtualUntil([&] { return early.done.load(); }, 1s));
+  EXPECT_EQ(early.err.load(), LivePathErr::InProgress);
+  EXPECT_TRUE(PumpVirtualUntil([&] { return AState().standby && BState().standby; }, 3s))
+      << "released: the relay path is both ends' standby";
 }
 
 // The same with an added standby (path 1): the answerer failed over to it, the offerer lost it first and never did.
@@ -912,6 +1104,150 @@ TEST_F(LivePathMigrationTest, NewPathDyingBeforeTheReleaseFallsBackToThePathItLe
   EXPECT_EQ(call_.log->lost.load(), 0);
   EXPECT_EQ(B().log->lost.load(), 0);
   EXPECT_EQ(call_.log->gone.load() + B().log->gone.load(), 0);
+}
+
+/**
+ * The offerer moved the call from the relay onto a direct link, lost that link and went back onto the relay path it was
+ * leaving, before the answerer noticed: there the dead link's path is still the active one, and the relay path, the one
+ * the offerer sends on, is still retiring.
+ */
+class LivePathPeerWentBackTest : public LivePathNumberTest {
+protected:
+  void OffererWentBackUnnoticed() {
+    LiveRelayedCallWithDirectLink();
+    relay_link_ = AState().active_link;
+    Result moved;
+    call_.set->MigrateTo(direct_link_, moved.Fn());
+    ASSERT_TRUE(SendUntil([&] { return moved.done.load() && BKind() == mesh::PeerLinkKind::Direct; }));
+    ASSERT_TRUE(moved.ok()) << moved.Message();
+    b_dead_link_ = BState().active_link;
+    ASSERT_NO_FATAL_FAILURE(Lose(*harness_->runtime_a, harness_->peer_id_b));
+    ASSERT_TRUE(SendUntil([&] { return AKind() == mesh::PeerLinkKind::Relayed; }));
+    EXPECT_EQ(AState().active_gen, 0u);
+    EXPECT_FALSE(AState().retiring);
+    ExpectUnnoticed();
+  }
+  void ExpectUnnoticed() {
+    EXPECT_EQ(BState().active_gen, 1u) << "the case these tests are for: the answerer has not noticed";
+    EXPECT_TRUE(BState().retiring) << "the path the offerer is on stays";
+  }
+  /** The offerer's next number is the answerer's own: refused, and the answerer lets nothing go. */
+  void ExpectRefusedAndHeard(const bool standby_only) {
+    const auto ack = AskB(relay_link_, AState().active_gen + 1, standby_only);
+    ASSERT_TRUE(ack.has_value());
+    EXPECT_FALSE(ack->ok);
+    EXPECT_EQ(ack->error, "path_gen");
+    ExpectUnnoticed();
+    ExpectMediaFlows("the offerer is heard on the relay path");
+  }
+  /** The link the offerer dials from its new address, the answerer's dead one ending for it. */
+  void OffererDialsFromAnotherAddress() {
+    auto moved_to = harness_->addr_a;
+    moved_to.port = static_cast<uint16_t>(moved_to.port + 1000);
+    harness_->io_a->Rebind(moved_to);
+    ASSERT_NO_FATAL_FAILURE(ConnectDirectLink("b-winner"));
+    ASSERT_TRUE(EndAtB(b_dead_link_));
+    ASSERT_TRUE(SendUntil([&] { return BKind() == mesh::PeerLinkKind::Relayed; }));
+  }
+  /** Both ends on the path the offerer went back onto, with nothing left to let go of. */
+  void ExpectBothWentBack() {
+    for (const auto& state : {AState(), BState()}) {
+      EXPECT_EQ(state.active_kind, mesh::PeerLinkKind::Relayed);
+      EXPECT_EQ(state.active_gen, 0u);
+      EXPECT_FALSE(state.retiring);
+    }
+  }
+  pp::amp::LinkHandle relay_link_{};
+};
+
+TEST_F(LivePathPeerWentBackTest, AMoveAskedForBeforeTheAnswererNoticedLetsNothingGo) {
+  ASSERT_NO_FATAL_FAILURE(OffererWentBackUnnoticed());
+  ASSERT_NO_FATAL_FAILURE(ExpectRefusedAndHeard(/*standby_only=*/false));
+  EXPECT_EQ(call_.log->lost.load() + B().log->lost.load(), 0);
+}
+
+TEST_F(LivePathPeerWentBackTest, AStandbyAskedForBeforeTheAnswererNoticedLetsNothingGo) {
+  ASSERT_NO_FATAL_FAILURE(OffererWentBackUnnoticed());
+  ASSERT_NO_FATAL_FAILURE(ExpectRefusedAndHeard(/*standby_only=*/true));
+  EXPECT_EQ(call_.log->lost.load() + B().log->lost.load(), 0);
+}
+
+// Nor does the answerer let the path go for a move of its own while the offerer is heard on it, however long that takes.
+TEST_F(LivePathPeerWentBackTest, AMoveOfTheAnswerersOwnWaitsWhileTheOffererIsHeardOnThatPath) {
+  ASSERT_NO_FATAL_FAILURE(OffererWentBackUnnoticed());
+  PumpVirtualUntil(
+      [&] {
+        SendNext();
+        return false;
+      },
+      std::chrono::milliseconds(kLivePathActiveSilenceLostMs + 500));
+  ExpectUnnoticed();
+  Result own;
+  B().set->AddStandby(LivePathSpec{}, 1s, own.Fn());
+  ASSERT_TRUE(SendUntil([&] { return own.done.load(); }));
+  EXPECT_EQ(own.err.load(), LivePathErr::InProgress);
+  ExpectUnnoticed();
+  ExpectMediaFlows("the offerer is heard on the relay path");
+}
+
+TEST_F(LivePathPeerWentBackTest, ANewDirectLinkBringsTheAnswererBackAndTheMoveLands) {
+  ASSERT_NO_FATAL_FAILURE(OffererWentBackUnnoticed());
+  ASSERT_NO_FATAL_FAILURE(OffererDialsFromAnotherAddress());
+  ExpectBothWentBack();
+  Result moved;
+  call_.set->MigrateTo(direct_link_, moved.Fn());
+  ASSERT_TRUE(SendUntil([&] { return moved.done.load() && BKind() == mesh::PeerLinkKind::Direct; }));
+  ASSERT_TRUE(moved.ok()) << moved.Message();
+  EXPECT_EQ(AState().active_gen, 1u);
+  EXPECT_EQ(BState().active_gen, 1u);
+  ExpectMediaFlows("on the link that won");
+  EXPECT_EQ(call_.log->lost.load() + B().log->lost.load(), 0);
+}
+
+TEST_F(LivePathPeerWentBackTest, AMoveThatFailsAfterwardsLeavesBothOnTheRelayPath) {
+  a_options_.timers.migrate_timeout = 300ms;
+  ASSERT_NO_FATAL_FAILURE(OffererWentBackUnnoticed());
+  ASSERT_NO_FATAL_FAILURE(OffererDialsFromAnotherAddress());
+  b_->paths->SetIgnorePathRequestsForTest(true);
+  Result moved;
+  call_.set->MigrateTo(direct_link_, moved.Fn());
+  ASSERT_TRUE(PumpVirtualUntil(
+      [&] {
+        SendNext();
+        return moved.done.load();
+      },
+      3s));
+  EXPECT_FALSE(moved.ok());
+  ExpectBothWentBack();
+  ExpectMediaFlows("still on the relay path");
+  EXPECT_EQ(call_.log->lost.load() + B().log->lost.load(), 0);
+}
+
+// With nothing to end the dead link the answerer stays on it, for silence is not looked at while a path drains. It drops
+// that path at the abandon time, with the offerer on it: both reconnect, and the next path brings the call back.
+TEST_F(LivePathPeerWentBackTest, ADeadLinkThatStaysUpCostsBothTheirPathAtTheAbandonTime) {
+  ASSERT_NO_FATAL_FAILURE(OffererWentBackUnnoticed());
+  const auto for_ms = [&](const int64_t ms) {
+    PumpVirtualUntil(
+        [&] {
+          SendNext();
+          return AState().reconnecting && BState().reconnecting;
+        },
+        std::chrono::milliseconds(ms));
+  };
+  for_ms(kLivePathRetireAbandonMs - 1000);
+  ExpectUnnoticed();
+  EXPECT_FALSE(AState().reconnecting);
+  for_ms(2000);
+  ASSERT_TRUE(AState().reconnecting && BState().reconnecting);
+  EXPECT_EQ(call_.log->gone.load() + B().log->gone.load(), 0);
+  ASSERT_TRUE(EndAtB(b_dead_link_));
+  ConnectDirectLink("b-again");
+  Result back;
+  call_.set->MigrateTo(direct_link_, back.Fn());
+  ASSERT_TRUE(SendUntil([&] { return back.done.load(); }));
+  ASSERT_TRUE(back.ok()) << back.Message();
+  ExpectBackOn(AState().active_gen);
 }
 
 // ... and with another direct link to the peer up (the election's winner), the driver moves onto it at once — not after

@@ -23,6 +23,8 @@
 //      {"cmd":"leave"}                                         (the active call)
 //      {"cmd":"watch"}                                         (start counting media afresh: frames, the longest gap)
 //      {"cmd":"network"}                                       (the device's network moved, as a monitor says)
+//      {"cmd":"late_accepts","ms":N}                           (a CallAccept reaches this device N ms late: a delivery
+//                                                              that lets what was sent after it go first)
 //      {"cmd":"state"}  {"cmd":"snapshot"}  {"cmd":"quit"}
 // --tone/--phone: {"cmd":"audio_state"}                     (the cross-call ledger, B2; and the phone's model)
 //      {"cmd":"other_app_audio","args":["start"|"stop", "mixable"?, "no_end"?]}  {"cmd":"os_call","args":["start"|"end"]}
@@ -733,9 +735,13 @@ private:
       std::stringstream buf;
       buf << in.rdbuf();
       in.close();
-      std::filesystem::remove(path, ec);
       auto file = pp::common::TryParseObject(buf.str());
       auto received = file ? ReadLabControlFile(*file) : std::nullopt;
+      if (received && received->control.type == CallControlType::CallAccept &&
+          util::NowUnixMs() < received->sent_at_ms + late_accepts_ms_) {
+        continue; // read again once it is due
+      }
+      std::filesystem::remove(path, ec);
       if (!received) {
         continue;
       }
@@ -792,6 +798,11 @@ private:
       Watch();
     } else if (name == "network") {
       NetworkMoved();
+    } else if (name == "late_accepts") {
+      late_accepts_ms_ = cmd.getIf<int64_t>("ms").value_or(0);
+      Object o = Event("late_accepts");
+      o.set("ok", true);
+      Emit(o);
     } else if (name == "state") {
       State();
     } else if (LabAudio::Takes(name)) {
@@ -1198,6 +1209,7 @@ private:
   uint64_t sent_ = 0;
   uint64_t network_generation_ = 0;
   int64_t next_inbox_poll_ms_ = 0;
+  int64_t late_accepts_ms_ = 0;
   int64_t next_sample_ms_ = 0;
 };
 

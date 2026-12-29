@@ -261,7 +261,7 @@ order instead (a synchronous host call stays one until its own commit, with the 
       - a mobility class flip mid-call (the upgrade disarmed and re-armed, the standby armed; modelled in S2, not
         written) — `pair_mobility_flip`;
       - the upgrade's and the standby's attempts running out — `pair_upgrade_gives_up`, `pair_standby_gives_up`;
-      - a re-anchor onto a relayed link, which does not arm the upgrade (CURRENT_STATE's open item, pinned as it is)
+      - a re-anchor onto a relayed link, which does not arm the upgrade (CURRENT_STATE's open item, pinned as it is; it does since K016)
         — `pair_reanchor_onto_relayed`;
       - the TX-only escalation whose circuit fails, so the call restarts break before make, and B44's commit when the
         direct path recovers — `pair_tx_only_restart`.
