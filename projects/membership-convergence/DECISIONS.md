@@ -173,18 +173,25 @@ theirs; a decline about anyone is taken from anyone.
      Joined and this device's roster goes out, as when X is heard (5). The row is the call's: it moves whether or not the
      call's media is made on this device yet. Of a row that is Joined an attach says nothing new. From anyone who is
      Left, Declined, Missed or Removed it is dropped, as before.
+   - **Which stay:** an attach its sender sent before their last leave is of an earlier stay and moves nobody. A device
+     keeps when each one who left says they sent their last leave, and compares: both times are the sender's own.
    - **The relay:** the count is looked at as when a roster lists X, so a call of two leaves its direct path at three.
      Which relay the group is on stays its owner's word: a device that holds that word (LS009 change 5) takes the relay
      it names, also when it came while this device still counted two, and does not follow an attach that names another.
    - **Why 5 and 6 do not cover it:** a device that never learned of the others stays on its direct path, so it hears no
      frames from the relay (5). Its only roster went out before the others were in, so nobody saw it lack them (6).
-   - **Bounds:** once for each person and stay, since the row moves once. No ask, no counter, no timer, no new wire. 6
-     keeps its once per gap, and 7 its four. An older version sends this attach already: only the device that takes it
-     needs the rule.
+   - **Bounds:** once for each person and stay, since the row moves once. One time kept for each person of the call, gone
+     with this device's part in it. No ask, no counter, no timer, no new wire. 6 keeps its once per gap, and 7 its four.
+     An older version sends this attach already: only the device that takes it needs the rule.
    - **What is left:** someone of whom a device gets neither a roster that names them joined nor an attach of their own.
      It does not know that they are in, and does not hear them. The owner's attach alone does not tell it who is in.
+     And someone who left and is back, whose times do not compare: a leave that says no time counts as after all they
+     send, an attach that says none as before it, and of a person with two devices whose clocks are apart a real attach
+     may not count. The call is then where it was before this rule: their answer or a roster brings them in. Both times
+     are the sender's own word, about their own row alone, so a wrong one moves nobody else.
 
-   Shown by the test bed: a call in which no roster ever reaches one device, and one attach that brings the rosters back.
+   Shown by the test bed: a call in which no roster ever reaches one device, one attach that brings the rosters back, and
+   one of an earlier stay that comes while its sender is rung again.
 
 **Rationale:** One writer per fact removes the class of bug, not one path of it. The coordinator's rotation is the
 only "gone" that also cuts the person off, so it is the only one that can be everyone's without leaving them half in.

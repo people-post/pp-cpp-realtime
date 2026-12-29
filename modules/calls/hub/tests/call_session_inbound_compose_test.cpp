@@ -46,6 +46,7 @@
 
 #include <algorithm>
 #include <tuple>
+#include <limits>
 #include <memory>
 #include <set>
 #include <string>
@@ -2179,8 +2180,18 @@ protected:
     ASSERT_TRUE(sessions_->UpsertParticipant(row));
   }
 
-  /** `from` says that it has its seat on the call's relay. */
-  void ReceiveAttach(const std::string& call_id, const std::string& from) {
+  /** `from` leaves, and says it sent that at `sent_at_ms`. */
+  void ReceiveLeave(const std::string& call_id, const std::string& from, const int64_t sent_at_ms) {
+    auto detail = CallControlCodec::EncodeLeave({call_id, from});
+    ASSERT_TRUE(detail);
+    InboundCallControl msg = ControlFrom(CallControlType::CallLeave, *detail, from);
+    msg.sent_at_ms = sent_at_ms;
+    ASSERT_TRUE(OnCallsOwner([&] { return csm_->ApplyInboundControl(msg); }));
+  }
+
+  /** `from` says that it has its seat on the call's relay, and (`sent_at_ms`) when it said so: none, now. */
+  void ReceiveAttach(const std::string& call_id, const std::string& from,
+                     const std::optional<int64_t> sent_at_ms = std::nullopt) {
     CallSfuAttachDetail attach;
     attach.call_id = call_id;
     attach.hop_peer_id = "12D3KooWHop";
@@ -2188,7 +2199,8 @@ protected:
     attach.publisher_stream_id = 7;
     auto detail = CallControlCodec::EncodeSfuAttach(attach);
     ASSERT_TRUE(detail);
-    const InboundCallControl msg = ControlFrom(CallControlType::CallSfuAttach, *detail, from);
+    InboundCallControl msg = ControlFrom(CallControlType::CallSfuAttach, *detail, from);
+    msg.sent_at_ms = sent_at_ms.value_or(msg.sent_at_ms);
     ASSERT_TRUE(OnCallsOwner([&] { return csm_->ApplyInboundControl(msg); }));
   }
 };
@@ -2246,8 +2258,12 @@ TEST_F(CallGuestComposeTest, AnAttachMovesNobodyInACallThisDeviceIsNotIn) {
   PutRow(call_id, local_identity_, CallParticipantState::Ringing);
   ReceiveAttach(call_id, "account:bob");
   EXPECT_EQ(StateOf(call_id, "account:bob"), CallParticipantState::Ringing) << "still ringing here";
+}
 
-  PutRow(call_id, local_identity_, CallParticipantState::Joined);
+TEST_F(CallGuestComposeTest, AnAttachMovesNobodyOnceTheCallHasEnded) {
+  const std::string call_id = "call:attach-ended";
+  SeedGroupCallWithGuest(call_id);
+  PutRow(call_id, "account:bob", CallParticipantState::Ringing);
   auto session = sessions_->LoadSession(call_id);
   ASSERT_TRUE(session && session->has_value());
   CallSession ended = **session;
@@ -2255,6 +2271,59 @@ TEST_F(CallGuestComposeTest, AnAttachMovesNobodyInACallThisDeviceIsNotIn) {
   ASSERT_TRUE(sessions_->UpsertSession(ended));
   ReceiveAttach(call_id, "account:bob");
   EXPECT_EQ(StateOf(call_id, "account:bob"), CallParticipantState::Ringing) << "the call is over";
+}
+
+// An attach sent no later than its sender's last leave is of an earlier stay. Both times are the sender's own word, so
+// each odd one is tried: at worst their row stays as it is and waits for their answer.
+TEST_F(CallGuestComposeTest, AnAttachSentBeforeItsSendersLastLeaveMovesNobody) {
+  constexpr int64_t kMost = std::numeric_limits<int64_t>::max();
+  constexpr int64_t kLeast = std::numeric_limits<int64_t>::min();
+  struct Case {
+    const char* what;
+    int64_t leave;
+    int64_t attach;
+    CallParticipantState then;
+  };
+  const Case cases[] = {
+      {"sent before the leave", 2'000, 1'999, CallParticipantState::Ringing},
+      {"sent with it", 2'000, 2'000, CallParticipantState::Ringing},
+      {"sent after it", 2'000, 2'001, CallParticipantState::Joined},
+      {"an attach that says no time", 2'000, 0, CallParticipantState::Ringing},
+      {"an attach at the least", 2'000, kLeast, CallParticipantState::Ringing},
+      {"an attach at the most", 2'000, kMost, CallParticipantState::Joined},
+      {"a leave that says no time", 0, 2'000, CallParticipantState::Ringing},
+      {"neither says one", 0, 0, CallParticipantState::Ringing},
+      {"a leave at the least", kLeast, 2'000, CallParticipantState::Ringing},
+      {"a leave at the most", kMost, 2'000, CallParticipantState::Ringing},
+      {"both at the most", kMost, kMost, CallParticipantState::Ringing},
+  };
+  int n = 0;
+  for (const Case& c : cases) {
+    const std::string call_id = "call:attach-earlier-" + std::to_string(n++);
+    SeedGroupCallWithGuest(call_id);
+    ReceiveLeave(call_id, "account:bob", c.leave);
+    ASSERT_EQ(StateOf(call_id, "account:bob"), CallParticipantState::Left) << c.what;
+    PutRow(call_id, "account:bob", CallParticipantState::Ringing);
+    PutRow(call_id, "account:peer", CallParticipantState::Ringing);
+    ReceiveAttach(call_id, "account:bob", c.attach);
+    EXPECT_EQ(StateOf(call_id, "account:bob"), c.then) << c.what;
+    ReceiveAttach(call_id, "account:peer", 1);
+    EXPECT_EQ(StateOf(call_id, "account:peer"), CallParticipantState::Joined) << c.what << ": who never left";
+  }
+}
+
+// The last leave counts, also when an earlier one comes after it.
+TEST_F(CallGuestComposeTest, AnEarlierLeaveThatComesLateChangesNoTime) {
+  const std::string call_id = "call:attach-two-leaves";
+  SeedGroupCallWithGuest(call_id);
+  ReceiveLeave(call_id, "account:bob", 3'000);
+  PutRow(call_id, "account:bob", CallParticipantState::Joined);
+  ReceiveLeave(call_id, "account:bob", 1'000);
+  PutRow(call_id, "account:bob", CallParticipantState::Ringing);
+  ReceiveAttach(call_id, "account:bob", 2'000);
+  EXPECT_EQ(StateOf(call_id, "account:bob"), CallParticipantState::Ringing);
+  ReceiveAttach(call_id, "account:bob", 3'001);
+  EXPECT_EQ(StateOf(call_id, "account:bob"), CallParticipantState::Joined);
 }
 
 // V062 3: a plain member's call_remove is refused; the owner's takes the guest out (her leave: the key rotates).

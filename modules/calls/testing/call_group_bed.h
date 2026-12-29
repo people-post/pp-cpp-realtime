@@ -51,6 +51,8 @@ struct Envelope {
   std::string sender;
   std::optional<CallControlType> kind;
   std::optional<std::string> group_kind;
+  /** When it was sent, which a message held back keeps. */
+  int64_t sent_at_ms = util::NowUnixMs();
 };
 
 /**
@@ -504,7 +506,7 @@ private:
       }
       return;
     }
-    (void)sides_[env.to].Deliver(env.msg, env.sender);
+    (void)sides_[env.to].Deliver(env.msg, env.sender, env.sent_at_ms);
   }
 
   void Route(size_t from, const std::string& peer, const CallControl& msg) {

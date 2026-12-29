@@ -1552,6 +1552,7 @@ Roe<void> CallSessionWorkflow::EndCallLocal(CallSession& session, const std::opt
   pair_sends_.erase(session.call_id);
   EndKeyStay(session.call_id);
   not_heard_.erase(session.call_id);
+  left_sent_ms_.erase(session.call_id);
   live_calls_.Close(session.call_id, reason);
   // The decision is recorded before the media stops: nothing about a slow stop may leave the call looking live. The
   // stop itself never waits on the devices (L016).
@@ -1736,6 +1737,7 @@ Roe<void> CallSessionWorkflow::LeaveCall(const std::string& call_id, const LiveC
   pair_sends_.erase(call_id);
   EndKeyStay(call_id);
   not_heard_.erase(call_id);
+  left_sent_ms_.erase(call_id);
   std::erase_if(remove_resends_, [&](const RemoveResend& resend) { return resend.call_id == call_id; });
   removed_sets_.erase(call_id); // the rows keep the counts
   epoch_moved_at_ms_.erase(call_id);
@@ -2541,7 +2543,7 @@ Roe<void> CallSessionWorkflow::HandleInboundDecline(const std::string& detail_js
 }
 
 Roe<void> CallSessionWorkflow::HandleInboundLeave(const std::string& detail_json, const std::string& sender_identity,
-                                                  const std::string& local_identity) {
+                                                  const std::string& local_identity, const int64_t sent_at_ms) {
   auto leave = CallControlCodec::DecodeLeave(detail_json);
   if (!leave) {
     return leave.error();
@@ -2551,6 +2553,11 @@ Roe<void> CallSessionWorkflow::HandleInboundLeave(const std::string& detail_json
     log().info << "CallLeave ignored: it names someone else call_id=" << pp::logging::LogId(leave->call_id)
                << " from=" << pp::logging::LogId(sender_identity) << " names=" << pp::logging::LogId(leave->identity);
     return {};
+  }
+  if (auto session = sessions_.LoadSession(leave->call_id);
+      session && session->has_value() && (*session)->state != CallSessionState::Ended) {
+    int64_t& last = left_sent_ms_[leave->call_id][sender_identity];
+    last = std::max(last, sent_at_ms > 0 ? sent_at_ms : std::numeric_limits<int64_t>::max());
   }
   return ParticipantGone(leave->call_id, sender_identity, local_identity);
 }
@@ -2606,7 +2613,8 @@ void CallSessionWorkflow::TakeAsJoined(CallParticipant row) {
   reports_.Emit(workflow_report::Changed{});
 }
 
-bool CallSessionWorkflow::TakeAttachAsTheirJoin(const std::string& call_id, const std::string& sender) {
+bool CallSessionWorkflow::TakeAttachAsTheirJoin(const std::string& call_id, const std::string& sender,
+                                                const int64_t sent_at_ms) {
   auto local =
       host_.wire.local_account_identity ? host_.wire.local_account_identity() : Roe<std::string>(std::string());
   if (!local || !call_queries::SenderIsJoined(sessions_, call_id, *local)) {
@@ -2616,6 +2624,13 @@ bool CallSessionWorkflow::TakeAttachAsTheirJoin(const std::string& call_id, cons
   if (!row || !row->has_value() ||
       ((*row)->state != CallParticipantState::Invited && (*row)->state != CallParticipantState::Ringing)) {
     return false;
+  }
+  if (const auto call = left_sent_ms_.find(call_id); call != left_sent_ms_.end()) {
+    if (const auto left = call->second.find(sender); left != call->second.end() && sent_at_ms <= left->second) {
+      log().info << "CallSfuAttach: sent before its sender's last leave, not taken as joined call_id="
+                 << pp::logging::LogId(call_id) << " from=" << pp::logging::LogId(sender);
+      return false; // of an earlier stay: they were asked again since, and have not answered
+    }
   }
   if (!MayHoldCallKey(call_id, sender, KeyHandout::ToTheirRow)) {
     log().info << "CallSfuAttach: its sender may not hold the call's key, not taken as joined call_id="
@@ -2874,13 +2889,13 @@ void CallSessionWorkflow::NoteJoined(const std::string& call_id, const std::stri
 }
 
 Roe<void> CallSessionWorkflow::HandleInboundSfuAttach(const std::string& detail_json,
-                                                      const std::string& sender_identity) {
+                                                      const std::string& sender_identity, const int64_t sent_at_ms) {
   auto attach = CallControlCodec::DecodeSfuAttach(detail_json);
   if (!attach) {
     return attach.error();
   }
   // MC003 8, before the media counts who is in: the row is the call's, whether or not its media is made here yet.
-  const bool joined_by_it = TakeAttachAsTheirJoin(attach->call_id, sender_identity);
+  const bool joined_by_it = TakeAttachAsTheirJoin(attach->call_id, sender_identity, sent_at_ms);
   if (CallMedia* call = call_media_.Media(attach->call_id)) {
     if (auto joined = sessions_.CountJoined(attach->call_id); joined_by_it && joined) {
       call->OnJoinedCountObserved(*joined); // as after a roster: a call of two leaves its direct path at three
@@ -3143,6 +3158,7 @@ void CallSessionWorkflow::EndOurPartToRejoin(const std::string& call_id, const s
   pair_sends_.erase(call_id);
   EndKeyStay(call_id);
   not_heard_.erase(call_id);
+  left_sent_ms_.erase(call_id);
   std::erase_if(remove_resends_, [&](const RemoveResend& resend) { return resend.call_id == call_id; });
   removed_sets_.erase(call_id); // the rows keep the counts
   epoch_moved_at_ms_.erase(call_id);

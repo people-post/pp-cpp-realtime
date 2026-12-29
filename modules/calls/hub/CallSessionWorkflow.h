@@ -317,12 +317,14 @@ public:
   /** V070 3: the CallAccept detail this device sent for `call_id` (the last few calls); none when it sent none. */
   std::optional<std::string> AcceptSentForCall(const std::string& call_id) const;
   Roe<void> HandleInboundDecline(const std::string& detail_json, const std::string& sender_identity);
+  /** `sent_at_ms`: when the sender says it was sent (InboundCallControl); an attach they sent no later moves no row. */
   Roe<void> HandleInboundLeave(const std::string& detail_json, const std::string& sender_identity,
-                               const std::string& local_identity);
+                               const std::string& local_identity, int64_t sent_at_ms);
   /** `sender_identity`: the lane's verified sender — joined, and in a call we are in, it gets our relay grant. */
   Roe<void> HandleInboundRoster(const std::string& detail_json, const std::string& sender_identity);
   /** The sender has its seat on the call's relay: its own word that it is in (MC003 8), then the media's to follow. */
-  Roe<void> HandleInboundSfuAttach(const std::string& detail_json, const std::string& sender_identity);
+  Roe<void> HandleInboundSfuAttach(const std::string& detail_json, const std::string& sender_identity,
+                                   int64_t sent_at_ms);
   /** LS009 change 5: the group's owner named the group's relay by number (`call_group_relay`). */
   Roe<void> HandleInboundGroupRelay(const std::string& detail_json, const std::string& sender_identity);
   Roe<void> HandleInboundSfuAttachFailed(const std::string& detail_json, const std::string& sender_identity);
@@ -686,10 +688,15 @@ private:
   void TakeAsJoined(CallParticipant row);
   /**
    * MC003 8: `sender`'s own `CallSfuAttach` came: they have a seat on the call's relay, so they are in. Their row alone,
-   * and only while it is Invited or Ringing, this device is in the call and they may hold its key (as their accept). True:
-   * the row moved.
+   * and only while it is Invited or Ringing, this device is in the call, they may hold its key (as their accept) and
+   * they sent it after their last leave. True: the row moved.
    */
-  bool TakeAttachAsTheirJoin(const std::string& call_id, const std::string& sender);
+  bool TakeAttachAsTheirJoin(const std::string& call_id, const std::string& sender, int64_t sent_at_ms);
+  /**
+   * Per call: when each one who left it says they sent their last leave, by their own clock; a leave that says no time
+   * counts as after all they send. One value for each person of the call, gone when this device's part in it ends.
+   */
+  std::map<std::string, std::map<std::string, int64_t>> left_sent_ms_;
   /** `who` is in the call now: the key's coordinator sends them its key. */
   void NoteJoined(const std::string& call_id, const std::string& who, const std::string& local_identity);
   /** NoteJoined for everyone joined now who was not in `joined_before` (a roster just applied). */
