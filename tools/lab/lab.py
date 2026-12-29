@@ -106,8 +106,9 @@ class RealtimeNode(LabNode):
     def watch(self):
         return self.command("watch", 15, cmd="watch")
 
-    def network(self):
-        return self.command("network", 15, cmd="network")
+    def network(self, cellular=False):
+        """The device's network moved, onto mobile data when `cellular` (an older node knows no difference)."""
+        return self.command("network", 15, cmd="network", cellular=cellular)
 
     def state(self):
         return self.command("state", 20, cmd="state")
@@ -524,22 +525,23 @@ def link_lost_and_mended(s):
     hang_up(s, b, a, call_id)
 
 
-def path_lost_on(s, name):
-    """The number of the path `name`'s call lost last, from its log (an older build says it too); None: it lost none."""
-    number, lost = 0, None
+def counts_from(s, name):
+    """The path number `name`'s end counted the next path from when both its paths went: that of the path it was on before
+    the call's last switch, or is still on when there was none since. From its log (an older build says it too)."""
+    numbers = [0]
+    switched = False
     with open(os.path.join(s.out, f"{s.name}-{name}.log"), errors="replace") as log:
         for line in log:
             if "[LivePaths]" not in line:
                 continue
             on = re.search(r"(?:switched|failover|back onto the path it left) .*path_gen=(\d+)", line)
             if on:
-                number = int(on.group(1))
-            elif "path lost" in line:
-                lost = number
-    return lost
+                numbers.append(int(on.group(1)))
+                switched = "switched" in line
+    return numbers[-2] if switched else numbers[-1]
 
 
-def network_moved(s):
+def network_moved(s, cellular=False, mover_calls=True):
     """C22 — a 1:1 call between two devices, each behind its own cone NAT (C3's network), on a direct link with the relay
     behind it; one leaves its network for another, as a phone that goes from Wi-Fi to mobile: its interface goes down, a
     moment later another comes up with another address behind another NAT, and the app says that the network changed.
@@ -553,7 +555,8 @@ def network_moved(s):
     s.net.service_routes("r3")
     a, b = devices(s, ["a", "b"], seeds)
     introduce([(a, ips["a"]), (b, ips["b"])])
-    call_id, _ = place_and_answer(s, a, b, timeout=60)
+    caller, called = (a, b) if mover_calls else (b, a)
+    call_id, _ = place_and_answer(s, caller, called, timeout=60)
     first = until([a, b], lambda st: all(x.get("path_kind") in DIRECT for x in st.values()), MOVE_S, step=0.5)
     s.expect("the call is on a direct link", all(x.get("path_kind") in DIRECT for x in first.values()),
              {n: st.get("path_kind") for n, st in first.items()})
@@ -561,7 +564,7 @@ def network_moved(s):
     sh("ip -n a link set eth0 down")
     time.sleep(NETWORK_GAP_S)
     s.net.attach("a", "mobile0", "mobile", "10.9.0.2/24", "10.9.0.1")
-    a.network()
+    a.network(cellular)
     moved = time.monotonic()
     for node in (a, b):
         node.watch()
@@ -587,10 +590,10 @@ def network_moved(s):
         time.sleep(0.1)
     s.results["advertises_new_after_s"] = listen_after
     s.results["path_kind"] = {n: st.get("path_kind") for n, st in states.items()}
-    lost = {n.name: path_lost_on(s, n.name) for n in (a, b)}
-    s.results["lost_path"] = lost
-    s.expect("each end lost another path (the case this scenario is for)",
-             None not in lost.values() and lost["a"] != lost["b"], lost)
+    counted = {n.name: counts_from(s, n.name) for n in (a, b)}
+    s.results["counts_from"] = counted
+    s.expect("the ends count the next path from different numbers (the case this scenario is for)",
+             counted["a"] != counted["b"], counted)
     if says_listen:
         s.expect("the device that moved advertises its new address alone", listen_after is not None,
                  states.get("a", {}).get("listen"))
@@ -600,6 +603,17 @@ def network_moved(s):
         s.expect(f"{name}: the same call", call_row(state, call_id).get("state") == "Joined", state)
     steady(s, [a, b], seconds=4)
     hang_up(s, b, a, call_id)
+
+
+def network_moved_to_mobile_data(s):
+    """C23 — C22, the other network being mobile data: the pair's policy changes with it (the relay anchors the call)."""
+    network_moved(s, cellular=True)
+
+
+def network_moved_at_the_called(s):
+    """C24 — C22, but the device that moves was called. It reaches the caller again after its network
+    change; the caller learns of the loss from the silence alone."""
+    network_moved(s, mover_calls=False)
 
 
 def link_lost_for_good(s):
@@ -1113,6 +1127,8 @@ SCENARIOS = {
     "C20": os_events_in_a_call,
     "C21": relayed_call_goes_direct,
     "C22": network_moved,
+    "C23": network_moved_to_mobile_data,
+    "C24": network_moved_at_the_called,
 }
 
 # Run again between versions (CL004): which devices take the older build, each way round.

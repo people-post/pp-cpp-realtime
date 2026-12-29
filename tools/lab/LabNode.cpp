@@ -22,7 +22,8 @@
 //      {"cmd":"accept"}  {"cmd":"decline"}                     (the top ring)
 //      {"cmd":"leave"}                                         (the active call)
 //      {"cmd":"watch"}                                         (start counting media afresh: frames, the longest gap)
-//      {"cmd":"network"}                                       (the device's network moved, as a monitor says)
+//      {"cmd":"network","cellular":C}                          (the device's network moved, as a monitor says; C: onto
+//                                                               mobile data, else false or absent)
 //      {"cmd":"state"}  {"cmd":"snapshot"}  {"cmd":"quit"}
 // --tone/--phone: {"cmd":"audio_state"}                     (the cross-call ledger, B2; and the phone's model)
 //      {"cmd":"other_app_audio","args":["start"|"stop", "mixable"?, "no_end"?]}  {"cmd":"os_call","args":["start"|"end"]}
@@ -791,7 +792,7 @@ private:
     } else if (name == "watch") {
       Watch();
     } else if (name == "network") {
-      NetworkMoved();
+      NetworkMoved(cmd.getIf<bool>("cellular").value_or(false));
     } else if (name == "state") {
       State();
     } else if (LabAudio::Takes(name)) {
@@ -928,7 +929,7 @@ private:
   }
 
   /** The device's network moved (a new attachment): what a product's network monitor tells the mesh and the calls. */
-  void NetworkMoved() {
+  void NetworkMoved(const bool cellular) {
     mesh::LocalNetworkChange local;
     local.was_online = true;
     local.online = true;
@@ -939,6 +940,8 @@ private:
     change.previous.online = true;
     change.previous.fingerprint = "lab:" + std::to_string(network_generation_ - 1);
     change.current.online = true;
+    change.current.transport = cellular ? NetworkTransport::Cellular : NetworkTransport::Wifi;
+    change.current.expensive = cellular;
     change.current.fingerprint = "lab:" + std::to_string(network_generation_); // another attachment
     network_->OnLocalNetworkChanged(change.current, &local);
     Object o = Event("network");

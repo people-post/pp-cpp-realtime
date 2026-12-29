@@ -111,9 +111,15 @@ mesh::PeerReachRequest MeshReachRequest(const LivePairReachCase reach_case, cons
       }
       break;
     case LivePairReachCase::AnswererDial:
+      request.mode = mesh::PeerReachMode::Reach;
+      ApplyPathPolicy(request, intent, policy);
+      break;
     case LivePairReachCase::Reanchor:
       request.mode = mesh::PeerReachMode::Reach;
       ApplyPathPolicy(request, intent, policy);
+      // The session is silent meanwhile, and the address it had may be gone for good: the relay beside the dial, not
+      // after its whole budget. A direct link that lands later still takes the session over (the upgrade).
+      request.race_circuit = true;
       break;
     case LivePairReachCase::Standby:
       request.mode = mesh::PeerReachMode::Reach;
