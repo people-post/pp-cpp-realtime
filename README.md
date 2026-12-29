@@ -67,6 +67,10 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v1.1.0**: in a group call, an answer that did not come to who rang is asked for and sent again
+  (membership-convergence MC003 7). Both devices need this version: with an older one at either end, or with every ask or
+  answer lost, a call that waits for that answer to move onto its relay does not settle. `CallSessionQueries.h` gains
+  `JoinedWithoutTheirAccept`; the test bed's switchboard rules gain `after`.
 - **v1.0.0**: live, calls and the lab as they were in pp-cpp-comms v0.95.0, the repository they came from (pp-specs
   `programs/dependency-graph` DG014), with their history: the same include paths, names, targets and behaviour. The
   build's own helpers and options have this repository's name (`PpRealtime*.cmake`, `PP_REALTIME_*`), and so has the
