@@ -706,23 +706,25 @@ def group_member_moves(s, mover="c"):
     steady(s, nodes, seconds=5, publishers=2)
     moving = next(n for n in nodes if n.name == mover)
     others = [n for n in nodes if n is not moving]
+    for node in nodes:
+        node.watch()  # from before the change: what the two who stay miss in it counts
     sh(f"ip -n {mover} link set eth0 down")
     time.sleep(NETWORK_GAP_S)
     s.net.attach(mover, "mobile0", "mobile", "10.9.0.2/24", "10.9.0.1")
     moving.network()
     moved = time.monotonic()
-    for node in nodes:
-        node.watch()
+    before = {node.name: stream_rx(node.state()) for node in nodes}
 
-    def hears_two(state):
-        return in_call(state) and len([v for v in stream_rx(state).values() if v > FRAMES_PER_SECOND]) >= 2
+    def hears_two(name, state):
+        since = [rx - before[name].get(stream, 0) for stream, rx in stream_rx(state).items()]
+        return in_call(state) and len([v for v in since if v > FRAMES_PER_SECOND]) >= 2
 
     back = {}
     states = {}
     while time.monotonic() - moved < NETWORK_MOVE_S and len(back) < len(nodes):
         for node in nodes:
             states[node.name] = node.state()
-            if node.name not in back and hears_two(states[node.name]):
+            if node.name not in back and hears_two(node.name, states[node.name]):
                 back[node.name] = round(time.monotonic() - moved, 1)
         time.sleep(0.1)
     s.results["back_after_s"] = back
@@ -733,7 +735,7 @@ def group_member_moves(s, mover="c"):
                  states[node.name])
     for node in others:
         gaps = watch(states[node.name])
-        s.expect(f"{node.name}: no gap past 1000 ms (the two who stayed)", 0 <= gaps.get("max_gap_ms", -1) <= 1000, gaps)
+        s.expect(f"{node.name}: no gap past 1000 ms (the two who stayed)", 0 < gaps.get("max_gap_ms", -1) <= 1000, gaps)
     steady(s, nodes, seconds=5, publishers=2)
     for node in nodes:
         node.leave()
