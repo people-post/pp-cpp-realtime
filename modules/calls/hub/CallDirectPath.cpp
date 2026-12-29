@@ -499,9 +499,12 @@ void CallDirectPath::Handle(DirectPathEvent& event) {
 void CallDirectPath::OnPathChanged(const std::string& call_id, const LiveLinkKind kind) {
   log().info << "call-media path migrated call_id=" << pp::logging::LogId(call_id)
              << " path=" << (kind == LiveLinkKind::Relayed ? "circuit" : "direct");
-  // A live call moved onto a relayed link: a failover onto its relayed standby (K003 / K013) or a quiet rebind (K011).
-  // (A reconnect's re-anchor and the TX-only escalation come from other phases.)
-  const bool relayed_from_live = kind == LiveLinkKind::Relayed && PairPath().Is(LiveSessionPath::State::Live);
+  // The call is on a relayed link for want of a direct one: a live call's failover onto its relayed standby (K003 /
+  // K013) or quiet rebind (K011), or a call back after it lost its last path (K016). The TX-only escalation is neither:
+  // it left a direct link that carried nothing.
+  const bool wants_direct_again =
+      kind == LiveLinkKind::Relayed &&
+      (PairPath().Is(LiveSessionPath::State::Live) || PairPath().Recovering(LiveSessionPath::Why::LinkLost));
   if (kind == LiveLinkKind::Direct) {
     CancelDirectUpgrade();
     ArmRelayStandby(call_id); // after a failover onto a direct standby, keep a relay behind it
@@ -513,7 +516,7 @@ void CallDirectPath::OnPathChanged(const std::string& call_id, const LiveLinkKin
     reach_link_ = LivePairLink{LiveLinkKind::Relayed, false};
   }
   Step(LivePathEvent::Migrated, call_id);
-  if (relayed_from_live) {
+  if (wants_direct_again) {
     // A relayed call, Live: its upgrade punches start over, as on a network change (k3, K012).
     CancelDirectUpgrade();
     ArmDirectUpgrade(call_id);

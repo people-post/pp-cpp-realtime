@@ -319,6 +319,7 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
   mesh::PendingDones<LivePathDone> dones;
   std::atomic<bool> ignore_path_requests_for_test{false};
   std::atomic<bool> takes_only_next_number_for_test{false};
+  std::atomic<bool> busy_while_retiring_for_test{false};
   std::atomic<mesh::PeerLinkKind> silenced_kind_for_test{mesh::PeerLinkKind::Unknown};
   std::atomic<uint64_t> next_id{1};
   pp::amp::AmpGuest::IoTickId tick_id = 0;
@@ -1389,11 +1390,21 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
     if (message.media_epoch != target->options.media_epoch) {
       return reject("media_epoch");
     }
-    if (target->retiring || (target->migration && !target->migration->initiator)) {
+    if ((target->migration && !target->migration->initiator) ||
+        (target->retiring && busy_while_retiring_for_test.load(std::memory_order_relaxed))) {
       return reject("busy");
     }
     if (!TakesNumber(*target, gen, standby_only)) {
       return reject(kRefusedNumber);
+    }
+    if (target->retiring) {
+      // The number says that the peer is not on that path: from there it would have asked for this end's own number,
+      // refused above. Nor is it retiring at the peer (CannotMigrate). After a reconnect the peer has no path to release,
+      // and this end would refuse its next move until the path's abandon time.
+      Log().info << "live paths: path let go set=" << target->id << " path_gen=" << target->retiring->gen
+                 << " (the peer moves on)";
+      DropPath(*target->retiring);
+      target->retiring.reset();
     }
     // Fresh channels on a link this set already holds a path on: the peer has let the old ones go, and their close is
     // still on the way (Amp keeps no order across a link's channels): the new ones replace them, rather than being
@@ -2220,6 +2231,10 @@ void LivePaths::SetIgnorePathRequestsForTest(const bool ignore) {
 
 void LivePaths::SetTakesOnlyNextNumberForTest(const bool only_next) {
   impl_->takes_only_next_number_for_test.store(only_next, std::memory_order_relaxed);
+}
+
+void LivePaths::SetBusyWhileRetiringForTest(const bool busy) {
+  impl_->busy_while_retiring_for_test.store(busy, std::memory_order_relaxed);
 }
 
 void LivePaths::SetSilencedKindForTest(const mesh::PeerLinkKind kind) {
