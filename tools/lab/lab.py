@@ -11,6 +11,7 @@ each way round (CL004)."""
 import argparse
 import json
 import os
+import re
 import shutil
 import signal
 import sys
@@ -30,6 +31,12 @@ STEADY_MAX_GAP_MS = 400
 MOVE_S = 60
 MOVE_MAX_GAP_MS = 250
 MOVE_SLACK_FRAMES = 5
+# A device that moves to another network in a call: how long until media flows both ways again.
+NETWORK_MOVE_S = 30
+# ... and how long it is on neither network between the two: its call finds both its paths dead, one after the other.
+NETWORK_GAP_S = 0.5
+# The kinds of path that are direct, as a node's `path_kind` says them.
+DIRECT = ("direct", "punched")
 # The hearing check's tones (media/HearingMeter.h kHearingToneHz): a current device sends the one at its place in
 # `devices`, and says whose it hears (audio-resilience B1).
 TONES_HZ = [440, 560, 680, 800, 920, 1040, 1160, 1280]
@@ -442,10 +449,9 @@ def punched_call(s):
     s.results["first_path_kind"] = {n: st.get("path_kind") for n, st in states.items()}
     for node in (a, b):
         node.watch()
-    direct = ("direct", "punched")
-    moved = until([a, b], lambda st: all(x.get("path_kind") in direct for x in st.values()), 20, step=0.5)
+    moved = until([a, b], lambda st: all(x.get("path_kind") in DIRECT for x in st.values()), 20, step=0.5)
     s.results["path_kind"] = {n: st.get("path_kind") for n, st in moved.items()}
-    s.expect("the call moves onto a direct link", all(x.get("path_kind") in direct for x in moved.values()),
+    s.expect("the call moves onto a direct link", all(x.get("path_kind") in DIRECT for x in moved.values()),
              s.results["path_kind"])
     time.sleep(3)
     for node in (a, b):
@@ -475,11 +481,10 @@ def relayed_call_goes_direct(s):
     allow_udp("a")
     allow_udp("b")
     opened = time.monotonic()
-    direct = ("direct", "punched")
-    moved = until([a, b], lambda st: all(x.get("path_kind") in direct for x in st.values()), MOVE_S, step=0.5)
+    moved = until([a, b], lambda st: all(x.get("path_kind") in DIRECT for x in st.values()), MOVE_S, step=0.5)
     s.results["moved_after_s"] = round(time.monotonic() - opened, 1)
     s.results["path_kind"] = {n: st.get("path_kind") for n, st in moved.items()}
-    s.expect("the call moves onto a direct link", all(x.get("path_kind") in direct for x in moved.values()),
+    s.expect("the call moves onto a direct link", all(x.get("path_kind") in DIRECT for x in moved.values()),
              s.results["path_kind"])
     time.sleep(3)  # media on the new path a while
     end = {n.name: n.state() for n in (a, b)}
@@ -515,6 +520,84 @@ def link_lost_and_mended(s):
     for name, state in back.items():
         s.expect(f"{name}: back in the call", in_call(state), state)
         s.expect(f"{name}: the call did not end", call_row(state, call_id).get("state") == "Joined", state)
+    steady(s, [a, b], seconds=4)
+    hang_up(s, b, a, call_id)
+
+
+def path_lost_on(s, name):
+    """The number of the path `name`'s call lost last, from its log (an older build says it too); None: it lost none."""
+    number, lost = 0, None
+    with open(os.path.join(s.out, f"{s.name}-{name}.log"), errors="replace") as log:
+        for line in log:
+            if "[LivePaths]" not in line:
+                continue
+            on = re.search(r"(?:switched|failover|back onto the path it left) .*path_gen=(\d+)", line)
+            if on:
+                number = int(on.group(1))
+            elif "path lost" in line:
+                lost = number
+    return lost
+
+
+def network_moved(s):
+    """C22 — a 1:1 call between two devices, each behind its own cone NAT (C3's network), on a direct link with the relay
+    behind it; one leaves its network for another, as a phone that goes from Wi-Fi to mobile: its interface goes down, a
+    moment later another comes up with another address behind another NAT, and the app says that the network changed.
+    Both of the call's paths go, and the two ends lose them in another order: one on the relay last, the other on the
+    direct link, so they count the next path from different numbers (checked: else the run says nothing of that case).
+    The call goes on: media both ways within NETWORK_MOVE_S, each hears the other, the same call; and the
+    device advertises its new address, not the old."""
+    seeds, ips = behind_nats(s, ["a", "b"], "cone", routed=True)
+    s.net.bridge("mobile")
+    s.net.router("r3", "mid", "11.0.0.150/24", "mobile", "10.9.0.1/24", "cone")
+    s.net.service_routes("r3")
+    a, b = devices(s, ["a", "b"], seeds)
+    introduce([(a, ips["a"]), (b, ips["b"])])
+    call_id, _ = place_and_answer(s, a, b, timeout=60)
+    first = until([a, b], lambda st: all(x.get("path_kind") in DIRECT for x in st.values()), MOVE_S, step=0.5)
+    s.expect("the call is on a direct link", all(x.get("path_kind") in DIRECT for x in first.values()),
+             {n: st.get("path_kind") for n, st in first.items()})
+    steady(s, [a, b], seconds=5)  # past the move onto it: the relay is the standby
+    sh("ip -n a link set eth0 down")
+    time.sleep(NETWORK_GAP_S)
+    s.net.attach("a", "mobile0", "mobile", "10.9.0.2/24", "10.9.0.1")
+    a.network()
+    moved = time.monotonic()
+    for node in (a, b):
+        node.watch()
+
+    def flows(states):
+        return bool(states) and all(
+            in_call(x) and watch(x).get("rx", 0) >= FRAMES_PER_SECOND for x in states.values())
+
+    def listens(states):
+        parts = [part for address in states.get("a", {}).get("listen", []) for part in address.split("/")]
+        return "10.9.0.2" in parts and ips["a"] not in parts
+
+    says_listen = s.versions.get("a") != "old"  # an older node's state has no `listen`
+    listen_after = None
+    states = {}
+    while time.monotonic() - moved < NETWORK_MOVE_S and not (
+            flows(states) and (listen_after is not None or not says_listen)):
+        states = until([a, b], flows, 0)
+        if listen_after is None and listens(states):
+            listen_after = round(time.monotonic() - moved, 1)
+        if flows(states) and "back_after_s" not in s.results:
+            s.results["back_after_s"] = round(time.monotonic() - moved, 1)
+        time.sleep(0.1)
+    s.results["advertises_new_after_s"] = listen_after
+    s.results["path_kind"] = {n: st.get("path_kind") for n, st in states.items()}
+    lost = {n.name: path_lost_on(s, n.name) for n in (a, b)}
+    s.results["lost_path"] = lost
+    s.expect("each end lost another path (the case this scenario is for)",
+             None not in lost.values() and lost["a"] != lost["b"], lost)
+    if says_listen:
+        s.expect("the device that moved advertises its new address alone", listen_after is not None,
+                 states.get("a", {}).get("listen"))
+    for name, state in states.items():
+        s.expect(f"{name}: media flows again within {NETWORK_MOVE_S} s", in_call(state) and
+                 watch(state).get("rx", 0) >= FRAMES_PER_SECOND, state)
+        s.expect(f"{name}: the same call", call_row(state, call_id).get("state") == "Joined", state)
     steady(s, [a, b], seconds=4)
     hang_up(s, b, a, call_id)
 
@@ -1029,6 +1112,7 @@ SCENARIOS = {
     "C19": session_rewritten,
     "C20": os_events_in_a_call,
     "C21": relayed_call_goes_direct,
+    "C22": network_moved,
 }
 
 # Run again between versions (CL004): which devices take the older build, each way round.
@@ -1039,6 +1123,7 @@ VERSIONS = {
     "C10": [{"b": "old"}, {"a": "old"}],
     "C16": [{"c": "old"}, {"d": "old"}],
     "C21": [{"a": "old"}, {"b": "old"}],
+    "C22": [{"a": "old"}, {"b": "old"}],
 }
 
 

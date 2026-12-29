@@ -4,7 +4,9 @@
 #include <chrono>
 #include <climits>
 #include <cstdint>
+#include <initializer_list>
 #include <string>
+#include <vector>
 
 namespace pp::live {
 
@@ -52,6 +54,14 @@ inline constexpr int64_t kLivePathRetireAtMostMs = 5000;
 inline constexpr int64_t kLivePathRetireAbandonMs = 10000;
 
 /**
+ * How far past the highest path number it ever held a set without a path follows its peer. An end gets one ahead for
+ * each move it finished and the other did not; a reconnect window holds six moves that each run out their time
+ * (kLivePathReconnectWindowMs / kLivePathMigrateTimeoutMs), and two are to spare. Other timers (LivePathTimers) change
+ * how many it holds, not whether the ends can meet: only the end ahead is bounded, and it takes every lower number.
+ */
+inline constexpr uint32_t kLivePathNumberAhead = 8;
+
+/**
  * The paths' timers: live's own, by default the times above, which a host's settings may change. How long a set
  * without a path waits for a new one is the set's (LivePathSetOptions::reconnect_window).
  */
@@ -65,6 +75,26 @@ struct LivePathTimers {
   /** How long a move onto a new path may take. */
   std::chrono::milliseconds migrate_timeout{kLivePathMigrateTimeoutMs};
   bool operator==(const LivePathTimers&) const = default;
+};
+
+/**
+ * The numbers of a set's paths (`path_gen` on the wire; 0 = the path it started on). Each new path takes the active
+ * one's number plus one, so both ends agree on it while they are on one path. Two ends that lose their paths one by one
+ * can end on different ones: a set without a path therefore offers the next number of each path its peer may still count
+ * from, and takes the number its peer offers.
+ */
+class LivePathNumbers {
+public:
+  /** The set's paths are now these (the active one, the one before it, the standby): the peer may be on any of them. */
+  void Hold(std::initializer_list<uint32_t> paths);
+  /** What a set without a path offers once its first offer, `active` + 1, is refused: each held path's next number. */
+  std::vector<uint32_t> OffersAfter(uint32_t active) const;
+  /** A set without a path takes this number: a new path's, at most kLivePathNumberAhead past the highest ever held. */
+  bool TakesWithoutPath(uint32_t offered) const;
+
+private:
+  std::vector<uint32_t> held_{0};
+  uint32_t highest_ = 0;
 };
 
 /** Which of a set's paths holds a channel. */

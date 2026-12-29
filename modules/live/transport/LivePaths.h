@@ -352,6 +352,8 @@ public:
   // --- Test seams ---------------------------------------------------------------------------------------------------
   /** Never answer `migrate` / `path_add` (as when the message is lost, or the peer stops answering). */
   void SetIgnorePathRequestsForTest(bool ignore);
+  /** Without a path, still take the next number only, as a release before this rule does. */
+  void SetTakesOnlyNextNumberForTest(bool only_next);
   /** Send nothing (media, heartbeats) on paths of `kind`: the path goes quiet while its link stays up. */
   void SetSilencedKindForTest(mesh::PeerLinkKind kind);
   /** Inbound control channels held for their first message. */

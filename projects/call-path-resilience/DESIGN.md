@@ -74,7 +74,7 @@ CallSession (call_id, media_key, epoch, seq)            ← unchanged across pat
 Path kind: Direct (dialed ADP) | Punched (ADP via ACP burst) | Relayed (nested over circuit)
 ```
 
-- A **path** is (link, its bound control + media channels, `path_gen`). `path_gen` increments per new path in the call; both ends agree on it through the migrate hello.
+- A **path** is (link, its bound control + media channels, `path_gen`). `path_gen` increments per new path in the call; both ends agree on it through the migrate hello. Two ends that lose their paths one by one can end on different ones (one fell back to the standby, the other did not): an end without a path takes the number its peer offers (1 to 8 past the highest it ever held), and one refused for its number offers the next of each path it held.
 - The receiver accepts media on **any** path of the set (seq de-dupe), so overlap is harmless.
 - The sender sends on **active** only (overlap: may duplicate on old+new during the switch window, ≤ 1 s).
 
@@ -113,7 +113,7 @@ Initiator: the side whose local PeerId wins `LocalWinsPairGlare` (antisymmetric,
 
 1. Candidate path link is Connected (M1 event) and passes policy (M6).
 2. Initiator opens control + media channels on the candidate link and sends hello `{type:"migrate", call_id, media_epoch, path_gen: n+1}`.
-3. Responder accepts (bundle MediaReady, same call_id/epoch, `path_gen` = current+1) and binds the new channels as **standby**; replies `migrate_ok`.
+3. Responder accepts (bundle MediaReady, same call_id/epoch, `path_gen` = current+1, or, without a path, the initiator's: see *Model*) and binds the new channels as **standby**; replies `migrate_ok`.
 4. Initiator switches TX to the new path; responder switches TX on first valid media frame received on the new path (or on `migrate_ok` ack echo) — whichever first.
 5. After both sides have RX on the new path for ≥ 1 s: initiator sends `path_release {path_gen: n}` on the new control channel; responder acks; both close old channels **quietly**. Old-path channel closes after release are not failures.
 6. Relay release rule (K002): the old relayed path becomes **standby** (not closed) according to M6 policy; the tunnel is cancelled only if policy says `release` and only after step 5.
