@@ -762,6 +762,11 @@ def direct_link_opens_late(s):
     network_moved_to_a_public_peer(s, direct_after=4)
 
 
+def direct_link_opens_last(s):
+    """C36 — C33, the direct way opening only 20 s after the change: the dials go on to the end of the window (30 s)."""
+    network_moved_to_a_public_peer(s, direct_after=20, relay_refuses=True)
+
+
 def tries_for_direct(s, name):
     """What `name`'s log says of its tries for a direct link since its call came back: the tries, and the punches it asked
     relays to introduce for them (what they cost a relay)."""
@@ -1391,6 +1396,7 @@ SCENARIOS = {
     "C31": direct_again_past_a_router_that_remembers,
     "C32": direct_again_for_the_called,
     "C33": relay_refuses_the_reconnect,
+    "C36": direct_link_opens_last,
 }
 
 # Run again between versions (CL004): which devices take the older build, each way round.

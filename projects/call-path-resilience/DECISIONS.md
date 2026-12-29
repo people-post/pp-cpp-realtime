@@ -224,10 +224,10 @@ Without a standby, primary-path loss goes to k4 re-anchor (`Reconnecting…`, re
 - **Direct dial first:** the circuit is up as well, and becomes the pair's standby at 5 s without another request. One bridge, as without the race, where the pair asks for its standby then.
 - **Circuit first:** one bridge. The relay carries the call from about 0.2 s after the reconnect began until a direct link lands. Without the race it carries nothing while the dial runs, 12 s at most: so the race adds **at most 12 s of relayed call per reconnect**. When no direct link lands, the call ends on the relay either way.
 - **The peer is gone:** two bridge requests in the 30 s window, as without the race.
-- **The relay refuses:** one more request (the reach's own second one). The dial goes on beside it, and the call comes back when it lands, as without the race.
+- **The relay refuses:** one more request (the reach's own second one). The dial goes on beside it for the whole 30 s window, and the call comes back when it lands, as without the race (C33, C36). That needs a mesh whose raced reach redials until its deadline.
 - A bridge kept as the standby after a race is not counted among the relay's standbys, as one kept from a relayed first connect is not (K003).
 
-**Older peers:** nothing on the wire changes. The end that reconnects races, whatever the other runs; an older end that reconnects dials first, as today. An older answerer that has not noticed the loss may still refuse the first move back onto a direct link (K016), and the next try takes the call there.
+**Older peers:** nothing on the wire changes. The end that reconnects races, whatever the other runs; an older end that reconnects dials first, as today. An older answerer that has not noticed the loss may still refuse the first move back onto a direct link (K016), and the next try takes the call there. An older offerer whose peer moved comes back sooner, but its one punch may be refused its move, and the call then stays on the relay, where a slower reconnect would have ended on a direct link (C32, 4 of 4).
 
 **Not covered:** a group call, whose members reconnect to its relay with no direct dial before it.
 

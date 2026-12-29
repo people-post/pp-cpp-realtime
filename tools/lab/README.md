@@ -129,6 +129,7 @@ counters and fails on hearing is a finding.
 | C31 | C22, the routers without that firewall: the peer's remembers the reconnect's dials for 30 s and gives the peer another port meanwhile | The first two punches miss; the third mostly lands, about 85 s after the call is back (`direct_after_s`), else the call stays on the relay (K016's limit). Three tries at most, and no gap past 1 s either way |
 | C32 | C30, but the device that moves was called: the caller asks a relay it is parked on | As C30 |
 | C33 | C29, the relay refusing every new circuit | The direct dial goes on beside the refusals and brings the call back |
+| C36 | C33, the direct way opening only 20 s after the change | The dials go on beside the race to the end of the 30 s window: the call comes back once the direct way opens |
 
 Versions (`VERSIONS` in `lab.py`): C1 with either device older, C7 with the joiner older or the two others older, C9
 with the rejoiner or the one who stayed older, C10 with an answerer or the owner older, C16 with the device that missed

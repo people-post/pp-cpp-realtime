@@ -29,12 +29,10 @@
 +1080 B path lost call:sim-pair
 +1080 net A-B direct down
 +4080 A dial peerB timed out
++6080 A reach peerB circuit failed
 +8580 A dial peerB timed out
 +13080 A dial peerB timed out
-+18080 A reach peerB circuit/punch failed
-+21330 A dial peerB timed out
-+25830 A dial peerB timed out
-+30330 A dial peerB timed out
++18080 A reach peerB punch failed
 +31080 A dropped call:sim-pair
 +31080 A report changed
 +31080 A report media-error
