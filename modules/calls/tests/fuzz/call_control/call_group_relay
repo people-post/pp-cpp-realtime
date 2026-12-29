@@ -1,0 +1,2 @@
+call_group_relay
+{"call_id":"call:1","version":9,"relay":"12D3KooWHop","relay_multiaddr":"/ip4/192.0.2.1/tcp/4001/p2p/12D3KooWHop","owner":"account:ann"}

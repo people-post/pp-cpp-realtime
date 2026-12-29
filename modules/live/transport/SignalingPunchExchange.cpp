@@ -3,8 +3,18 @@
 #include "common/LogText.h"
 #include "common/Utilities.h"
 
+#include <algorithm>
 #include <utility>
 namespace pp::live {
+
+namespace {
+
+/** How long to burst when the peer asks for `asked`. */
+int WindowFor(const int asked) {
+  return asked > 0 ? std::min(asked, SignalingPunchExchange::kMaxWindowMs) : SignalingPunchExchange::kDefaultWindowMs;
+}
+
+} // namespace
 
 SignalingPunchExchange::SignalingPunchExchange() {
   redirectLogger("SignalingPunchExchange");
@@ -78,7 +88,7 @@ Roe<void> SignalingPunchExchange::OnOffer(const PunchSignal& offer, const std::s
   }
   PunchSignal answer;
   answer.epoch_id = offer.epoch_id;
-  answer.window_ms = offer.window_ms > 0 ? offer.window_ms : kDefaultWindowMs;
+  answer.window_ms = WindowFor(offer.window_ms);
   answer.addrs = std::move(my_addrs);
   if (ports_.local_peer_id) {
     answer.peer_id = ports_.local_peer_id();
@@ -114,7 +124,7 @@ Roe<void> SignalingPunchExchange::OnAnswer(const PunchSignal& answer) {
   if (ports_.register_listen && !answer.peer_id.empty()) {
     ports_.register_listen(answer.peer_id, answer.addrs);
   }
-  const int window = answer.window_ms > 0 ? answer.window_ms : kDefaultWindowMs;
+  const int window = WindowFor(answer.window_ms);
   ports_.burst(answer.addrs, window,
                alive_.Bind([this, epoch = answer.epoch_id](Roe<void> r) { Complete(epoch, std::move(r)); }));
   return {};

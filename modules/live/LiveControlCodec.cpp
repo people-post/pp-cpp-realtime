@@ -4,8 +4,12 @@
 
 #include "live/types/Names.h"
 
+#include <cstdint>
+
 namespace pp::live {
 namespace {
+
+constexpr uint64_t kDataChannelMax = 15;
 
 LiveControlType TypeFromWire(const std::string& type) {
   if (type == "hello") {
@@ -37,12 +41,17 @@ std::optional<LiveControl> DecodeLiveControl(const std::string& json) {
   control.type = TypeFromWire(root->getString("type").value_or(""));
   control.session_id = root->getString("call_id").value_or("");
   const uint32_t epoch_default = control.type == LiveControlType::Hello ? 1 : 0;
-  control.media_epoch = static_cast<uint32_t>(root->getNonNegInt("media_epoch").value_or(epoch_default));
+  const uint64_t epoch = root->getNonNegInt("media_epoch").value_or(epoch_default);
+  const uint64_t channel = root->getNonNegInt("channel").value_or(0);
+  if (epoch > UINT32_MAX || (control.type == LiveControlType::Repair && channel > kDataChannelMax)) {
+    return std::nullopt; // of no call and no channel there is, never of the one its last bits say
+  }
+  control.media_epoch = static_cast<uint32_t>(epoch);
   control.sender_offerer = root->getString("role").value_or("") == "offerer";
   control.ok = root->getIf<bool>("ok").value_or(false);
   control.error = root->getString("error").value_or("");
   if (control.type == LiveControlType::Repair) {
-    control.data_channel = static_cast<uint8_t>(root->getNonNegInt("channel").value_or(0) & 0x0F);
+    control.data_channel = static_cast<uint8_t>(channel);
     if (const Array* seqs = root->getArray("seqs")) {
       for (const Value& row : seqs->elements) {
         if (control.seqs.size() >= kLiveRepairMaxSeqs) {

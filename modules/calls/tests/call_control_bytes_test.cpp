@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
 #include <string>
 #include "calls/types/Names.h"
 
@@ -63,6 +64,38 @@ TEST(CallControlBytesTest, WhatEachTypeCannotDoWithoutIsRefused) {
   EXPECT_FALSE(Codec::DecodePunch(R"({"call_id":"call:1","addrs":["a"]})")) << "the epoch";
   EXPECT_FALSE(Codec::DecodeGroupRelay(R"({"call_id":"call:1","relay":"r","owner":"o"})")) << "the number";
   EXPECT_FALSE(Codec::DecodeAnsweredElsewhere(R"({"call_id":""})"));
+}
+
+// A number its field has no room for is never read as the one its last bits say.
+TEST(CallControlBytesTest, AnEpochOrStreamAbove32BitsIsRefused) {
+  const auto epoch = [](const std::string& number) { return R"({"call_id":"call:1","media_epoch":)" + number + "}"; };
+  const auto stream = [](const std::string& number) {
+    return R"({"call_id":"call:1","hop_peer_id":"R","publisher_stream_id":)" + number + "}";
+  };
+  for (const uint32_t fits : {0U, 1U, 4294967295U}) {
+    const std::string number = std::to_string(fits);
+    EXPECT_EQ(Codec::DecodeInvite(epoch(number))->media_epoch, fits);
+    EXPECT_EQ(Codec::DecodeRoster(epoch(number))->media_epoch, fits);
+    EXPECT_EQ(Codec::DecodeMediaKey(epoch(number))->media_epoch, fits);
+    EXPECT_EQ(Codec::DecodeSfuAttach(stream(number))->publisher_stream_id, fits);
+  }
+  for (const char* over : {"4294967296", "4294967297", "9223372036854775807"}) {
+    EXPECT_FALSE(Codec::DecodeInvite(epoch(over))) << over;
+    EXPECT_FALSE(Codec::DecodeRoster(epoch(over))) << over;
+    EXPECT_FALSE(Codec::DecodeMediaKey(epoch(over))) << over;
+    EXPECT_FALSE(Codec::DecodeSfuAttach(stream(over))) << over;
+  }
+}
+
+TEST(CallControlBytesTest, ALargeWindowOrCapsVersionStaysLarge) {
+  EXPECT_EQ(
+      Codec::DecodePunch(R"({"call_id":"call:1","epoch_id":"e","addrs":["a"],"window_ms":4294967297})")->window_ms,
+      std::numeric_limits<int>::max());
+  EXPECT_EQ(Codec::DecodePunch(R"({"call_id":"call:1","epoch_id":"e","addrs":["a"],"window_ms":-5})")->window_ms, 0);
+  const auto accept =
+      Codec::DecodeAccept(R"({"call_id":"call:1","identity":"b","caps":{"v":4294967297,"media_relay":true}})");
+  ASSERT_TRUE(accept);
+  EXPECT_FALSE(accept->caps.media_relay) << "a version this build does not know, not version 1";
 }
 
 } // namespace

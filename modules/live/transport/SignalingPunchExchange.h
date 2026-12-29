@@ -29,6 +29,8 @@ struct PunchSignal {
 class SignalingPunchExchange : public Module {
 public:
   static constexpr int kDefaultWindowMs = 2000;
+  /** The longest burst a peer may ask for, as in the mesh's own punch messages. */
+  static constexpr int kMaxWindowMs = 10'000;
   using DoneFn = std::function<void(Roe<void>)>;
 
   struct Ports {

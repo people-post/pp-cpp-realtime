@@ -1,0 +1,2 @@
+call_invite
+{"call_id":"call:1","inviter_identity":"account:ann","invitee_identity":"account:bob","media_mode":"voice","video_allowed":false}

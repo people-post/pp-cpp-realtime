@@ -44,8 +44,13 @@ std::optional<LivePathMessage> DecodeLivePathMessage(const std::string& json) {
     return message; // the caller's: read no further
   }
   message.call_id = root->getString("call_id").value_or("");
-  message.media_epoch = static_cast<uint32_t>(root->getNonNegInt("media_epoch").value_or(0));
-  message.path_gen = static_cast<uint32_t>(root->getNonNegInt("path_gen").value_or(0));
+  const uint64_t epoch = root->getNonNegInt("media_epoch").value_or(0);
+  const uint64_t path_gen = root->getNonNegInt("path_gen").value_or(0);
+  if (epoch > UINT32_MAX || path_gen > UINT32_MAX) {
+    return std::nullopt;
+  }
+  message.media_epoch = static_cast<uint32_t>(epoch);
+  message.path_gen = static_cast<uint32_t>(path_gen);
   message.ok = root->getIf<bool>("ok").value_or(false);
   message.error = logging::LogOutsideText(root->getString("error").value_or("")); // the peer's words: one safe line
   message.active = root->getIf<bool>("active").value_or(false);

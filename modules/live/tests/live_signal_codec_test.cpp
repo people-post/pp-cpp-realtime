@@ -138,6 +138,59 @@ TEST(LiveSignalCodecTest, AMalformedMessageIsNotRead) {
   EXPECT_FALSE(DecodeLiveSignal(extra)) << "a body longer than it says";
 }
 
+/** A signed message as a reader gets it: `kind`, number 1, for everyone, `body`, some signature. */
+std::vector<uint8_t> MessageOf(const LiveSignalKind kind, const std::string& body) {
+  std::vector<uint8_t> message{static_cast<uint8_t>(kind),
+                               1,
+                               0,
+                               0,
+                               0,
+                               0,
+                               static_cast<uint8_t>(body.size() & 0xFF),
+                               static_cast<uint8_t>(body.size() >> 8)};
+  message.insert(message.end(), body.begin(), body.end());
+  message.resize(message.size() + kLiveSignalSignatureBytes);
+  return message;
+}
+
+std::string Str8(const std::string& text) {
+  return std::string(1, static_cast<char>(text.size())) + text;
+}
+
+// What a writer may not write, a reader does not take.
+TEST(LiveSignalCodecTest, ALengthOverItsCapIsNotRead) {
+  const auto notice = [](const size_t addr) {
+    return MessageOf(LiveSignalKind::SeatNotice, Str8("R") + Str8(std::string(addr, 'a')) + std::string(4, '\1'));
+  };
+  EXPECT_TRUE(DecodeLiveSignal(notice(kLiveSignalAddrMax)));
+  EXPECT_FALSE(DecodeLiveSignal(notice(kLiveSignalAddrMax + 1))) << "a notice's address";
+
+  const auto trouble = [](const size_t error, const size_t addr) {
+    return MessageOf(LiveSignalKind::SeatTrouble, Str8("R") + Str8(std::string(error, 'e')) + std::string(1, '\1') +
+                                                      Str8(std::string(addr, 'a')) + Str8("report"));
+  };
+  EXPECT_TRUE(DecodeLiveSignal(trouble(kLiveSignalErrorMax, kLiveSignalAddrMax)));
+  EXPECT_FALSE(DecodeLiveSignal(trouble(kLiveSignalErrorMax + 1, 1))) << "a trouble's words";
+  EXPECT_FALSE(DecodeLiveSignal(trouble(1, kLiveSignalAddrMax + 1))) << "a reachable relay";
+  EXPECT_TRUE(DecodeLiveSignal(notice(0)));
+  EXPECT_TRUE(DecodeLiveSignal(trouble(0, 0)));
+  EXPECT_FALSE(DecodeLiveSignal(notice(255)));
+  EXPECT_FALSE(DecodeLiveSignal(trouble(255, 1)));
+  EXPECT_FALSE(DecodeLiveSignal(trouble(1, 255)));
+
+  // Every string within its cap, and the body as long as its own allows, then one byte longer.
+  const auto whole = [](const size_t report) {
+    std::string body = Str8(std::string(52, 'R')) + Str8(std::string(kLiveSignalErrorMax, 'e')) + '\4';
+    for (size_t i = 0; i < kLiveSignalAddrsMax; ++i) {
+      body += Str8(std::string(kLiveSignalAddrMax, 'a'));
+    }
+    return body + Str8(std::string(report, 'r'));
+  };
+  const size_t rest = kLiveSignalBodyMax - whole(0).size();
+  EXPECT_TRUE(DecodeLiveSignal(MessageOf(LiveSignalKind::SeatTrouble, whole(rest))));
+  EXPECT_FALSE(DecodeLiveSignal(MessageOf(LiveSignalKind::SeatTrouble, whole(rest + 1)))) << "the body";
+}
+
 // --- Joining in band -------------------------------------------------------------------------------------------------
 
 TEST(LiveSignalCodecTest, AJoinAsksAndARefusalsBytesArePinned) {

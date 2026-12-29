@@ -1,0 +1,2 @@
+call_accept
+{"call_id":"call:1","identity":"account:bob","audio_muted":false,"video_enabled":false,"charge_decision":"waive","offer_amount_minor":250}

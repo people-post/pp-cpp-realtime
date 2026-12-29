@@ -1,0 +1,2 @@
+call_accept
+{"call_id":"call:1","identity":"account:bob","audio_muted":false,"video_enabled":false}

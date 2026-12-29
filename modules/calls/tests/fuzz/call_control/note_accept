@@ -1,0 +1,2 @@
+note
+{"v":1,"type":"call_accept","detail":"{\"call_id\":\"call:1\",\"identity\":\"account:bob\"}"}

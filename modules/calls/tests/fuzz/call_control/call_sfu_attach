@@ -1,0 +1,2 @@
+call_sfu_attach
+{"call_id":"call:1","hop_peer_id":"12D3KooWHop","hop_multiaddr":"/ip4/192.0.2.1/tcp/4001/p2p/12D3KooWHop","quote_id":"quote-1","publisher_stream_id":42}

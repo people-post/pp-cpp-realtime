@@ -1,0 +1,2 @@
+call_join_request
+{"call_id":"call:1","identity":"account:bob","any":true}

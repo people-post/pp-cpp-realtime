@@ -27,6 +27,12 @@ std::vector<std::string> ReadStringArray(const Object& json, const char* key) {
   return out;
 }
 
+/** `key`'s number, `absent` when it is not there; none when it is above 32 bits: no epoch or stream there is. */
+std::optional<uint32_t> ReadUint32(const Object& json, const char* key, const uint32_t absent) {
+  const uint64_t value = json.getNonNegInt(key).value_or(absent);
+  return value > std::numeric_limits<uint32_t>::max() ? std::nullopt : std::optional(static_cast<uint32_t>(value));
+}
+
 /** H013: a parked-relay list as the wire carries it — PeerId-sized, distinct, at most the cap. */
 std::vector<std::string> ParkedRelaysForWire(const std::vector<std::string>& relays) {
   constexpr size_t kMaxPeerIdBytes = 128;
@@ -76,7 +82,8 @@ CallPeerCaps ReadPeerCaps(const Object& json) {
     return caps;
   }
   caps.present = true;
-  caps.v = static_cast<int>(obj->getIf<int64_t>("v").value_or(kCallPeerCapsVersion));
+  const int64_t v = obj->getIf<int64_t>("v").value_or(kCallPeerCapsVersion);
+  caps.v = static_cast<int>(std::clamp<int64_t>(v, 0, std::numeric_limits<int>::max()));
   if (caps.v > kCallPeerCapsVersion) {
     // Newer schema we cannot interpret — unusable for hop pick.
     caps.media_relay = false;
@@ -267,7 +274,8 @@ Roe<std::string> CallControlCodec::EncodeInvite(const CallInviteDetail& detail) 
 Roe<CallInviteDetail> CallControlCodec::DecodeInvite(const std::string& detail_json) {
   auto json = TryParseObject(detail_json);
   auto call_id = json ? json->getString("call_id") : std::nullopt;
-  if (!json || !call_id) {
+  const auto epoch = json ? ReadUint32(*json, "media_epoch", 1) : std::nullopt;
+  if (!json || !call_id || !epoch) {
     return Error("Invalid call_invite detail");
   }
   CallInviteDetail detail;
@@ -288,7 +296,7 @@ Roe<CallInviteDetail> CallControlCodec::DecodeInvite(const std::string& detail_j
   }
   detail.expires_at = json->getIf<int64_t>("expires_at");
   ReadParticipants(*json, detail.participants);
-  detail.media_epoch = static_cast<uint32_t>(json->getNonNegInt("media_epoch").value_or(1));
+  detail.media_epoch = *epoch;
   detail.media_key_id = json->getString("media_key_id").value_or("");
   detail.media_key_b64 = json->getString("media_key_b64").value_or("");
   detail.listen_multiaddrs = ReadStringArray(*json, "listen_multiaddrs");
@@ -504,12 +512,13 @@ Roe<std::string> CallControlCodec::EncodeRoster(const CallRosterDetail& detail) 
 Roe<CallRosterDetail> CallControlCodec::DecodeRoster(const std::string& detail_json) {
   auto json = TryParseObject(detail_json);
   auto call_id = json ? json->getString("call_id") : std::nullopt;
-  if (!json || !call_id) {
+  const auto epoch = json ? ReadUint32(*json, "media_epoch", 1) : std::nullopt;
+  if (!json || !call_id || !epoch) {
     return Error("Invalid call_roster detail");
   }
   CallRosterDetail detail;
   detail.call_id = *call_id;
-  detail.media_epoch = static_cast<uint32_t>(json->getNonNegInt("media_epoch").value_or(1));
+  detail.media_epoch = *epoch;
   ReadParticipants(*json, detail.participants);
   detail.removals = ReadRemovals(*json);
   return detail;
@@ -530,12 +539,13 @@ Roe<std::string> CallControlCodec::EncodeMediaKey(const CallMediaKeyDetail& deta
 Roe<CallMediaKeyDetail> CallControlCodec::DecodeMediaKey(const std::string& detail_json) {
   auto json = TryParseObject(detail_json);
   auto call_id = json ? json->getString("call_id") : std::nullopt;
-  if (!json || !call_id) {
+  const auto epoch = json ? ReadUint32(*json, "media_epoch", 1) : std::nullopt;
+  if (!json || !call_id || !epoch) {
     return Error("Invalid call_media_key detail");
   }
   CallMediaKeyDetail detail;
   detail.call_id = *call_id;
-  detail.media_epoch = static_cast<uint32_t>(json->getNonNegInt("media_epoch").value_or(1));
+  detail.media_epoch = *epoch;
   detail.media_key_id = json->getString("media_key_id").value_or("");
   detail.media_key_b64 = json->getString("media_key_b64").value_or("");
   detail.removals = ReadRemovals(*json);
@@ -613,7 +623,8 @@ Roe<std::string> CallControlCodec::EncodeSfuAttach(const CallSfuAttachDetail& de
 Roe<CallSfuAttachDetail> CallControlCodec::DecodeSfuAttach(const std::string& detail_json) {
   auto json = TryParseObject(detail_json);
   auto call_id = json ? json->getString("call_id") : std::nullopt;
-  if (!json || !call_id) {
+  const auto stream = json ? ReadUint32(*json, "publisher_stream_id", 0) : std::nullopt;
+  if (!json || !call_id || !stream) {
     return Error("Invalid call_sfu_attach detail");
   }
   CallSfuAttachDetail detail;
@@ -621,7 +632,7 @@ Roe<CallSfuAttachDetail> CallControlCodec::DecodeSfuAttach(const std::string& de
   detail.hop_peer_id = json->getString("hop_peer_id").value_or("");
   detail.hop_multiaddr = json->getString("hop_multiaddr").value_or("");
   detail.quote_id = json->getString("quote_id").value_or("");
-  detail.publisher_stream_id = static_cast<uint32_t>(json->getNonNegInt("publisher_stream_id").value_or(0));
+  detail.publisher_stream_id = *stream;
   if (detail.hop_peer_id.empty()) {
     return Error("call_sfu_attach requires hop_peer_id");
   }
@@ -799,7 +810,7 @@ Roe<CallPunchDetail> CallControlCodec::DecodePunch(const std::string& detail_jso
   detail.epoch_id = *epoch_id;
   detail.peer_id = json->getString("peer_id").value_or("");
   if (auto window = json->getIf<int64_t>("window_ms")) {
-    detail.window_ms = static_cast<int>(*window);
+    detail.window_ms = static_cast<int>(std::clamp<int64_t>(*window, 0, std::numeric_limits<int>::max()));
   }
   detail.addrs = ReadStringArray(*json, "addrs");
   if (detail.addrs.empty()) {

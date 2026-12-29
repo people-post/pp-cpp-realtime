@@ -100,5 +100,36 @@ TEST(LiveControlCodecTest, DefaultsAndJunk) {
   EXPECT_EQ(DecodeLiveControl(R"({"type":"hello","call_id":"c"})")->media_epoch, 1u) << "hello: epoch 1";
 }
 
+// A number the field has no room for names no epoch, path or channel: the message is refused, not read as another's.
+TEST(LiveControlCodecTest, ANumberTooLargeForItsFieldIsRefused) {
+  const auto hello = [](const std::string& epoch) {
+    return DecodeLiveControl(R"({"type":"hello","call_id":"c","media_epoch":)" + epoch + "}");
+  };
+  const auto repair = [](const std::string& channel) {
+    return DecodeLiveControl(R"({"type":"repair","channel":)" + channel + R"(,"seqs":[1]})");
+  };
+  const auto migrate = [](const std::string& epoch, const std::string& path_gen) {
+    return DecodeLivePathMessage(R"({"type":"migrate","call_id":"c","media_epoch":)" + epoch + R"(,"path_gen":)" +
+                                 path_gen + "}");
+  };
+  for (const uint32_t fits : {0U, 1U, 4294967295U}) {
+    const std::string number = std::to_string(fits);
+    ASSERT_TRUE(hello(number)) << number;
+    EXPECT_EQ(hello(number)->media_epoch, fits);
+    ASSERT_TRUE(migrate(number, number)) << number;
+    EXPECT_EQ(migrate(number, number)->media_epoch, fits);
+    EXPECT_EQ(migrate(number, number)->path_gen, fits);
+  }
+  for (const char* over : {"4294967296", "4294967297", "9223372036854775807"}) {
+    EXPECT_FALSE(hello(over)) << over;
+    EXPECT_FALSE(migrate(over, "1")) << over;
+    EXPECT_FALSE(migrate("1", over)) << over;
+    EXPECT_FALSE(repair(over)) << over;
+  }
+  EXPECT_EQ(repair("0")->data_channel, 0);
+  EXPECT_EQ(repair("15")->data_channel, 15);
+  EXPECT_FALSE(repair("16"));
+}
+
 } // namespace
 } // namespace pp::live

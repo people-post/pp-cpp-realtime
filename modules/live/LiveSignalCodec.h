@@ -100,7 +100,7 @@ struct LiveSignalRead {
   std::span<const uint8_t> unsigned_message;
   std::span<const uint8_t> signature;
 };
-/** `message` read; an error when it is not a well-formed signal (truncated, a kind not in band, a bad length). */
+/** `message` read; an error when it is not a well-formed signal (truncated, a kind not in band, a length over its cap). */
 Roe<LiveSignalRead> DecodeLiveSignal(std::span<const uint8_t> message);
 
 /** The whole message: `unsigned_message` signed by `secret_key` (the sender's ML-DSA-65 device key) for `session`. */
