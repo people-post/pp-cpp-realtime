@@ -859,7 +859,8 @@ void CallHopPath::OnPeerMediaRelayCapLearned(const std::string& call_id, const s
   }
   // One take at a time, as every other start of one: a move beside the take in flight would join its dial and end it
   // early for the takes after it. And the group forms from the joiner's CallAccept (V050), which often brings this news
-  // itself: the move it starts comes right after.
+  // itself: the move it starts comes right after. The news is not held for later: each pick reads the relays known when
+  // it starts, so if the take in flight fails, the next roster or accept picks with it.
   if (path_.InFlight() || !path_.DialingRelay().empty() || AwaitsJoinersAcceptForPlan(call_id)) {
     log().info << "SoftMigrate relay-cap nudge skipped (a move is under way or due with the joiner's accept) call_id="
                << pp::logging::LogId(call_id) << " peer=" << pp::logging::LogId(peer_id);
