@@ -682,6 +682,19 @@ TEST_F(LivePathBackOnTheRelayTest, APeerStillLettingGoOfAPathTakesTheNextMove) {
   EXPECT_EQ(BKind(), mesh::PeerLinkKind::Direct);
 }
 
+// The same for a standby: the peer asks for one only with neither a standby nor a retiring path of its own.
+TEST_F(LivePathBackOnTheRelayTest, APeerStillLettingGoOfAPathTakesAStandby) {
+  ASSERT_NO_FATAL_FAILURE(BackOnTheRelayWithThePeersPathRetiring());
+  Result added;
+  call_.set->AddStandby(direct_link_, added.Fn());
+  ASSERT_TRUE(SendUntil([&] { return added.done.load(); }));
+  ASSERT_TRUE(added.ok()) << added.Message();
+  ASSERT_TRUE(SendUntil([&] { return BState().standby; }));
+  EXPECT_FALSE(BState().retiring);
+  ExpectBackOn(2);
+  EXPECT_EQ(BKind(), mesh::PeerLinkKind::Relayed) << "a standby moves nothing";
+}
+
 // Only a move it takes: one refused for its number leaves the path that is still draining.
 TEST_F(LivePathBackOnTheRelayTest, AMoveRefusedForItsNumberLeavesThePathDraining) {
   ASSERT_NO_FATAL_FAILURE(BackOnTheRelayWithThePeersPathRetiring());
