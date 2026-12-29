@@ -67,6 +67,10 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v1.2.0**: in a group call, a person's own attach (they have their seat on the call's relay) is their join, on a
+  device no roster has told of them (membership-convergence MC003 8); one they sent before their last leave is not. Only
+  the device that takes the attach needs this version. Takes pp-cpp-media v1.0.2. The test bed's `Check` gains
+  `but_never_told`, its switchboard's `SeedDrops` `by_link`.
 - **v1.1.0**: in a group call, an answer that did not come to who rang is asked for and sent again
   (membership-convergence MC003 7). Both devices need this version: with an older one at either end, or with every ask or
   answer lost, a call that waits for that answer to move onto its relay does not settle. `CallSessionQueries.h` gains
