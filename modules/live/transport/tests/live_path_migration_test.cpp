@@ -274,6 +274,47 @@ protected:
     ASSERT_EQ(BKind(), mesh::PeerLinkKind::Direct);
   }
 
+  /** A control channel of A's to B on `link`, opened beside A's live paths; what B answers on it is kept. */
+  struct RawControl {
+    std::shared_ptr<pp::amp::ChannelSession> session;
+    std::vector<std::string> replies;
+  };
+  std::shared_ptr<RawControl> OpenRawControl(const pp::amp::LinkHandle link) {
+    auto raw = std::make_shared<RawControl>();
+    std::optional<pp::amp::ChannelRoe> opened;
+    const pp::amp::ChannelPolicy control = pp::amp::CallMediaControlChannelPolicy();
+    harness_->runtime_a->OpenChannel(link, live_testing::kLiveTestProtocolId, control,
+                                     [&](pp::amp::ChannelRoe r) { opened = r; });
+    const bool open = SendUntil([&] {
+      return opened.has_value() && *opened &&
+             harness_->runtime_a->GetChannelState(link, opened->value()) == pp::amp::ChannelState::Open;
+    });
+    if (open) {
+      raw->session = harness_->runtime_a->BindChannel(link, opened->value(), control,
+                                                      [raw = raw.get()](pp::Roe<std::vector<uint8_t>> body) {
+                                                        if (body) {
+                                                          raw->replies.emplace_back(body->begin(), body->end());
+                                                        }
+                                                        return true;
+                                                      });
+    }
+    return raw;
+  }
+
+  /** B's answer to a `migrate` (or `path_add`) numbered `gen` on a fresh control channel; nothing when none came. */
+  std::optional<LivePathMessage> AskB(const pp::amp::LinkHandle link, const uint32_t gen,
+                                      const bool standby_only = false) {
+    raw_.push_back(OpenRawControl(link)); // held: an accepted channel stays open, as a real asker's does
+    const auto& raw = raw_.back();
+    const std::string ask = EncodeLivePathMigrate(tag_, 1, gen, standby_only);
+    if (!raw->session || !raw->session->Send(std::vector<uint8_t>(ask.begin(), ask.end())).isOk() ||
+        !SendUntil([&] { return !raw->replies.empty(); })) {
+      return std::nullopt;
+    }
+    return DecodeLivePathMessage(raw->replies.front());
+  }
+  std::vector<std::shared_ptr<RawControl>> raw_;
+
   std::unique_ptr<mesh::test::AmpMeshTripleHarness> harness_;
   std::unique_ptr<mesh::AmpCircuitHopRegistry> hops_;
   std::unique_ptr<mesh::CircuitRelayServer> circuit_r_;
@@ -492,6 +533,191 @@ TEST_F(LivePathMigrationTest, AHangUpSaysByeAndThePeersLinkEndsCleanly) {
   EXPECT_EQ(call_.log->gone.load(), 0) << "our own close reports nothing";
 }
 
+// A call on a direct path, the relay as its standby, loses both, as when a device changes networks: one end fell back to
+// the relay first (path 0), the other was still on the direct path (1). The next path has one number for both, whichever
+// end is ahead, and one MigrateTo brings the call back.
+class LivePathNumberTest : public LivePathCircuitTest {
+protected:
+  /** Every packet lost (neither end hears of the other's losses), or none. */
+  void SetSilence(const bool silent) {
+    for (auto* io : {harness_->io_a.get(), harness_->io_r.get(), harness_->io_b.get()}) {
+      io->SetDropRate(silent ? 1.0 : 0.0);
+    }
+  }
+  static void Lose(pp::amp::AmpRuntime& runtime, const std::string& peer_id) {
+    const auto link = runtime.SnapshotByPeerId(peer_id, pp::amp::TransportClass::Adp).handle;
+    ASSERT_TRUE(link.valid());
+    ASSERT_TRUE(pp::amp::testing::LoseAssociation(runtime, link, pp::amp::testing::AssociationLoss::Silent));
+  }
+
+  /**
+   * `a_fell_back` says whose last path was the relay (0); the other's was the direct one (1). Both reconnecting, or
+   * (`both_know` false) only the end that fell back: the other has not noticed yet. A new link is up then: a direct one,
+   * or (the other's direct link still standing) a relayed one.
+   */
+  void LoseOnDifferentPaths(const bool a_fell_back, const bool both_know = true) {
+    OnDirectWithRelayStandby();
+    HearEachOther();
+    auto& fell = a_fell_back ? *harness_->runtime_a : *harness_->runtime_b;
+    auto& stayed = a_fell_back ? *harness_->runtime_b : *harness_->runtime_a;
+    const std::string& peer_of_fell = a_fell_back ? harness_->peer_id_b : harness_->peer_id_a;
+    const auto state_fell = [&, a_fell_back] { return a_fell_back ? AState() : BState(); };
+    const auto state_stayed = [&, a_fell_back] { return a_fell_back ? BState() : AState(); };
+    SetSilence(true);
+    ASSERT_NO_FATAL_FAILURE(Lose(stayed, harness_->peer_id_r));
+    ASSERT_TRUE(PumpVirtualUntil([&] { return !state_stayed().standby; }, 2s));
+    ASSERT_NO_FATAL_FAILURE(Lose(fell, peer_of_fell));
+    ASSERT_TRUE(PumpVirtualUntil([&] { return state_fell().active_kind == mesh::PeerLinkKind::Relayed; }, 2s));
+    ASSERT_NO_FATAL_FAILURE(Lose(fell, harness_->peer_id_r));
+    ASSERT_TRUE(
+        PumpVirtualUntil([&] { return state_fell().reconnecting && (!both_know || state_stayed().reconnecting); }, 8s));
+    ASSERT_EQ(state_fell().active_gen, 0u);
+    ASSERT_EQ(state_stayed().active_gen, 1u);
+    SetSilence(false);
+    if (both_know) {
+      (void)stayed.RequestDropLink(a_fell_back ? harness_->peer_id_a : harness_->peer_id_b);
+      if (!a_fell_back) {
+        (void)stayed.RequestDropLink("b-direct");
+      }
+      harness_->PumpUntil([] { return false; }, 20);
+    }
+    if (!both_know) {
+      for (const auto& peer : {harness_->peer_id_a, harness_->peer_id_b}) {
+        (void)harness_->runtime_r->RequestDropLink(peer); // the relay too starts afresh with both
+      }
+      harness_->PumpUntil([] { return false; }, 20);
+      auto nested = EstablishNestedPairPath();
+      ASSERT_TRUE(nested) << nested.error().message;
+      return;
+    }
+    ConnectDirectLink("b-again");
+  }
+
+  void ExpectBackOn(const uint32_t gen) {
+    ASSERT_TRUE(SendUntil([&] { return !AState().reconnecting && !BState().reconnecting; }));
+    EXPECT_EQ(AState().active_gen, gen);
+    EXPECT_EQ(BState().active_gen, gen) << "one number at both ends";
+    EXPECT_EQ(call_.log->gone.load() + B().log->gone.load(), 0);
+    ExpectMediaFlows("frames flow again");
+  }
+};
+
+/** Whether the offerer is the end that fell back to the relay. */
+class LivePathsApartTest : public LivePathNumberTest, public ::testing::WithParamInterface<bool> {};
+
+TEST_P(LivePathsApartTest, TheNextPathMeetsAtOneMove) {
+  ASSERT_NO_FATAL_FAILURE(LoseOnDifferentPaths(GetParam()));
+  Result moved;
+  call_.set->MigrateTo(LivePathSpec{}, 2s, moved.Fn());
+  ASSERT_TRUE(SendUntil([&] { return moved.done.load(); }));
+  ASSERT_TRUE(moved.ok()) << moved.Message();
+  ExpectBackOn(GetParam() ? 1 : 2);
+}
+
+// A peer of a release before this rule takes its own next number alone: the asker finds it among those of the paths it
+// held, in the same move.
+TEST_P(LivePathsApartTest, TheAskerFindsTheNumberAnOlderPeerTakes) {
+  ASSERT_NO_FATAL_FAILURE(LoseOnDifferentPaths(GetParam()));
+  b_->paths->SetTakesOnlyNextNumberForTest(true);
+  Result moved;
+  call_.set->MigrateTo(LivePathSpec{}, 2s, moved.Fn());
+  ASSERT_TRUE(SendUntil([&] { return moved.done.load(); }));
+  ASSERT_TRUE(moved.ok()) << moved.Message();
+  ExpectBackOn(GetParam() ? 2 : 1);
+}
+
+// Both ends ask at once, each with its own number: the glare winner's (the offerer's) stands.
+TEST_P(LivePathsApartTest, BothAskingAtOnceEndOnTheWinnersNumber) {
+  ASSERT_NO_FATAL_FAILURE(LoseOnDifferentPaths(GetParam()));
+  Result a_moved;
+  Result b_moved;
+  B().set->MigrateTo(LivePathSpec{}, 2s, b_moved.Fn());
+  call_.set->MigrateTo(LivePathSpec{}, 2s, a_moved.Fn());
+  ASSERT_TRUE(SendUntil([&] { return a_moved.done.load() && b_moved.done.load(); }));
+  EXPECT_TRUE(a_moved.ok()) << a_moved.Message();
+  EXPECT_FALSE(b_moved.ok()) << "the answerer's own attempt yields";
+  ExpectBackOn(GetParam() ? 1 : 2);
+}
+
+INSTANTIATE_TEST_SUITE_P(WhoFellBack, LivePathsApartTest, ::testing::Bool(),
+                         [](const auto& info) { return info.param ? "TheOfferer" : "TheAnswerer"; });
+
+// The offerer lost both its paths while its peer still counts on the direct one: that peer, on a path, takes its own
+// next number only, and the offerer finds it.
+TEST_F(LivePathNumberTest, AnEndWithoutAPathMeetsAPeerStillOnOne) {
+  ASSERT_NO_FATAL_FAILURE(LoseOnDifferentPaths(/*a_fell_back=*/true, /*both_know=*/false));
+  ASSERT_FALSE(BState().reconnecting);
+  Result moved;
+  call_.set->MigrateTo(LivePathSpec{}, 2s, moved.Fn());
+  ASSERT_TRUE(SendUntil([&] { return moved.done.load(); }));
+  ASSERT_TRUE(moved.ok()) << moved.Message();
+  ExpectBackOn(2);
+}
+
+// The same with an added standby (path 1): the answerer failed over to it, the offerer lost it first and never did.
+TEST_F(LivePathNumberTest, AnAddedStandbysNumberIsOfferedToo) {
+  LiveRelayedCallWithDirectLink();
+  Result added;
+  call_.set->AddStandby(direct_link_, added.Fn());
+  ASSERT_TRUE(SendUntil([&] { return added.done.load() && BState().standby; }));
+  ASSERT_TRUE(added.ok()) << added.Message();
+  HearEachOther();
+  SetSilence(true);
+  ASSERT_NO_FATAL_FAILURE(Lose(*harness_->runtime_a, harness_->peer_id_b));
+  ASSERT_TRUE(PumpVirtualUntil([&] { return !AState().standby; }, 2s));
+  ASSERT_NO_FATAL_FAILURE(Lose(*harness_->runtime_b, harness_->peer_id_r));
+  ASSERT_TRUE(PumpVirtualUntil([&] { return BKind() == mesh::PeerLinkKind::Direct; }, 2s));
+  ASSERT_NO_FATAL_FAILURE(Lose(*harness_->runtime_b, harness_->peer_id_a));
+  ASSERT_NO_FATAL_FAILURE(Lose(*harness_->runtime_a, harness_->peer_id_r));
+  ASSERT_TRUE(PumpVirtualUntil([&] { return AState().reconnecting && BState().reconnecting; }, 8s));
+  ASSERT_EQ(AState().active_gen, 0u);
+  ASSERT_EQ(BState().active_gen, 1u);
+  SetSilence(false);
+  ConnectDirectLink("b-again");
+  b_->paths->SetTakesOnlyNextNumberForTest(true);
+  Result moved;
+  call_.set->MigrateTo(LivePathSpec{}, 2s, moved.Fn());
+  ASSERT_TRUE(SendUntil([&] { return moved.done.load(); }));
+  ASSERT_TRUE(moved.ok()) << moved.Message();
+  ExpectBackOn(2);
+}
+
+// A set without a path follows its peer's number, a new path's and not far past the highest it held; every other is
+// refused, and the set waits on unharmed.
+TEST_F(LivePathNumberTest, WithoutAPathNumbersOutOfBoundsAreRefused) {
+  ASSERT_NO_FATAL_FAILURE(LoseOnDifferentPaths(/*a_fell_back=*/true));
+  constexpr uint32_t kHighestHeld = 1;
+  for (const uint32_t gen : {0u, kHighestHeld + kLivePathNumberAhead + 1, UINT32_MAX}) {
+    const auto ack = AskB(direct_link_, gen);
+    ASSERT_TRUE(ack.has_value()) << gen;
+    EXPECT_FALSE(ack->ok) << gen;
+    EXPECT_EQ(ack->error, "path_gen") << gen;
+    EXPECT_TRUE(BState().reconnecting);
+  }
+  const auto add = AskB(direct_link_, 1, /*standby_only=*/true);
+  ASSERT_TRUE(add.has_value());
+  EXPECT_FALSE(add->ok) << "a standby is added beside a path: its number is strict";
+  const auto last = AskB(direct_link_, kHighestHeld + kLivePathNumberAhead);
+  ASSERT_TRUE(last.has_value());
+  EXPECT_TRUE(last->ok) << last->error;
+  EXPECT_EQ(B().log->gone.load(), 0);
+}
+
+// A set on a path takes the next number and no other: a late or repeated request never moves a live call.
+TEST_F(LivePathNumberTest, OnAPathOnlyTheNextNumberIsTaken) {
+  ASSERT_NO_FATAL_FAILURE(OnDirectWithRelayStandby());
+  ASSERT_EQ(BState().active_gen, 1u);
+  for (const uint32_t gen : {0u, 1u, 3u, UINT32_MAX}) {
+    const auto ack = AskB(direct_link_, gen);
+    ASSERT_TRUE(ack.has_value()) << gen;
+    EXPECT_FALSE(ack->ok) << gen;
+    EXPECT_EQ(ack->error, "path_gen") << gen;
+    EXPECT_EQ(BState().active_gen, 1u);
+  }
+  EXPECT_FALSE(BState().reconnecting);
+  ExpectMediaFlows("the call never moved");
+}
+
 // One end lost the path (its peer went quiet) and closed it. That close, with no bye, is a lost path at the other
 // end too: both keep the set, and the offerer's move onto a new link brings it back.
 TEST_F(LivePathMigrationTest, APathClosedWithoutByeIsLostAtBothEndsAndTheSessionComesBack) {
@@ -637,29 +863,9 @@ TEST_F(LivePathMigrationTest, AFreshPathAddOnTheStandbysLinkReplacesItsOldChanne
   ASSERT_TRUE(SendUntil([&] { return added.done.load() && BState().standby; }));
   ASSERT_TRUE(added.ok()) << added.Message();
   // As A would send it, on a fresh control channel on the same link, while B still holds the old standby.
-  std::optional<pp::amp::ChannelRoe> opened;
-  const pp::amp::ChannelPolicy control = pp::amp::CallMediaControlChannelPolicy();
-  harness_->runtime_a->OpenChannel(direct_link_, live_testing::kLiveTestProtocolId, control,
-                                   [&](pp::amp::ChannelRoe r) { opened = r; });
-  ASSERT_TRUE(SendUntil([&] {
-    return opened.has_value() &&
-           harness_->runtime_a->GetChannelState(direct_link_, opened->value()) == pp::amp::ChannelState::Open;
-  }));
-  std::vector<std::string> replies;
-  auto fresh =
-      harness_->runtime_a->BindChannel(direct_link_, opened->value(), control, [&](pp::Roe<std::vector<uint8_t>> body) {
-        if (body) {
-          replies.emplace_back(body->begin(), body->end());
-        }
-        return true;
-      });
-  ASSERT_NE(fresh, nullptr);
-  const std::string add = EncodeLivePathMigrate(tag_, 1, BState().active_gen + 1, /*standby_only=*/true);
-  ASSERT_TRUE(fresh->Send(std::vector<uint8_t>(add.begin(), add.end())).isOk());
-  ASSERT_TRUE(SendUntil([&] { return !replies.empty(); }));
-  const auto ack = DecodeLivePathMessage(replies.front());
+  const auto ack = AskB(direct_link_, BState().active_gen + 1, /*standby_only=*/true);
   ASSERT_TRUE(ack.has_value());
-  EXPECT_TRUE(ack->ok) << replies.front();
+  EXPECT_TRUE(ack->ok) << ack->error;
 }
 
 // A `path_add` the peer never answers: the add times out and the set is unharmed.

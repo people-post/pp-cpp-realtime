@@ -43,6 +43,9 @@ logging::Logger& Log() {
   return log;
 }
 
+/** `migrate_ack`'s error for a path number the peer does not take (on the wire: an initiator reads it). */
+constexpr const char* kRefusedNumber = "path_gen";
+
 std::vector<uint8_t> Bytes(const std::string& text) {
   return std::vector<uint8_t>(text.begin(), text.end());
 }
@@ -200,7 +203,10 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
     std::optional<Path> standby;
     bool peer_heartbeats = false;
     PathTime failed_over_at;
-    /** Set while the set has no path (lost the last one); a migration clears it. */
+    /**
+     * Set while the set has no path (lost the last one); a migration clears it. This alone says "has lost its path": only
+     * then does the set follow the peer's path number, and offer more than one of its own.
+     */
     PathTime reconnect_deadline;
     bool Reconnecting() const { return reconnect_deadline.has_value(); }
     /** Held `on_path_lost` while a quiet rebind runs: raised then unless a migration brings the set back first. */
@@ -215,8 +221,12 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
       LivePathDone done;
       /** `path_add`: the new path becomes the standby; TX stays. */
       bool standby_only = false;
+      /** Initiator without a path: the numbers still to offer if the peer refuses this one. */
+      std::vector<uint32_t> offers;
     };
     std::optional<Migration> migration;
+    /** The numbers of the paths this set held: what a set without a path offers and takes. */
+    LivePathNumbers numbers;
     /** A MigrateTo / AddStandby by spec is reaching the peer (no candidate yet). */
     bool reaching = false;
     bool drove_switch = false;
@@ -308,6 +318,7 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
    */
   mesh::PendingDones<LivePathDone> dones;
   std::atomic<bool> ignore_path_requests_for_test{false};
+  std::atomic<bool> takes_only_next_number_for_test{false};
   std::atomic<mesh::PeerLinkKind> silenced_kind_for_test{mesh::PeerLinkKind::Unknown};
   std::atomic<uint64_t> next_id{1};
   pp::amp::AmpGuest::IoTickId tick_id = 0;
@@ -1075,26 +1086,34 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
     StartCandidate(set, link, kind, std::move(done), standby_only, /*control=*/{});
   }
 
-  /** The candidate (gen + 1) and the migration; `control` when the reach opened it already, else opened here. */
+  /** The migration and its candidate (gen + 1); `control` when the reach opened it already, else opened here. */
   void StartCandidate(Set& set, const pp::amp::LinkHandle link, const mesh::PeerLinkKind kind, LivePathDone done,
                       const bool standby_only, Channel control) {
     if (set.standby && link == set.standby->link) {
       DropPath(*set.standby); // fresh channels on that link replace the warm ones
       set.standby.reset();
     }
-    Path candidate;
-    candidate.link = link;
-    candidate.kind = kind;
-    candidate.gen = set.active.gen + 1;
-    const uint32_t gen = candidate.gen;
-    set.candidate = std::move(candidate);
     LivePathsImpl::Set::Migration migration;
     migration.initiator = true;
     migration.deadline = NowMs() + options.timers.migrate_timeout.count();
     migration.done = std::move(done);
     migration.standby_only = standby_only;
+    if (set.Reconnecting() && !standby_only) {
+      migration.offers = set.numbers.OffersAfter(set.active.gen);
+    }
     set.migration = std::move(migration);
-    Log().info << "live paths: " << (standby_only ? "standby add" : "migrate") << " start set=" << set.id
+    OfferCandidate(set, link, kind, set.active.gen + 1, std::move(control));
+  }
+
+  /** The migration's candidate, numbered `gen`: its control channel (`control`, or opened here), then the request. */
+  void OfferCandidate(Set& set, const pp::amp::LinkHandle link, const mesh::PeerLinkKind kind, const uint32_t gen,
+                      Channel control) {
+    Path candidate;
+    candidate.link = link;
+    candidate.kind = kind;
+    candidate.gen = gen;
+    set.candidate = std::move(candidate);
+    Log().info << "live paths: " << (set.migration->standby_only ? "standby add" : "migrate") << " start set=" << set.id
                << " path_gen=" << gen << " to=" << mesh::PeerLinkKindName(kind);
     if (control) {
       CandidateControlOpen(set, std::move(control));
@@ -1102,7 +1121,7 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
     }
     const uint64_t token = NextId();
     const uint64_t id = set.id;
-    const auto within = options.timers.migrate_timeout;
+    const auto within = std::chrono::milliseconds(std::max<int64_t>(set.migration->deadline - NowMs(), 0));
     Defer([self = shared_from_this(), id, gen, token, link, within]() {
       self->port->Open(link, pp::amp::ChannelClass::RealtimeControl, within, self->Handlers(token, Role::Control),
                        [weak = self->weak_from_this(), id, gen, token](mesh::MeshPortOpenRoe opened) {
@@ -1111,6 +1130,23 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
                          }
                        });
     });
+  }
+
+  /**
+   * The peer refused the candidate's number while this set has no path: the next one it may take, on the same link and
+   * within the same deadline (a refusal ends the control channel, so on a new one). False: none is left.
+   */
+  bool OfferNextNumber(Set& set) {
+    if (set.migration->offers.empty()) {
+      return false;
+    }
+    const uint32_t gen = set.migration->offers.front();
+    set.migration->offers.erase(set.migration->offers.begin());
+    const pp::amp::LinkHandle link = set.candidate->link;
+    const mesh::PeerLinkKind kind = set.candidate->kind;
+    DropPath(*set.candidate);
+    OfferCandidate(set, link, kind, gen, /*control=*/{});
+    return true;
   }
 
   /** The candidate's control channel is open: bind it and send `migrate` / `path_add`. */
@@ -1264,6 +1300,7 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
     Log().info << "live paths: standby added set=" << set.id << " path_gen=" << added.gen
                << " path=" << mesh::PeerLinkKindName(added.kind);
     set.standby = std::move(added);
+    set.numbers.Hold({set.active.gen, set.standby->gen});
     if (done) {
       Defer([done = std::move(done)]() { done(LivePathRoe()); });
     }
@@ -1277,6 +1314,7 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
       done = std::move(set.migration->done);
       set.migration.reset();
     }
+    const uint32_t left = set.active.gen;
     if (set.Reconnecting()) {
       // The active path is the lost one's empty placeholder: nothing to drain or release.
       Log().info << "live paths: reconnected set=" << set.id << (set.path_lost_notify_at ? " (quiet rebind)" : "");
@@ -1289,6 +1327,7 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
     set.active = std::move(*set.candidate);
     set.candidate.reset();
     set.active.last_rx = NowMs();
+    set.numbers.Hold({set.active.gen, left, set.standby ? set.standby->gen : left});
     if (set.retiring && set.active.kind == mesh::PeerLinkKind::Relayed && IsDirect(set.retiring->kind)) {
       set.left_direct = set.retiring->link;
     }
@@ -1308,6 +1347,17 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
     if (set.events.on_path_changed) {
       Defer([cb = set.events.on_path_changed, kind = set.active.kind, gen = set.active.gen]() { cb(kind, gen); });
     }
+  }
+
+  /**
+   * A set on a path takes the next number only, so a late or repeated request never moves a live call. One that lost its
+   * path may have lost another than its peer did, and follows the peer's number.
+   */
+  bool TakesNumber(const Set& set, const uint32_t gen, const bool standby_only) const {
+    if (set.Reconnecting() && !standby_only && !takes_only_next_number_for_test.load(std::memory_order_relaxed)) {
+      return set.numbers.TakesWithoutPath(gen);
+    }
+    return gen == set.active.gen + 1;
   }
 
   /** Responder: a `migrate` / `path_add` on a new control channel, still a placeholder. */
@@ -1342,8 +1392,8 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
     if (target->retiring || (target->migration && !target->migration->initiator)) {
       return reject("busy");
     }
-    if (gen != target->active.gen + 1) {
-      return reject("path_gen");
+    if (!TakesNumber(*target, gen, standby_only)) {
+      return reject(kRefusedNumber);
     }
     // Fresh channels on a link this set already holds a path on: the peer has let the old ones go, and their close is
     // still on the way (Amp keeps no order across a link's channels): the new ones replace them, rather than being
@@ -1390,6 +1440,9 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
       return;
     }
     if (!message.ok) {
+      if (message.error == kRefusedNumber && !PathLinkMissing(set, *set.candidate) && OfferNextNumber(set)) {
+        return;
+      }
       return AbandonMigration(set, LivePathErr::PeerRefused, "peer refused (" + message.error + ")");
     }
     if (PathLinkMissing(set, *set.candidate)) {
@@ -1525,7 +1578,7 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
     const mesh::PeerLinkKind lost_kind = set.active.kind;
     const pp::amp::LinkHandle lost_link = set.active.link;
     Path lost;
-    lost.gen = set.active.gen; // the next path is gen + 1
+    lost.gen = set.active.gen; // the next path is gen + 1, unless the peer counts from another path
     DropPath(set.active);
     set.active = std::move(lost);
     const int64_t window = set.options.reconnect_window.count();
@@ -2163,6 +2216,10 @@ size_t LivePaths::SetCount() const {
 
 void LivePaths::SetIgnorePathRequestsForTest(const bool ignore) {
   impl_->ignore_path_requests_for_test.store(ignore, std::memory_order_relaxed);
+}
+
+void LivePaths::SetTakesOnlyNextNumberForTest(const bool only_next) {
+  impl_->takes_only_next_number_for_test.store(only_next, std::memory_order_relaxed);
 }
 
 void LivePaths::SetSilencedKindForTest(const mesh::PeerLinkKind kind) {

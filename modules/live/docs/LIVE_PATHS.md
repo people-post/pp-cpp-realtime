@@ -25,6 +25,12 @@ the session's control and media channels on it, its kind (direct, punched, relay
 - **Move:** `MigrateTo(spec | link)` make-before-break; `AddStandby(spec | link)`, one per set; `SetAutoUpgrade(on,
   backoff)`, by which a direct link to a relayed set's peer moves the set, never back onto the direct link it left for the
   relay. Who drives when both could: the session's offerer (`LivePathSetOptions::offerer`), then the PeerId order.
+- **A path's number** (`path_gen`): a new path takes the active one's plus one, and an end on a path takes no other, so a
+  late or repeated request never moves a live session. Two ends that lose their paths one by one can end on different ones
+  (one fell back to its standby, the other did not), so an end **without a path** (`Reconnecting`) follows its peer: it
+  takes any number from 1 to `kLivePathNumberAhead` past the highest it ever held, and refuses others as `path_gen`. The
+  mover's half: refused as `path_gen` while it has no path, it offers the next number of each path it held, highest first,
+  on the same link and within the same deadline. So it also meets a peer that takes its own next number only.
 - **Send:** `Send(frame)`, sealed by the caller, on the active path from any thread; `SendControl(message)` the caller's
   own messages; `State()`, `Counters()`, `SendBudget()` (what the active path may carry now); `Close(say_bye)`.
 - **Kept alive:** heartbeats (500 ms active, 10 s standby); silence (1.5 s to fail over, 3 s lost); failover to the

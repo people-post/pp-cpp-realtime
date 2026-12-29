@@ -227,6 +227,36 @@ TEST(LiveRetiringTest, ThePathASetLeft) {
   EXPECT_EQ(DecideLiveRetiring(in), LiveRetiringAction::Drop);
 }
 
+TEST(LivePathNumbersTest, OffersTheNextNumberOfEachHeldPathHighestFirst) {
+  LivePathNumbers numbers;
+  using Offers = std::vector<uint32_t>;
+  EXPECT_EQ(numbers.OffersAfter(0), Offers{}) << "one path so far: active + 1 is all there is";
+  numbers.Hold({1, 0, 0}); // moved onto 1, the first path kept as the standby
+  EXPECT_EQ(numbers.OffersAfter(1), Offers{1}) << "the peer may have fallen back to 0";
+  EXPECT_EQ(numbers.OffersAfter(0), Offers{2}) << "the peer may still be on 1";
+  numbers.Hold({3, 2, 0});
+  EXPECT_EQ(numbers.OffersAfter(3), (Offers{3, 1}));
+  EXPECT_EQ(numbers.OffersAfter(2), (Offers{4, 1}));
+  EXPECT_EQ(numbers.OffersAfter(0), (Offers{4, 3}));
+}
+
+TEST(LivePathNumbersTest, WithoutAPathTakesANewPathsNumberUpToAFixedStepPastTheHighestEverHeld) {
+  LivePathNumbers numbers;
+  EXPECT_FALSE(numbers.TakesWithoutPath(0)) << "the first path is never a new one";
+  EXPECT_TRUE(numbers.TakesWithoutPath(1));
+  EXPECT_TRUE(numbers.TakesWithoutPath(kLivePathNumberAhead));
+  EXPECT_FALSE(numbers.TakesWithoutPath(kLivePathNumberAhead + 1));
+  numbers.Hold({5, 4, 0});
+  numbers.Hold({1, 0, 0}); // it followed its peer down: the highest stays
+  EXPECT_TRUE(numbers.TakesWithoutPath(1));
+  EXPECT_TRUE(numbers.TakesWithoutPath(5 + kLivePathNumberAhead));
+  EXPECT_FALSE(numbers.TakesWithoutPath(6 + kLivePathNumberAhead));
+  EXPECT_FALSE(numbers.TakesWithoutPath(UINT32_MAX));
+  numbers.Hold({UINT32_MAX});
+  EXPECT_FALSE(numbers.TakesWithoutPath(0)) << "the bound does not wrap";
+  EXPECT_TRUE(numbers.TakesWithoutPath(UINT32_MAX));
+}
+
 TEST(LivePathGlareTest, TheOffererWinsThenThePeerIdOrderAndExactlyOneSideWins) {
   EXPECT_TRUE(LocalWinsLivePathGlare(true, false, "QmA", "QmB"));
   EXPECT_FALSE(LocalWinsLivePathGlare(false, true, "QmB", "QmA"));

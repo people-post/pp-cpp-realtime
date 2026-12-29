@@ -1,6 +1,32 @@
 #include "live/transport/LivePathLogic.h"
 
+#include <algorithm>
+#include <functional>
+
 namespace pp::live {
+
+void LivePathNumbers::Hold(const std::initializer_list<uint32_t> paths) {
+  held_.assign(paths);
+  std::sort(held_.begin(), held_.end(), std::greater<>());
+  held_.erase(std::unique(held_.begin(), held_.end()), held_.end());
+  if (!held_.empty()) {
+    highest_ = std::max(highest_, held_.front());
+  }
+}
+
+std::vector<uint32_t> LivePathNumbers::OffersAfter(const uint32_t active) const {
+  std::vector<uint32_t> offers;
+  for (const uint32_t gen : held_) {
+    if (gen != active) {
+      offers.push_back(gen + 1);
+    }
+  }
+  return offers;
+}
+
+bool LivePathNumbers::TakesWithoutPath(const uint32_t offered) const {
+  return offered != 0 && offered <= uint64_t{highest_} + kLivePathNumberAhead;
+}
 
 LiveChannelCloseAction RouteLiveChannelClose(const LiveChannelCloseInput& in) {
   if (in.placeholder) {
