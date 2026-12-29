@@ -246,10 +246,11 @@ Roe<void> LiveRelayPath::CommitSeat(const LiveSeatAttach& at, const int64_t up_b
                << " media=" << pp::logging::LogId(engine_.RunningSessionForLog());
   }
   // Parallel attaches for one session (duplicate notices, a re-pick) must not re-start the engine: a send swap or a
-  // detach clears what it receives. Once the session's engine runs, skip the start when it runs on this relay, or when
+  // detach clears what it receives. Once the engine runs on a seat, skip the start when it is this relay's, or when
   // this attach is stale (a newer flight owns the generation). A deliberate move (current generation, another relay)
-  // still re-points the engine's send, so it follows the new seat.
-  const bool engine_live = engine_.Runs();
+  // still re-points the engine's send, so it follows the new seat. An engine that runs on the pair's path is not on a
+  // seat: this attach moves it, stale or not, while the session still wants the relay.
+  const bool engine_live = LiveOnSeat();
   const bool same_relay = !AttachedRelay().empty() && AttachedRelay() == at.target.relay_peer_id;
   if (engine_live && (same_relay || !gen_current)) {
     log().info << "seat attach: engine already live session=" << pp::logging::LogId(session_)

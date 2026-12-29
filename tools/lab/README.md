@@ -34,6 +34,7 @@ simulator and its golden traces cannot show. Why and how it was decided: [comms-
   | `{"cmd":"leave"}` | `{"event":"leave","ok":…,"call_id":…}` (the active call) |
   | `{"cmd":"watch"}` | `{"event":"watch","ok":true}` (count media afresh: frames in and out, the longest gap, per stream) |
   | `{"cmd":"network"}` | `{"event":"network","ok":true}` (the device's network moved: what a monitor tells the mesh and the calls) |
+  | `{"cmd":"late_accepts","ms":N}` | `{"event":"late_accepts","ok":true}`; a CallAccept reaches this device N ms late from then on, so what was sent after it goes first (C37) |
   | `{"cmd":"state"}` | `{"event":"state",…}`: `phase`, `active_call_id`, `media_status`, `media_take`, `media_path`, `path_kind`, `recovery`, `ringing`, `participants` (`id`, `stream`, `quiet`, `hearing`: `heard`, `reconnecting` or `cant_hear`), `roster` (the active call's rows but this device's: `id`, `state`, `membership`: `member`, `guest` or `unverified` by this device's copy of the group's list), `calls` (each call seen: `state`, `end_reason`), `media` (`tx`, `rx`, `streams`, `watch`: `rx`, `tx`, `max_gap_ms`, `streams`). With `--tone`: each participant's and each stream's `heard` (`tone`: the tone in what this device plays of them, 0 for none; `level`, `since_ms`), and `media`'s `played` (the speaker: `tone`, `level`) and `says` (I2's read-out: `os_has_session`, `capture_available`, `capture_lost`, `mic_missing_ms`, `mic_silent_ms`, `reconcile_device`) |
   | `{"cmd":"snapshot"}` | `{"event":"snapshot",…}` (the mesh: `links`; a serving node: `relay_sessions`, `relay_participants`) |
   | `{"cmd":"quit"}` | exits 0 |
@@ -119,6 +120,7 @@ counters and fails on hearing is a finding.
 | C22 | C3's, the call on a direct link with the relay as its standby; one goes to another network (its interface down, 0.5 s later another up behind another NAT) | Both paths go, and the two ends lose them in another order (each on another path last: checked, from their logs); the same call goes on: media both ways within 30 s, each hears the other, and the device advertises its new address alone |
 | C25 | Three devices, each behind its own cone NAT, 20 ms per access link; a serving node in the middle; a group call on the relay; one of the invited goes to another network as in C22 | The two others hear each other on, with no gap past 1 s; the one who moved is in the same call again within 30 s, hearing both and heard by both (about 2 s, 2026-12-29) |
 | C26 | C25's; the call's owner is the one who goes | As C25 |
+| C37 | C7's, each device behind its own cone NAT (C25's network); the third's CallAccept reaches the caller 0.3 s late, after the roster that has them in, and again while the caller's attach to the relay is under way | As C7: the caller is on the relay with the others, hears both and is heard by both |
 
 Versions (`VERSIONS` in `lab.py`): C1 with either device older, C7 with the joiner older or the two others older, C9
 with the rejoiner or the one who stayed older, C10 with an answerer or the owner older, C16 with the device that missed

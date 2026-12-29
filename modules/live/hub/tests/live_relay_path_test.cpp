@@ -76,7 +76,10 @@ protected:
     OwnerOutbox<LiveRelayPathEvent>::Sink sink;
     sink.emit = [](LiveRelayPathEvent) {};
     sink.after = [this](milliseconds delay, LiveRelayPathEvent event) {
-      due_.push_back({delay, std::get<live_relay_path_event::LivenessDue>(event)});
+      if (auto* due =
+              std::get_if<live_relay_path_event::LivenessDue>(&event)) { // the seat's other timers: not kept here
+        due_.push_back({delay, *due});
+      }
       return static_cast<pp::OwnerExecutor::TimerId>(due_.size());
     };
     sink.cancel = [this](pp::OwnerExecutor::TimerId id) { cancelled_.push_back(id); };
@@ -320,6 +323,52 @@ TEST_F(LiveRelayPathTest, AStopFencesOffAnAttachInFlight) {
     EXPECT_EQ(host.engine_starts, 0) << "no engine start after the stop";
     EXPECT_FALSE(a_.IsAttached()) << "the seat the relay gave late is left";
   }
+}
+
+// The session's media runs on the pair's path and moves onto the relay; another take claims the flight while the relay
+// answers (one that joins the dial under way). The answer is of an older flight, and still the seat the session wants:
+// the engine moves onto it. It ran for the pair, which is no reason to leave it there.
+TEST_F(LiveRelayPathTest, AnAttachWhoseFlightWasClaimedAgainStillMovesTheMediaOffThePair) {
+  FakeRelayPathHost host{"session:sim", engine_};
+  path_.SetHost(&host);
+  ASSERT_TRUE(engine_.StartDuplex("session:sim", {})); // on the pair's path
+  LiveSeatAttach at;
+  at.target = LiveSeatNotice{"peerRelay", "/ip4/1.2.3.4/udp/443/p2p/peerRelay", 9};
+  at.gen_at_start = path_.BeginTake().gen;
+  ASSERT_EQ(path_.BeginAttach(at.target), LiveRelayPath::AttachStart::Started);
+  std::optional<Roe<void>> done;
+  path_.TakeAttached(std::move(at), [&done](Roe<void> r) { done = std::move(r); });
+  ASSERT_FALSE(done.has_value());
+
+  (void)path_.BeginTake();
+  ASSERT_TRUE(sim_.AdvanceUntil([&] { return done.has_value(); }, 10'000));
+  EXPECT_TRUE(*done);
+  EXPECT_TRUE(path_.Seated());
+  EXPECT_EQ(path_.AttachedRelay(), "peerRelay");
+  EXPECT_EQ(host.engine_starts, 1) << "the engine sends on the seat";
+}
+
+// The session decided to stay on the pair while the relay answered: the seat is left, and the media stays where it is.
+TEST_F(LiveRelayPathTest, AnAttachTheSessionNoLongerWantsLeavesTheMediaOnThePair) {
+  FakeRelayPathHost host{"session:sim", engine_};
+  path_.SetHost(&host);
+  ASSERT_TRUE(engine_.StartDuplex("session:sim", {})); // on the pair's path
+  LiveSeatAttach at;
+  at.target = LiveSeatNotice{"peerRelay", "/ip4/1.2.3.4/udp/443/p2p/peerRelay", 9};
+  at.gen_at_start = path_.BeginTake().gen;
+  ASSERT_EQ(path_.BeginAttach(at.target), LiveRelayPath::AttachStart::Started);
+  std::optional<Roe<void>> done;
+  path_.TakeAttached(std::move(at), [&done](Roe<void> r) { done = std::move(r); });
+
+  (void)path_.ClaimFlight(); // as a stay on the pair does: what began is fenced off, and no relay is wanted
+  path_.ReleaseFlight();
+  path_.SetAttachingRelay({});
+  ASSERT_TRUE(sim_.AdvanceUntil([&] { return done.has_value(); }, 10'000));
+  EXPECT_FALSE(*done);
+  EXPECT_FALSE(path_.Seated());
+  EXPECT_EQ(host.engine_starts, 0);
+  EXPECT_TRUE(engine_.IsActive()) << "the pair's media goes on";
+  EXPECT_FALSE(a_.IsAttached()) << "the seat is left";
 }
 
 } // namespace
