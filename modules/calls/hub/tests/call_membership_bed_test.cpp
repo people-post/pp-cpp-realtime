@@ -1080,22 +1080,18 @@ TEST_F(CallMembershipBedTest, AnAttachOfAnEarlierStayIsNoAnswerToANewRing) {
 class CallMembershipSeededTest : public CallMembershipBedTest, public ::testing::WithParamInterface<uint32_t> {
 protected:
   void SettlesWithDropsOf(const std::string& scenario, std::set<CallControlType> kinds, const bool by_link = false,
-                          const bool may_not_settle = false) {
+                          const bool but_never_told = false) {
     GroupCallBed& bed = Make(5);
     bed.board.SeedDrops(GetParam(), 0.3, std::move(kinds), by_link);
     const std::string call_id = CallEveryone(bed);
     ASSERT_FALSE(call_id.empty());
     bed.RunFor(5000); // time to repair
-    std::vector<std::string> broken = bed.Check(call_id);
+    std::vector<std::string> broken = bed.Check(call_id, 1500, but_never_told);
     if (!broken.empty()) {
       broken.push_back("seed " + std::to_string(GetParam()) + ", dropped:");
       for (const std::string& line : bed.board.Log()) {
         broken.push_back("  " + line);
       }
-    }
-    if (may_not_settle) {
-      std::cout << "[ seed      ] " << GetParam() << (broken.empty() ? " settles\n" : " does not settle, as may be\n");
-      return;
     }
     ExpectHolds(scenario + " " + std::to_string(GetParam()), broken);
   }
@@ -1112,25 +1108,19 @@ INSTANTIATE_TEST_SUITE_P(Seeds, CallMembershipSeededTest, ::testing::Values(1u, 
 INSTANTIATE_TEST_SUITE_P(SeedsFull, CallMembershipSeededTest, ::testing::Range(4u, 24u));
 
 /**
- * The attaches lost too, which tell a device who is in when no roster does. A device that gets neither of someone does not
- * know them, so in a few seeds the call does not settle: those named here, and no other.
+ * The attaches lost too, which tell a device who is in when no roster does. In a few of these a device gets neither of
+ * someone, and does not know them (MC003 8, "What is left"): that alone may be, and everyone it was told of is in.
  */
-class CallMembershipAttachSeededTest : public CallMembershipSeededTest {
-protected:
-  static bool MayNotSettle(const uint32_t seed) {
-    static const std::set<uint32_t> kSeeds = {138, 145, 146, 178, 182, 184, 203, 237, 263, 290};
-    return kSeeds.count(seed) > 0;
-  }
-};
+class CallMembershipAttachSeededTest : public CallMembershipSeededTest {};
 
 TEST_P(CallMembershipAttachSeededTest, SeededControlAndAttachDrops) {
   SettlesWithDropsOf("SeededControlAndAttachDrops",
                      {CallControlType::CallAccept, CallControlType::CallRoster, CallControlType::CallMediaKey,
                       CallControlType::CallSfuAttach},
-                     /*by_link=*/true, MayNotSettle(GetParam()));
+                     /*by_link=*/true, /*but_never_told=*/true);
 }
 
-// Run by `ctest -L membership-full` too.
+// Run by `ctest -L membership-full` too; with -V, `grep -c "not told"` counts the devices that ended without someone.
 INSTANTIATE_TEST_SUITE_P(SeedsFull, CallMembershipAttachSeededTest, ::testing::Range(4u, 304u));
 
 } // namespace
