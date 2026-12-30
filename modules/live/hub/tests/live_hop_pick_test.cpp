@@ -12,6 +12,7 @@
 #include "live/testing/FakeLivePolicy.h"
 #include "live/testing/FakeLiveSignals.h"
 #include "live/testing/FakeParticipantsOwner.h"
+#include "live/testing/FakeRelayClient.h"
 #include "live/testing/FakeSessionEngine.h"
 
 #include "core/people/IContactBook.h"
@@ -419,6 +420,43 @@ TEST(LiveHopPlanningTest, TheAdjustmentIsARelayThisDeviceCanDial) {
   EXPECT_EQ(outcome.action, Action::Proceed);
   ASSERT_TRUE(outcome.adjusted_plan);
   EXPECT_EQ(outcome.adjusted_plan->peer_id, other);
+}
+
+// The link that confirms the LAN often comes up after the invite: a relay in the same room is then not known, and the
+// group may form on it.
+TEST(LiveHopPlanningTest, APrivateHopNotAskedIsUnreachableOnlyIfOffOurLanWhenWeAccept) {
+  Rig rig({});
+  live_testing::FakeMediaRelayClient relay;
+  rig.deps.relay = &relay;
+  rig.deps.local_advertise_multiaddrs = {"/ip4/10.1.0.3/tcp/4001/p2p/" + relay.local_peer_id};
+  bool on_our_lan = false;
+  rig.deps.peer_lan_confirmed = [&](const std::string&) { return on_our_lan; };
+  LivePlannedHop planned{kPeers[0], "/ip4/10.1.0.10/tcp/4001/p2p/" + kPeers[0]};
+  LiveHopPlanning planning([&](const LiveSessionId&) { return planned; }, rig.ranking);
+  planning.SetMediaRelayDeps(&rig.deps);
+
+  planning.ProbeInvite("call:1");
+  EXPECT_EQ(relay.quote_calls, 0) << "off our LAN as far as we know: not asked";
+  LiveHopReport report = planning.ReportForAccept("call:1");
+  EXPECT_EQ(report.planned_hop_ok, std::optional<bool>(false)) << "still off it: the group need not come to us";
+  EXPECT_EQ(report.unreachable_hops, std::vector<std::string>{planned.peer_id});
+
+  on_our_lan = true;
+  report = planning.ReportForAccept("call:1");
+  EXPECT_EQ(report.planned_hop_ok, std::nullopt) << "nobody asked it: unknown, which rules nothing out";
+  EXPECT_TRUE(report.unreachable_hops.empty());
+  EXPECT_TRUE(report.reachable_hops.empty());
+  EXPECT_EQ(relay.quote_calls, 0);
+
+  on_our_lan = false; // confirmed only after the accept went out: that one said unreachable
+  planning.ProbeInvite("call:3");
+  report = planning.ReportForAccept("call:3");
+  on_our_lan = true;
+  EXPECT_EQ(report.planned_hop_ok, std::optional<bool>(false));
+
+  planned.multiaddr = "/ip4/192.168.7.10/tcp/4001/p2p/" + planned.peer_id; // another LAN's address
+  planning.ProbeInvite("call:2");
+  EXPECT_EQ(planning.ReportForAccept("call:2").planned_hop_ok, std::optional<bool>(false));
 }
 
 /** A planner on its own: what members said of their relays, and where the group may move for one of them. */

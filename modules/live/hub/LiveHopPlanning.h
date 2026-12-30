@@ -78,11 +78,15 @@ public:
   std::optional<LivePlannedHop> Plan(const std::vector<std::string>& invitees, const std::string& local_identity) const;
   /**
    * Invitee, ringing: quote the planned hop and up to two other ranked hops; the results feed
-   * `ReportForAccept`. A private planned-hop MA off our LAN counts as unreachable (the same rule a
-   * guest applies to a seat notice). No-op without a planned hop.
+   * `ReportForAccept`. A private planned-hop MA off our LAN is not asked (the same rule a guest applies
+   * to a seat notice). No-op without a planned hop.
    */
   void ProbeInvite(const std::string& call_id);
-  /** Planned-hop reachability + reached hops for our answer (unknown while pending). */
+  /**
+   * Planned-hop reachability + reached hops for our answer (unknown while pending). A planned hop that was not asked is
+   * unreachable if it is off our LAN now too; else it is unknown: the link that confirms our LAN may come up after the
+   * invite.
+   */
   LiveHopReport ReportForAccept(const std::string& call_id) const;
   /** Initiator: what a joiner reported in its answer. */
   void NoteAcceptReport(const std::string& call_id, const std::string& identity, const LiveHopReport& report);
@@ -120,6 +124,8 @@ public:
   }
 
 private:
+  /** `hop` has a private address, and it is not confirmed that this device is on its LAN. */
+  bool OffOurLan(const LivePlannedHop& hop) const;
   void QuoteProbe(const std::string& call_id, const std::string& hop_peer_id, const std::string& hop_multiaddr);
   void OnProbeAnswered(const live_hop_planning_event::ProbeAnswered& answer);
 
@@ -129,6 +135,8 @@ private:
   /** Invitee: hop PeerId → quote ok (nullopt while in flight), per call. */
   std::unordered_map<std::string, std::map<std::string, std::optional<bool>>> probes_;
   std::unordered_map<std::string, std::string> probe_planned_hop_;
+  /** Invitee: the planned hop that was off our LAN when the invite came, per call. */
+  std::unordered_map<std::string, LivePlannedHop> not_asked_;
   /** Initiator: joiner identity → its accept report, per call. */
   std::unordered_map<std::string, std::map<std::string, LiveHopReport>> accept_reports_;
   /** Initiator: identity → the hops it failed to attach to in this stay, per call. */

@@ -82,6 +82,12 @@ std::optional<LivePlannedHop> LiveHopPlanning::Plan(const std::vector<std::strin
   return std::nullopt;
 }
 
+bool LiveHopPlanning::OffOurLan(const LivePlannedHop& hop) const {
+  return !hop.multiaddr.empty() && mesh::MultiaddrHasPrivateIpv4Host(hop.multiaddr) &&
+         !(GuestMayDialPrivateHopMa(hop.multiaddr, ranking_.LocalAdvertiseMas()) && deps_ &&
+           deps_->peer_lan_confirmed && deps_->peer_lan_confirmed(hop.peer_id));
+}
+
 void LiveHopPlanning::ProbeInvite(const std::string& call_id) {
   const std::optional<LivePlannedHop> plan = planned_hop_ ? planned_hop_(call_id) : std::nullopt;
   if (!plan || !deps_ || !deps_->relay) {
@@ -92,15 +98,15 @@ void LiveHopPlanning::ProbeInvite(const std::string& call_id) {
     probes_.clear();
     probe_planned_hop_.clear();
     probe_round_.clear();
+    not_asked_.clear();
   }
   probes_[call_id].clear();
   ++probe_round_[call_id]; // answers to an earlier round are stale
   probe_planned_hop_[call_id] = planned.peer_id;
-  const bool private_off_lan = !planned.multiaddr.empty() && mesh::MultiaddrHasPrivateIpv4Host(planned.multiaddr) &&
-                               !(GuestMayDialPrivateHopMa(planned.multiaddr, ranking_.LocalAdvertiseMas()) &&
-                                 deps_->peer_lan_confirmed && deps_->peer_lan_confirmed(planned.peer_id));
-  if (private_off_lan) {
-    probes_[call_id][planned.peer_id] = false;
+  not_asked_.erase(call_id);
+  if (OffOurLan(planned)) {
+    probes_[call_id][planned.peer_id] = std::nullopt;
+    not_asked_[call_id] = planned;
   } else {
     QuoteProbe(call_id, planned.peer_id, planned.multiaddr);
   }
@@ -144,7 +150,11 @@ LiveHopReport LiveHopPlanning::ReportForAccept(const std::string& call_id) const
   if (probes == probes_.end() || planned == probe_planned_hop_.end()) {
     return {};
   }
-  return BuildHopReport(probes->second, planned->second);
+  auto hops = probes->second;
+  if (const auto hop = not_asked_.find(call_id); hop != not_asked_.end() && OffOurLan(hop->second)) {
+    hops[hop->second.peer_id] = false;
+  }
+  return BuildHopReport(hops, planned->second);
 }
 
 void LiveHopPlanning::NoteAcceptReport(const std::string& call_id, const std::string& identity,

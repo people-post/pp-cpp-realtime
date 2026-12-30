@@ -1427,6 +1427,37 @@ TEST_F(CallHopPathTest, InboundSfuAttachSkipsPrivateHopOffLan) {
   EXPECT_TRUE(reported);
 }
 
+// Homes share the same numbers: an address that looks like our LAN's is not dialed until the mesh confirms the peer on it.
+// The accept may have left that relay unknown (V050); the owner naming it does not open the gate.
+TEST_F(CallHopPathTest, InboundSfuAttachSkipsAPrivateHopThatNothingConfirmed) {
+  const std::string call_id = "call:private-hop-unconfirmed";
+  SeedJoinedCall(call_id, {"account:A", "account:B", "account:C"}, 1000);
+  host_->local_identity = "account:B";
+  const std::string hop = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
+  bool confirmed = false;
+  CallHopPath::MediaRelayDeps deps;
+  deps.relay = relay_.get();
+  deps.dial = dial_.get();
+  deps.local_advertise_multiaddrs = {"/ip4/192.168.1.20/udp/4001/adp/2/p2p/12D3KooWGuest"};
+  deps.peer_lan_confirmed = [&confirmed](const std::string&) { return confirmed; };
+  SetRelayDeps(std::move(deps));
+  CallSfuAttachDetail attach;
+  attach.call_id = call_id;
+  attach.hop_peer_id = hop;
+  attach.hop_multiaddr = "/ip4/192.168.1.132/udp/59286/adp/2/p2p/" + hop;
+  dial_->endpoints[hop] = attach.hop_multiaddr;
+  dial_->force_dialable[hop] = true;
+
+  ASSERT_TRUE(topo_->OnInboundSfuAttach(call_id, attach));
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(relay_->quote_calls + relay_->attach_calls, 0);
+
+  confirmed = true;
+  ASSERT_TRUE(topo_->OnInboundSfuAttach(call_id, attach));
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(relay_->last_quote_hop, hop) << "confirmed on our LAN: taken";
+}
+
 TEST_F(CallHopPathTest, InboundSfuAttachDeferredWhileSoftMigrateInFlight) {
   // Moto dogfood: SoftMigrate WaitForAttach in flight + inbound CallSfuAttach must not bump
   // migrate_generation_ (Detach mid-AcceptAndAttach → asio UAF).
