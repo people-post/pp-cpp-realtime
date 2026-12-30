@@ -1,6 +1,5 @@
 #include "live/hub/LiveMediaHopRank.h"
 
-#include "mesh/reach/PeerReachRecord.h"
 #include "mesh/types/MeshHopDial.h"
 
 #include <algorithm>
@@ -53,11 +52,6 @@ double ResidualCapacityForLoad(const mesh::ServiceLoad load) {
       break;
   }
   return 0.9;
-}
-
-bool UnansweredLately(const int64_t unanswered_at_ms, const int64_t now_ms) {
-  return unanswered_at_ms > 0 && unanswered_at_ms <= now_ms &&
-         now_ms - unanswered_at_ms < mesh::PeerReachRecord::kRetryFirstMs;
 }
 
 mesh::RelayScopeMask CandidateRelayScopes(const mesh::MeshHopCandidate& candidate,

@@ -1,7 +1,6 @@
 #include "live/hub/LiveMeshNetwork.h"
 
 #include "live/hub/LiveDevice.h"
-#include "live/hub/LiveMediaHopRank.h"
 #include "live/hub/LiveMeshValues.h"
 #include "live/hub/LiveRelayCaps.h"
 #include "live/transport/LivePathsTransport.h"
@@ -342,7 +341,7 @@ LiveHopRelayDeps LiveMeshNetwork::HopRelay(const LiveDevice& device) const {
     return mesh::ReachHeldDown(connectivity->ReachFacts(peer_id), mesh::PeerReachRecord::NowMs());
   };
   deps.reach_unanswered = [connectivity](const std::string& peer_id) {
-    return UnansweredLately(connectivity->ReachFacts(peer_id).unanswered_at_ms, mesh::PeerReachRecord::NowMs());
+    return mesh::ReachUnansweredLately(connectivity->ReachFacts(peer_id), mesh::PeerReachRecord::NowMs());
   };
   deps.hop_load = [host_of = deps_.host](const std::string& peer_id) {
     mesh::MeshHost* host = host_of ? host_of() : nullptr;

@@ -2,14 +2,11 @@
 // load a hop said, ourselves left out).
 #include "live/hub/LiveMediaHopRank.h"
 
-#include "mesh/reach/PeerReachRecord.h"
 #include "mesh/types/MeshHopTypes.h"
 #include "mesh/types/RelayScope.h"
 
 #include <gtest/gtest.h>
 
-#include <cstdint>
-#include <limits>
 #include <string>
 #include "live/types/Names.h"
 
@@ -144,26 +141,6 @@ TEST(LiveMediaHopRankTest, AHopsSaidLoadRanksItOrDropsIt) {
   ASSERT_EQ(ranked.size(), 2u) << "full and draining dropped";
   EXPECT_EQ(ranked[0].peer_id, "open");
   EXPECT_EQ(ranked[1].peer_id, "busy");
-}
-
-// A dial without an answer counts in the order for as long as a first counted failure would hold the peer down.
-TEST(LiveMediaHopRankTest, ADialWithoutAnAnswerCountsForAsLongAsAFirstHold) {
-  constexpr int64_t kHold = mesh::PeerReachRecord::kRetryFirstMs;
-  constexpr int64_t kMost = std::numeric_limits<int64_t>::max();
-  constexpr int64_t kLeast = std::numeric_limits<int64_t>::min();
-  constexpr int64_t kNow = 10 * kHold;
-  EXPECT_FALSE(UnansweredLately(0, kNow)) << "none";
-  EXPECT_FALSE(UnansweredLately(0, 1)) << "none, on a device that has just started";
-  EXPECT_TRUE(UnansweredLately(kNow, kNow));
-  EXPECT_TRUE(UnansweredLately(1, kHold)) << "the last ms of it";
-  EXPECT_FALSE(UnansweredLately(1, kHold + 1));
-  EXPECT_FALSE(UnansweredLately(kNow - kHold, kNow));
-  EXPECT_FALSE(UnansweredLately(kNow + 1, kNow)) << "later than now";
-  EXPECT_FALSE(UnansweredLately(kMost, kNow));
-  EXPECT_FALSE(UnansweredLately(1, kMost));
-  EXPECT_FALSE(UnansweredLately(-1, kNow));
-  EXPECT_FALSE(UnansweredLately(kLeast, kMost));
-  EXPECT_FALSE(UnansweredLately(1, kLeast));
 }
 
 } // namespace

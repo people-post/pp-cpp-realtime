@@ -4,7 +4,6 @@
 #include "mesh/types/RelayScope.h"
 #include "mesh/types/ServiceLoad.h"
 
-#include <cstdint>
 #include <string>
 #include <vector>
 #include "live/types/Names.h"
@@ -18,12 +17,6 @@ namespace pp::live {
  * lately), busy 0.4, full or draining 0 — ranking drops those, they would refuse a new call.
  */
 double ResidualCapacityForLoad(mesh::ServiceLoad load);
-
-/**
- * A dial at `unanswered_at_ms` (the mesh's PeerReachFacts, 0 = none) still counts in the order at `now_ms`, on the same
- * clock: for as long as a first counted failure would hold the peer down, and never when it is later than now.
- */
-bool UnansweredLately(int64_t unanswered_at_ms, int64_t now_ms);
 
 /**
  * Escalate scope bands (link→site→social→org), rank within each via RankMediaHops.
