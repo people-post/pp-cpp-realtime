@@ -1674,7 +1674,8 @@ how long, never the content.
 4. **The owner asks while it rings.** One rule for every relay the owner may use, its own nodes too:
    - **What is asked.** When it places a group call, the owner asks its planned relay, the next two of its order and its
      own nodes (at most 4) for a quote: all at once, at most 7 questions, through the code by which an invitee asks. It
-     attaches to none. Each question has a quote's usual 5 s, so all have ended 5 s after the ring began.
+     attaches to none. It asks only relays its pick may use: under *Trusted relays only*, trusted ones (5). Each
+     question has a quote's usual 5 s, so all have ended 5 s after the ring began.
    - **What an answer does.** One thing, whenever it comes, before the third join or during the pick: a relay whose
      question failed goes after all the rest, the planned one too. It is not ruled out: the pick still tries it when the
      rest is used up, and nobody is refused for the owner's failure alone. The pick looks at the answers again before
@@ -1722,13 +1723,14 @@ until its question ends, at most 5 s after the ring began for those asked.
 
 **Tests:** the order per case (one network, wide, a node held down, an owner with *Trusted relays only*: owned,
 registered at a Friendly contact's, registered at another's, registered at a node that names a Friendly contact without
-the proof); a node with private addresses alone when a participant's address is unknown (a candidate) and when it is on
-another network (not one); four nodes that never answer (the pick goes on 5 s after the ring began, and at once when it
-rang longer), one that answers after 1.9 s (it keeps its turn), and one that answers and then fails the attach (within
-13 s); a question of the owner's that fails before the join, and one that fails during the walk (the same: that relay is
-tried last, and the joiner is not refused for it); a guest with the node in its list and no link, and one with neither
-(refused alone, and told why); each number a node states (load, quote) at 0 and at its type's largest; a node that
-refuses, that has private addresses alone, and whose registration ended.
+the proof); under that setting, no question to a relay that is not trusted; a node with private addresses alone when a
+participant's address is unknown (a candidate) and when it is on another network (not one); four nodes that never answer
+(the pick goes on 5 s after the ring began, and at once when it rang longer), one that answers after 1.9 s (it keeps its
+turn), and one that answers and then fails the attach (within 13 s); a question of the owner's that fails before the
+join, and one that fails during the walk (the same: that relay is tried last, and the joiner is not refused for it); a
+guest with the node in its list and no link, and one with neither (refused alone, and told why); each number a node
+states (load, quote) at 0 and at its type's largest; a node that refuses, that has private addresses alone, and whose
+registration ended.
 **Lab:** three devices and such a node on one network with no internet; the same with a guest that does not know the
 node; the same with public relays that no longer answer, held down and not yet, the third answering at once and after 6
 s; the same with a seed in reach from different networks; both with an older guest.
