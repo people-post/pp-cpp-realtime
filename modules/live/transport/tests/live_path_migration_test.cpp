@@ -668,28 +668,81 @@ TEST_F(LivePathNumberTest, AnEndWithoutAPathMeetsAPeerStillOnOne) {
 }
 
 /**
- * The offerer came back over the relay with no path to let go of, so it never releases the one its peer left. That
- * path's link is a dead direct one. A new direct link to the same peer may end it or leave it up (Amp's table decides):
- * what is asked about the path still draining is asked over the relay link, with no other link up.
+ * The offerer came back over the relay with no path to let go of. As a release before K017 it does not release the one
+ * its peer left either, unless a test says so. That path's link is a dead direct one. A new direct link to the same peer
+ * may end it or leave it up (Amp's table decides): what is asked about the path still draining is asked over the relay
+ * link, with no other link up.
  */
 class LivePathBackOnTheRelayTest : public LivePathNumberTest {
 protected:
   void BackOnTheRelayWithThePeersPathRetiring() {
     ASSERT_NO_FATAL_FAILURE(LoseOnDifferentPaths(/*a_fell_back=*/true, /*both_know=*/false));
     b_dead_link_ = BState().active_link;
+    a_->paths->SetReleasesNothingAfterReconnectForTest(!releases_);
     Result back;
     call_.set->MigrateTo(LivePathSpec{}, 2s, back.Fn());
     ASSERT_TRUE(SendUntil([&] { return back.done.load() && !AState().reconnecting; }));
     ASSERT_TRUE(back.ok()) << back.Message();
     ASSERT_EQ(AKind(), mesh::PeerLinkKind::Relayed);
     ASSERT_FALSE(AState().retiring);
-    ASSERT_TRUE(BState().retiring) << "the case these tests are for";
+    if (!releases_) {
+      ASSERT_TRUE(BState().retiring) << "the case these tests are for";
+    }
   }
+  bool releases_ = false;
   /** The next number after the call's, asked over the relay link. */
   std::optional<LivePathMessage> AskForTheNext(const bool standby_only = false) {
     return AskB(AState().active_link, BState().active_gen + 1, standby_only);
   }
 };
+
+// K017: the end that came back releases the path its peer left, at the peer's first heartbeat on the new one. The peer
+// need not wait, then, for the abandon time nor for that path to fall silent, whatever release it runs: it may make the
+// next move at once.
+TEST_F(LivePathBackOnTheRelayTest, TheEndThatCameBackReleasesThePathItsPeerLeft) {
+  releases_ = true;
+  ASSERT_NO_FATAL_FAILURE(BackOnTheRelayWithThePeersPathRetiring());
+  ASSERT_TRUE(SendUntil([&] { return !BState().retiring; }));
+  EXPECT_FALSE(AState().standby) << "the offerer has no such path";
+  ExpectBackOn(2);
+  ConnectDirectLink("b-again");
+  pp::amp::LinkHandle direct;
+  for (const auto& seen : harness_->runtime_b->Guest().LinksOfPeer(harness_->peer_id_a)) {
+    if (!seen.base.carrier_backed && seen.handle != b_dead_link_) {
+      direct = seen.handle;
+    }
+  }
+  Result moved;
+  B().set->MigrateTo(direct, moved.Fn());
+  ASSERT_TRUE(SendUntil([&] { return moved.done.load() && AKind() == mesh::PeerLinkKind::Direct; }));
+  ASSERT_TRUE(moved.ok()) << moved.Message();
+  ExpectBackOn(3);
+}
+
+// Back on a direct link nothing is released: the peer would keep the dead path as its standby, and refuse the relayed
+// one that this end adds next.
+TEST_F(LivePathBackOnTheRelayTest, BackOnADirectLinkThePeersPathIsNotReleased) {
+  ASSERT_NO_FATAL_FAILURE(LoseOnDifferentPaths(/*a_fell_back=*/true, /*both_know=*/false));
+  ConnectDirectLink("b-again");
+  Result back;
+  call_.set->MigrateTo(LivePathSpec{}, 2s, back.Fn());
+  ASSERT_TRUE(SendUntil([&] { return back.done.load() && !AState().reconnecting; }));
+  ASSERT_TRUE(back.ok()) << back.Message();
+  ASSERT_NE(AKind(), mesh::PeerLinkKind::Relayed);
+  PumpVirtualUntil([] { return false; }, std::chrono::milliseconds(2 * kLivePathActiveHeartbeatMs));
+  EXPECT_FALSE(BState().standby);
+  pp::amp::LinkHandle relayed;
+  for (const auto& seen : harness_->runtime_a->Guest().LinksOfPeer(harness_->peer_id_b)) {
+    if (seen.base.carrier_backed) {
+      relayed = seen.handle;
+    }
+  }
+  Result added;
+  call_.set->AddStandby(relayed, added.Fn());
+  ASSERT_TRUE(SendUntil([&] { return added.done.load(); }));
+  EXPECT_TRUE(added.ok()) << added.Message();
+  ASSERT_TRUE(SendUntil([&] { return BState().standby; }));
+}
 
 // The number after its active path's says that the peer is past the path draining here: it is let go at once.
 TEST_F(LivePathBackOnTheRelayTest, TheNextMovesNumberLetsThePathGo) {

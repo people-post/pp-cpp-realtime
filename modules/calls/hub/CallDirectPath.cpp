@@ -774,8 +774,7 @@ void CallDirectPath::Reanchor(const std::string& call_id) {
   const LivePathPolicy policy = PathPolicyFor(call_id);
   log().info << "reconnect: reaching the peer again call_id=" << pp::logging::LogId(call_id)
              << " peer=" << pp::logging::LogId(peer_id) << " advertised_relays=" << intent.advertised_relays.size()
-             << " exclude_direct=" << (policy.relay_only ? 1 : 0)
-             << " race_circuit=" << (policy.race_circuit_at_start ? 1 : 0);
+             << " exclude_direct=" << (policy.relay_only ? 1 : 0);
   const auto retry = [this, call_id]() {
     if (PairPath().Recovering(LiveSessionPath::Why::LinkLost) && pair_.ReanchorArmed() && call_id == call_id_) {
       ScheduleReanchor(LivePairPath::ReanchorWhen::AfterMiss); // K014: every 2 s for the window

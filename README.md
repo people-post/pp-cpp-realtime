@@ -67,6 +67,9 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v1.7.0**: a 1:1 call that lost its last path asks for the relay together with the direct dial, for every pair, and goes
+  on over the first that lands (call-path-resilience K017). The end that came back over a relay releases the path its peer
+  left for it, with the `path_release` that earlier releases know. No API change, no new message on the wire.
 - **v1.6.0**: takes pp-cpp-mesh v16.12.0. A reach that dials the peer and its relay side by side goes on redialling after its
   punch, until its deadline: a 1:1 call with an end on mobile data tries for its whole 30 s reconnect window. No
   relay-chosen split in this mesh. No API or wire change here.
