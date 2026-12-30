@@ -1653,10 +1653,10 @@ how long, never the content.
    participant is known to be on another network. While one is unknown, the second order holds, with the node in its
    place in it.
 
-   A guest dials a private address in its own subnet when it has a link to that relay, as today, or when the relay is in its own list (1); then it dials
-   the address of its own record, not the one in the notice. A guest with neither cannot use the node. For such a guest
-   the call moves only to a durable relay or to one that a participant has reached; with none, that guest alone is
-   refused, and the others stay on the node.
+   A guest dials a private address in its own subnet when it has a link to that relay, as today, or when the relay is in
+   its own list (1); then it dials the address of its own record, not the one in the notice. A guest with neither cannot
+   use the node. For such a guest the call moves only to a durable relay or to one that a participant has reached; with
+   none, that guest alone is refused, and the others stay on the node.
 
    A relay sends each participant's stream to every other one, so its upload grows with the square of the members: at a
    call's 250 kbit/s of video and about 32 kbit/s of sound, 4 participants outside the node's network take about 3.4
@@ -1678,11 +1678,11 @@ how long, never the content.
 
 **Run in the lab (v1.6.0, no change to the code):** three devices and a serving node on one network with no internet,
 each device with the node as its configured relay and a link to it: the group call goes over the node, each hears the
-others. So the link is enough for a guest, and the node has nothing to announce for the people registered at it. The caller
-did not know the others' addresses at the pick, which is why 3 names that case.
+others. So the link is enough for a guest, and the node has nothing to announce for the people registered at it. The
+caller did not know the others' addresses at the pick, which is why 3 names that case.
 
-**Still to measure, with the build:** the same room when the devices also know a public relay that no longer answers: how
-long the pick stays on it before the person's node has its turn.
+**Still to measure, with the build:** the same room when the devices also know a public relay that no longer answers:
+how long the pick stays on it before the person's node has its turn.
 
 **Tests:** the order per case (one network, wide, an owner with *Trusted relays only*: owned, registered at a Friendly
 contact's, registered at another's, registered at a node that names a Friendly contact without the proof); a node with
