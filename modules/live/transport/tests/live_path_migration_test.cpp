@@ -582,15 +582,20 @@ protected:
       harness_->PumpUntil([] { return false; }, 20);
     }
     if (!both_know) {
-      for (const auto& peer : {harness_->peer_id_a, harness_->peer_id_b}) {
-        (void)harness_->runtime_r->RequestDropLink(peer); // the relay too starts afresh with both
-      }
-      harness_->PumpUntil([] { return false; }, 20);
-      auto nested = EstablishNestedPairPath();
-      ASSERT_TRUE(nested) << nested.error().message;
+      ASSERT_NO_FATAL_FAILURE(TheRelayStartsAfresh());
       return;
     }
     ConnectDirectLink("b-again");
+  }
+
+  /** The relay's links with both ends are new ones, and A reaches B over it. */
+  void TheRelayStartsAfresh() {
+    for (const auto& peer : {harness_->peer_id_a, harness_->peer_id_b}) {
+      (void)harness_->runtime_r->RequestDropLink(peer);
+    }
+    harness_->PumpUntil([] { return false; }, 20);
+    auto nested = EstablishNestedPairPath();
+    ASSERT_TRUE(nested) << nested.error().message;
   }
 
   /** B's direct link `link` ends, if a newer one to the same peer has not ended it already. */
@@ -677,6 +682,9 @@ class LivePathBackOnTheRelayTest : public LivePathNumberTest {
 protected:
   void BackOnTheRelayWithThePeersPathRetiring() {
     ASSERT_NO_FATAL_FAILURE(LoseOnDifferentPaths(/*a_fell_back=*/true, /*both_know=*/false));
+    ASSERT_NO_FATAL_FAILURE(BackOnTheRelay());
+  }
+  void BackOnTheRelay() {
     b_dead_link_ = BState().active_link;
     a_->paths->SetReleasesNothingAfterReconnectForTest(!releases_);
     Result back;
@@ -717,6 +725,72 @@ TEST_F(LivePathBackOnTheRelayTest, TheEndThatCameBackReleasesThePathItsPeerLeft)
   ASSERT_TRUE(SendUntil([&] { return moved.done.load() && AKind() == mesh::PeerLinkKind::Direct; }));
   ASSERT_TRUE(moved.ok()) << moved.Message();
   ExpectBackOn(3);
+}
+
+// The path the peer left was silent when it left it: released, it is let go, not held as a standby that would take a
+// failover nowhere until its link is found lost.
+TEST_F(LivePathBackOnTheRelayTest, AReleasedPathThatWasSilentIsNoStandby) {
+  releases_ = true;
+  b_options_.timers.active_silence_lost = 60s; // the peer never notices the loss
+  ASSERT_NO_FATAL_FAILURE(LoseOnDifferentPaths(/*a_fell_back=*/true, /*both_know=*/false));
+  PumpVirtualUntil([] { return false; }, std::chrono::milliseconds(kLivePathActiveSilenceFailoverMs));
+  ASSERT_NO_FATAL_FAILURE(BackOnTheRelay());
+  ASSERT_TRUE(SendUntil([&] { return !BState().retiring; }));
+  EXPECT_FALSE(BState().standby);
+  ExpectBackOn(2);
+}
+
+// The same when the peer tried its relay in between and came back to the silent path: going back to a path is not
+// hearing anything on it.
+TEST_F(LivePathBackOnTheRelayTest, ASilentPathFailedOverToAgainIsNoStandby) {
+  releases_ = true;
+  OnDirectWithRelayStandby();
+  HearEachOther();
+  auto& a = *harness_->runtime_a;
+  auto& b = *harness_->runtime_b;
+  SetSilence(true);
+  ASSERT_NO_FATAL_FAILURE(Lose(a, harness_->peer_id_b));
+  ASSERT_TRUE(PumpVirtualUntil([&] { return AKind() == mesh::PeerLinkKind::Relayed; }, 2s));
+  ASSERT_NO_FATAL_FAILURE(Lose(a, harness_->peer_id_r));
+  ASSERT_TRUE(PumpVirtualUntil([&] { return AState().reconnecting; }, 2s));
+  ASSERT_TRUE(PumpVirtualUntil([&] { return BKind() == mesh::PeerLinkKind::Relayed; }, 4s)) << "silent, so the relay";
+  ASSERT_NO_FATAL_FAILURE(Lose(b, harness_->peer_id_r));
+  ASSERT_TRUE(PumpVirtualUntil([&] { return BKind() == mesh::PeerLinkKind::Direct; }, 2s)) << "back on the silent one";
+  ASSERT_FALSE(BState().reconnecting);
+  SetSilence(false);
+  ASSERT_NO_FATAL_FAILURE(TheRelayStartsAfresh());
+  ASSERT_NO_FATAL_FAILURE(BackOnTheRelay());
+  ASSERT_TRUE(SendUntil([&] { return !BState().retiring; }));
+  EXPECT_FALSE(BState().standby);
+  ExpectBackOn(2);
+}
+
+// One that was heard until the switch stays, however long its release takes to come.
+TEST_F(LivePathBackOnTheRelayTest, AReleasedPathHeardUntilTheSwitchStaysTheStandby) {
+  releases_ = true;
+  b_options_.timers.active_silence_failover = 60s; // no path here counts as silent
+  b_options_.timers.active_silence_lost = 60s;
+  ASSERT_NO_FATAL_FAILURE(LoseOnDifferentPaths(/*a_fell_back=*/true, /*both_know=*/false));
+  ASSERT_NO_FATAL_FAILURE(BackOnTheRelay());
+  ASSERT_TRUE(SendUntil([&] { return !BState().retiring; }));
+  EXPECT_TRUE(BState().standby);
+  ExpectBackOn(2);
+}
+
+// A call nobody sends on releases the path it left only at the latest time, long after the last word on it: both ends
+// keep it, since it was alive when they left it.
+TEST_F(LivePathMigrationTest, ALateReleaseOfALivePathLeavesTheStandby) {
+  ASSERT_NO_FATAL_FAILURE(LiveRelayedCallWithDirectLink());
+  HearEachOther();
+  Result moved;
+  call_.set->MigrateTo(direct_link_, moved.Fn());
+  ASSERT_TRUE(PumpVirtualUntil([&] { return moved.done.load() && BKind() != mesh::PeerLinkKind::Relayed; }, 4s));
+  ASSERT_TRUE(moved.ok()) << moved.Message();
+  ASSERT_FALSE(PumpVirtualUntil([&] { return AState().standby || BState().standby; },
+                                std::chrono::milliseconds(kLivePathActiveSilenceLostMs)))
+      << "the release comes later than a silent path is lost";
+  EXPECT_TRUE(PumpVirtualUntil([&] { return AState().standby && BState().standby; },
+                               std::chrono::milliseconds(kLivePathRetireAtMostMs)));
 }
 
 // Back on a direct link nothing is released: the peer would keep the dead path as its standby, and refuse the relayed
