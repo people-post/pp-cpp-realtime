@@ -329,6 +329,7 @@ LiveHopRelayDeps LiveMeshNetwork::HopRelay(const LiveDevice& device) const {
 
   // The app's settings, as they apply on this device (a phone is a client).
   const std::shared_ptr<const MeshConfig> config = Config();
+  deps.own_relays = config->bootstrap_peers;
   deps.prefer_contacts = config->prefer_contacts_for_routing;
   deps.trusted_relays_only = config->trusted_relays_only;
   deps.preferred_min_node_version = config->preferred_min_node_version;

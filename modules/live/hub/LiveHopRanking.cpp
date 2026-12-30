@@ -1,6 +1,7 @@
 #include "live/hub/LiveHopRanking.h"
 #include "core/people/ContactPeerSets.h"
 #include "live/hub/LiveMediaHopRank.h"
+#include "mesh/host/MeshPorts.h"
 #include "mesh/reach/relays/CircuitHopList.h"
 #include "mesh/reach/relays/RelaySetRules.h"
 
@@ -155,6 +156,27 @@ bool LiveHopRanking::CanReach(const std::string& hop_peer_id) const {
 
 bool LiveHopRanking::OnOurLan(const std::string& peer_id) const {
   return deps_ && deps_->peer_lan_confirmed && deps_->peer_lan_confirmed(peer_id);
+}
+
+std::optional<std::string> LiveHopRanking::GuestHopMa(const std::string& hop_peer_id,
+                                                      const std::string& named_ma) const {
+  if (!IsPrivateHopMa(named_ma)) {
+    return named_ma;
+  }
+  const std::vector<std::string> local_mas = LocalAdvertiseMas();
+  if (OnOurLan(hop_peer_id) && GuestMayDialPrivateHopMa(named_ma, local_mas)) {
+    return named_ma;
+  }
+  if (!deps_ || hop_peer_id.empty()) {
+    return std::nullopt;
+  }
+  for (const std::string& own : deps_->own_relays) {
+    if (IsPrivateHopMa(own) && mesh::PeerIdFromAdpMultiaddr(own) == hop_peer_id &&
+        GuestMayDialPrivateHopMa(own, local_mas)) {
+      return own;
+    }
+  }
+  return std::nullopt;
 }
 
 std::string LiveHopRanking::HopMultiaddr(const std::string& hop_peer_id) const {

@@ -1311,14 +1311,11 @@ bool CallHopPath::SettleInboundSfuAttachWithoutDial(const std::string& call_id, 
 bool CallHopPath::RefusePrivateHopMultiaddr(const std::string& call_id, const CallSfuAttachDetail& attach) {
   // Cross-net: PreferLocal often fans a private LAN MA. Fail fast and ask owner to re-pick a
   // shared public hop instead of waiting for media-relay timeout.
-  if (!IsPrivateHopMa(attach.hop_multiaddr)) {
+  if (ranking_.GuestHopMa(attach.hop_peer_id, attach.hop_multiaddr)) {
     return false;
   }
   const bool may_dial = GuestMayDialPrivateHopMa(attach.hop_multiaddr, ranking_.LocalAdvertiseMas());
   const bool lan_hop = ranking_.OnOurLan(attach.hop_peer_id);
-  if (may_dial && lan_hop) {
-    return false;
-  }
   log().warning << "OnInboundSfuAttach skip private hop MA hop=" << pp::logging::LogId(attach.hop_peer_id)
                 << " ma=" << pp::logging::LogAddress(attach.hop_multiaddr) << " may_dial=" << (may_dial ? 1 : 0)
                 << " lan_hop=" << (lan_hop ? 1 : 0);
@@ -1329,7 +1326,14 @@ bool CallHopPath::RefusePrivateHopMultiaddr(const std::string& call_id, const Ca
   return true;
 }
 
-void CallHopPath::StartInboundSfuAttach(const std::string& call_id, const CallSfuAttachDetail& attach) {
+void CallHopPath::StartInboundSfuAttach(const std::string& call_id, const CallSfuAttachDetail& notice) {
+  CallSfuAttachDetail attach = notice;
+  if (const auto dial_ma = ranking_.GuestHopMa(notice.hop_peer_id, notice.hop_multiaddr);
+      dial_ma && *dial_ma != notice.hop_multiaddr) {
+    log().info << "OnInboundSfuAttach our own relay hop=" << pp::logging::LogId(notice.hop_peer_id)
+               << " at the address set here ma=" << pp::logging::LogAddress(*dial_ma);
+    attach.hop_multiaddr = *dial_ma;
+  }
   BeginSfuAttachWait(call_id);
   reports_.Emit(hop_report::Activity{call_id_, Localized("call.status.connecting_media_relay")});
   reports_.Emit(hop_report::Changed{call_id_});

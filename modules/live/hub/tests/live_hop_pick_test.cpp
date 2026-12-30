@@ -459,6 +459,61 @@ TEST(LiveHopPlanningTest, APrivateHopNotAskedIsUnreachableOnlyIfOffOurLanWhenWeA
   EXPECT_EQ(planning.ReportForAccept("call:2").planned_hop_ok, std::optional<bool>(false));
 }
 
+// V035: a relay the person set on this device at a private address is dialed there, and only there, in our own subnet.
+TEST(LiveHopRankingTest, AGuestDialsAPrivateRelayWhereItWasSetHereAndNowhereElse) {
+  Rig rig({});
+  const std::string at = "/udp/4001/adp/2/p2p/" + kPeers[0];
+  const std::string set = "/ip4/10.1.0.10" + at;
+  const std::string named = "/ip4/10.1.0.77" + at;
+  const std::string other_lan = "/ip4/192.168.7.10" + at;
+  const std::string open = "/ip4/203.0.113.4" + at;
+  rig.deps.local_advertise_multiaddrs = {"/ip4/10.1.0.3/udp/4001/adp/2/p2p/" + kPeers[1]};
+  using Ma = std::optional<std::string>;
+  EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], open), Ma(open));
+  EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], ""), Ma("")) << "no address named: the dial finds one";
+  EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], named), std::nullopt) << "nobody here set it";
+
+  rig.deps.effective_seeds = [&] {
+    return std::vector<mesh::MeshSeed>{{kPeers[0], named, mesh::MeshSeedOrigin::Configured, true}};
+  };
+  EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], named), std::nullopt) << "a seed's address may be a directory's";
+
+  rig.deps.own_relays = {"/ip4/10.1.0.11/udp/4001/adp/2/p2p/" + kPeers[2], set};
+  EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], named), Ma(set)) << "not where the notice says";
+  EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], other_lan), Ma(set));
+  EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], open), Ma(open));
+  EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[1], named), std::nullopt) << "another relay";
+  rig.deps.peer_lan_confirmed = [](const std::string&) { return true; };
+  EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], named), Ma(named)) << "confirmed on our LAN, as before";
+  rig.deps.peer_lan_confirmed = nullptr;
+
+  rig.deps.own_relays = {other_lan};
+  EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], named), std::nullopt) << "set, but not in our subnet";
+  rig.deps.own_relays = {open};
+  EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], named), std::nullopt) << "set at a public address: not what was named";
+  rig.deps.own_relays = {set};
+  rig.deps.local_advertise_multiaddrs.push_back("/ip4/203.0.113.9/udp/4001/adp/2/p2p/" + kPeers[1]);
+  EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], named), std::nullopt) << "a device out on the internet dials no LAN";
+}
+
+// The invitee asks such a relay at that address, so its accept says what it found.
+TEST(LiveHopPlanningTest, APrivatePlannedHopSetOnThisDeviceIsAskedWhereItWasSet) {
+  Rig rig({});
+  live_testing::FakeMediaRelayClient relay;
+  rig.deps.relay = &relay;
+  rig.deps.local_advertise_multiaddrs = {"/ip4/10.1.0.3/udp/4001/adp/2/p2p/" + relay.local_peer_id};
+  const std::string set = "/ip4/10.1.0.10/udp/4001/adp/2/p2p/" + kPeers[0];
+  rig.deps.own_relays = {set};
+  rig.dial.dialable = {kPeers[0]};
+  const LivePlannedHop planned{kPeers[0], "/ip4/10.1.0.77/udp/4001/adp/2/p2p/" + kPeers[0]};
+  LiveHopPlanning planning([&](const LiveSessionId&) { return planned; }, rig.ranking);
+  planning.SetMediaRelayDeps(&rig.deps);
+  planning.ProbeInvite("call:1");
+  EXPECT_EQ(relay.quote_calls, 1);
+  EXPECT_EQ(rig.dial.registered, std::vector<std::string>{kPeers[0] + " " + set});
+  EXPECT_EQ(planning.ReportForAccept("call:1").planned_hop_ok, std::nullopt) << "asked, no answer yet";
+}
+
 /** A planner on its own: what members said of their relays, and where the group may move for one of them. */
 struct MoveRig {
   Rig rig;

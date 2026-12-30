@@ -1624,6 +1624,33 @@ TEST_F(CallHopPathTest, InboundSfuAttachSkipsAPrivateHopThatNothingConfirmed) {
   EXPECT_EQ(relay_->last_quote_hop, hop) << "confirmed on our LAN: taken";
 }
 
+// V035: a relay the person set on this device needs no confirmation, and is dialed where it was set.
+TEST_F(CallHopPathTest, InboundSfuAttachDialsARelaySetOnThisDeviceWhereItWasSet) {
+  const std::string call_id = "call:own-relay";
+  SeedJoinedCall(call_id, {"account:A", "account:B", "account:C"}, 1000);
+  host_->local_identity = "account:B";
+  const std::string hop = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
+  const std::string set = "/ip4/192.168.1.132/udp/4001/adp/2/p2p/" + hop;
+  CallHopPath::MediaRelayDeps deps;
+  deps.relay = relay_.get();
+  deps.dial = dial_.get();
+  deps.local_advertise_multiaddrs = {"/ip4/192.168.1.20/udp/4001/adp/2/p2p/12D3KooWGuest"};
+  deps.own_relays = {set};
+  SetRelayDeps(std::move(deps));
+  CallSfuAttachDetail attach;
+  attach.call_id = call_id;
+  attach.hop_peer_id = hop;
+  attach.hop_multiaddr = "/ip4/192.168.1.99/udp/4001/adp/2/p2p/" + hop;
+
+  ASSERT_TRUE(topo_->OnInboundSfuAttach(call_id, attach));
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(relay_->last_quote_hop, hop);
+  EXPECT_EQ(dial_->endpoints[hop], set) << "not where the notice says";
+  for (const auto& d : host_->directs) {
+    EXPECT_NE(d.type, CallControlType::CallSfuAttachFailed);
+  }
+}
+
 // V069: each attach the owner sends is an attempt of its own. A guest that may not dial its address says so each time, so
 // the owner's retries run out and it is refused, with the reason, instead of waiting out its attach wait. The others'
 // attaches announce their streams: no attempt, no report.

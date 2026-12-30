@@ -329,6 +329,7 @@ TEST_F(LiveMeshNetworkTest, ARelayIsWhoSaidSoOrWhoTheDirectoryLists) {
   deps.mesh_config = [] {
     MeshConfig config;
     config.trusted_relays_only = true;
+    config.bootstrap_peers = {"/ip4/10.1.0.10/udp/4001/adp/2/p2p/set"};
     return std::make_shared<const MeshConfig>(config);
   };
   auto network = LiveMeshNetwork::Make(std::move(deps));
@@ -336,6 +337,8 @@ TEST_F(LiveMeshNetworkTest, ARelayIsWhoSaidSoOrWhoTheDirectoryLists) {
   LiveDevice device;
   const LiveHopRelayDeps hops = (*network)->HopRelay(device);
   EXPECT_TRUE(hops.trusted_relays_only);
+  EXPECT_EQ(hops.own_relays, std::vector<std::string>{"/ip4/10.1.0.10/udp/4001/adp/2/p2p/set"})
+      << "the settings' alone, no directory's row";
   EXPECT_TRUE(hops.peer_has_media_relay("listed"));
   EXPECT_TRUE(hops.peer_has_media_relay("found"));
   EXPECT_FALSE(hops.peer_has_media_relay("no"));

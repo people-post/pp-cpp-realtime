@@ -5,6 +5,7 @@
 #include "mesh/types/MeshHopTypes.h"
 #include "live/hub/LiveHopRelayDeps.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 #include "live/types/Names.h"
@@ -32,6 +33,12 @@ public:
   bool CanReach(const std::string& hop_peer_id) const;
   /** `peer_id` is on this device's LAN (V035: seen there, not only by its address). */
   bool OnOurLan(const std::string& peer_id) const;
+  /**
+   * Where a guest dials a relay named to it at `named_ma` (V035): there, unless it is a private address nothing
+   * confirms is on our LAN; then where the person set that relay on this device, if that is in our own subnet. nullopt:
+   * nowhere.
+   */
+  std::optional<std::string> GuestHopMa(const std::string& hop_peer_id, const std::string& named_ma) const;
   /** A dialable multiaddr for `hop_peer_id` (ranked candidates, then the dial registry); empty if none. */
   std::string HopMultiaddr(const std::string& hop_peer_id) const;
 

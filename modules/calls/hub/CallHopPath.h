@@ -365,7 +365,7 @@ private:
   /** True when the attach is settled without dialing (already attached, coalesced, deferred, refused). */
   bool SettleInboundSfuAttachWithoutDial(const std::string& call_id, const CallSfuAttachDetail& attach);
   bool RefusePrivateHopMultiaddr(const std::string& call_id, const CallSfuAttachDetail& attach);
-  void StartInboundSfuAttach(const std::string& call_id, const CallSfuAttachDetail& attach);
+  void StartInboundSfuAttach(const std::string& call_id, const CallSfuAttachDetail& notice);
   void FinishInboundSfuAttach(const std::string& call_id, const CallSfuAttachDetail& attach,
                               const LiveRelayPath::Take& take, const Roe<void>& ok);
   void FinishSupersededInboundSfuAttach(const std::string& call_id, const LiveRelayPath::Take& take,
