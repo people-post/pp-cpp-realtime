@@ -1656,7 +1656,10 @@ how long, never the content.
    A guest dials a private address in its own subnet when it has a link to that relay, as today, or when the relay is in
    its own list (1); then it dials the address of its own record, not the one in the notice. A guest with neither cannot
    use the node. For such a guest the call moves only to a durable relay or to one that a participant has reached; with
-   none, that guest alone is refused, and the others stay on the node.
+   none, that guest alone is refused, and the others stay on the node. This narrows V050's one adjustment ("else one
+   still unknown to them") for this case only. The refused guest is told why, that the call is on a relay their device
+   cannot reach here: the refusal of today carries a reason and words (`CallHopRefuse`, `no_shared_hop`), and these are
+   the words for it.
 
    A relay sends each participant's stream to every other one, so its upload grows with the square of the members: at a
    call's 250 kbit/s of video and about 32 kbit/s of sound, 4 participants outside the node's network take about 3.4
@@ -1688,9 +1691,9 @@ how long the pick stays on it before the person's node has its turn.
 contact's, registered at another's, registered at a node that names a Friendly contact without the proof); a node with
 private addresses alone when a participant's address is unknown (a candidate) and when it is on another network (not
 one); four nodes that never answer (the pick goes on within 2 s), and one that answers and then fails the attach (within
-10 s); a guest with the node in its list and no link, and one with neither (refused alone); each number a node states
-(load, quote) at 0 and at its type's largest; a node that refuses, that has private addresses alone, and whose
-registration ended.
+10 s); a guest with the node in its list and no link, and one with neither (refused alone, and told why); each number a
+node states (load, quote) at 0 and at its type's largest; a node that refuses, that has private addresses alone, and
+whose registration ended.
 **Lab:** three devices and such a node on one network with no internet; the same with a guest that does not know the
 node; the same with a public relay that no longer answers; the same with a seed in reach from different networks; both
 with an older guest.
