@@ -1112,7 +1112,8 @@ def room_with_relays_that_are_gone(s):
     until([a, b], lambda st: all(in_call(x) for x in st.values()), 45)
     c.accept()
     began = time.monotonic()
-    until([c], lambda st: all(in_call(x) for x in st.values()), 10)
+    ended = lambda x: any(call.get("end_reason") for call in x.get("calls", []))
+    until([c], lambda st: all(in_call(x) or ended(x) for x in st.values()), 10)
     left = until([c], lambda st: all(x.get("phase") == "Idle" for x in st.values()), 60)["c"]
     s.results["told_after_s"] = round(time.monotonic() - began, 1)
     s.results["end_reason"] = [call.get("end_reason") for call in left.get("calls", [])]
