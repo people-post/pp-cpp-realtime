@@ -2756,7 +2756,9 @@ protected:
     deps.list_directory_nodes = [this, listed_ma] {
       mesh::MeshDirectoryNode node;
       node.peer_id = room_hop;
-      node.multiaddrs = {listed_ma};
+      if (!listed_ma.empty()) {
+        node.multiaddrs = {listed_ma};
+      }
       node.media_relay = true;
       return std::vector<mesh::MeshDirectoryNode>{node};
     };
@@ -2808,6 +2810,13 @@ TEST_P(InviteHintGuestTest, ARelayListedAtAPublicAddressIsTaken) {
   const std::string open = "/ip4/203.0.113.4/udp/4001/adp/2/p2p/" + room_hop;
   AcceptOnTheHint({}, open);
   ExpectFollowedAt(open);
+}
+
+// No address named and none known here: the take goes on by PeerId (a relay reached through a circuit has none to give),
+// and puts no address of its own under the relay's name.
+TEST_P(InviteHintGuestTest, ARelayWithNoAddressKnownIsTakenByItsPeerId) {
+  AcceptOnTheHint();
+  ExpectFollowedAt("");
 }
 
 TEST_F(HopRefuseReportTest, ARefusalOfAReportTheGuestMovedPastDoesNotEndItsCall) {
