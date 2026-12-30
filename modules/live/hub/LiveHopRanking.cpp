@@ -159,21 +159,25 @@ static bool ServesAnyNetwork(const std::string& ma) {
   return ip ? mesh::MultiaddrHasPublicDialHost(ma) : !ma.empty();
 }
 
+/**
+ * Of the addresses this device's own records give `peer_id`, the first private one in our own subnet; "" without one.
+ * It needs no link first: the word is this person's, not a call message's (V035, V071 § 3).
+ */
+static std::string RecordedMaInOurSubnet(const std::vector<std::string>& recorded, const std::string& peer_id,
+                                         const std::vector<std::string>& local_mas) {
+  const auto it = std::find_if(recorded.begin(), recorded.end(), [&](const std::string& ma) {
+    return IsPrivateHopMa(ma) && mesh::PeerIdFromAdpMultiaddr(ma) == peer_id && GuestMayDialPrivateHopMa(ma, local_mas);
+  });
+  return it != recorded.end() ? *it : std::string{};
+}
+
 std::string LiveHopRanking::OwnNodeMa(const LiveOwnNode& node) const {
-  std::string on_our_lan;
-  const std::vector<std::string> local_mas = LocalAdvertiseMas();
   for (const std::string& ma : node.multiaddrs) {
-    if (mesh::PeerIdFromAdpMultiaddr(ma) != node.peer_id) {
-      continue;
-    }
-    if (ServesAnyNetwork(ma)) {
+    if (ServesAnyNetwork(ma) && mesh::PeerIdFromAdpMultiaddr(ma) == node.peer_id) {
       return ma;
     }
-    if (on_our_lan.empty() && IsPrivateHopMa(ma) && OnOurLan(node.peer_id) && GuestMayDialPrivateHopMa(ma, local_mas)) {
-      on_our_lan = ma;
-    }
   }
-  return on_our_lan;
+  return RecordedMaInOurSubnet(node.multiaddrs, node.peer_id, LocalAdvertiseMas());
 }
 
 std::vector<mesh::MeshHopCandidate> LiveHopRanking::OwnCandidates(const std::vector<std::string>& peers) const {
@@ -207,11 +211,12 @@ std::vector<mesh::MeshHopCandidate> LiveHopRanking::OwnCandidates(const std::vec
     hop.peer_id = node.peer_id;
     hop.affinity = mesh::MeshHopAffinity::Contact;
     hop.multiaddr = OwnNodeMa(node);
-    // A node with private addresses alone serves the network it is on: only when we are there too, and nobody is known
-    // to be elsewhere (unknown is not another network). One whose every address is its own computer's serves nobody.
+    // A node with private addresses alone serves the network it is on: only when we are there too (its address is in
+    // our own subnet, or we have a link to it), and nobody is known to be elsewhere (unknown is not another network).
+    // One whose every address is its own computer's serves nobody.
     if (!node.multiaddrs.empty() && std::none_of(node.multiaddrs.begin(), node.multiaddrs.end(), ServesAnyNetwork) &&
-        (std::none_of(node.multiaddrs.begin(), node.multiaddrs.end(), IsPrivateHopMa) || !OnOurLan(node.peer_id) ||
-         someone_elsewhere)) {
+        (std::none_of(node.multiaddrs.begin(), node.multiaddrs.end(), IsPrivateHopMa) ||
+         (hop.multiaddr.empty() && !OnOurLan(node.peer_id)) || someone_elsewhere)) {
       continue;
     }
     // Without an address it is reached by its PeerId, as the mesh can.
@@ -328,13 +333,8 @@ std::optional<std::string> LiveHopRanking::GuestHopMa(const std::string& hop_pee
       held.insert(held.end(), node.multiaddrs.begin(), node.multiaddrs.end());
     }
   }
-  for (const std::string& own : held) {
-    if (IsPrivateHopMa(own) && mesh::PeerIdFromAdpMultiaddr(own) == hop_peer_id &&
-        GuestMayDialPrivateHopMa(own, local_mas)) {
-      return own;
-    }
-  }
-  return std::nullopt;
+  std::string own = RecordedMaInOurSubnet(held, hop_peer_id, local_mas);
+  return own.empty() ? std::nullopt : std::optional<std::string>(std::move(own));
 }
 
 std::string LiveHopRanking::HopMultiaddr(const std::string& hop_peer_id) const {

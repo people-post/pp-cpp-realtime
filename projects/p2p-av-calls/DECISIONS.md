@@ -1628,7 +1628,8 @@ has not learned yet would not count, which is the common case for a first call).
 **Date:** 2026-12-30  
 **Status:** Accepted (Hongwei, 2026-12-30), built 2026-12-30. His words: the order (3) "First in the room only"; the trust rule
 (5) "Say it in the setting"; asking while it rings belongs here (4), a relay whose question failed is "Tried last", and
-the person's nodes are among those asked, "Add them". Amends V054 § 3 and one sentence of V050's third join, "SoftMigrate
+the person's nodes are among those asked, "Add them". Amended 2026-12-30 (3: a node at an address in the owner's own
+subnet needs no link first): "Yes I accept the amendment". Amends V054 § 3 and one sentence of V050's third join, "SoftMigrate
 onto the planned hop": now not first when the owner's own question to that hop failed (4)  
 **Context:** A person can own a node, or be registered at one. Such a node may serve its members' group calls and still
 be in no directory and in no DHT: then no source of the ranking names it, and a group call cannot choose it. In a room
@@ -1659,7 +1660,8 @@ how long, never the content.
    was planned on at the invite keeps its first turn (V050) unless the owner's question to it failed (4).
 
    The caller often does not know every participant's addresses, at the invite and at the pick too: unknown is not
-   another network. So a node with private addresses alone is a candidate when this device has a link to it there and no
+   another network. So a node with private addresses alone is a candidate when this device has a link to it there, or
+   when the address in its own record is in this device's own subnet (amended 2026-12-30: as for a guest, below), and no
    participant is known to be on another network. While one is unknown, the second order holds, with the node in its
    place in it.
 

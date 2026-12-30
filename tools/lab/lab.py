@@ -1073,9 +1073,10 @@ def own_node_on_the_callers_computer(s):
     steady(s, [a, b, c], seconds=5, publishers=2)
 
 
-def room_and_relays_that_are_gone(s, without=(), own=False):
+def room_and_relays_that_are_gone(s, without=(), own=False, cold=()):
     """C38's room for C40 to C42: three devices and the node, each device knowing first three public relays that no
-    longer answer (a router that leads nowhere), then the node (not those in `without`). `own`: as in C45."""
+    longer answer (a router that leads nowhere), then the node (not those in `without`). `own`: as in C45;
+    `cold`: devices that make no link to it at their start."""
     n = s.net
     n.bridge("lan1")
     n.host("r", "lan1", "10.1.0.1/24")
@@ -1091,7 +1092,7 @@ def room_and_relays_that_are_gone(s, without=(), own=False):
     for name in names:
         n.host(name, "lan1", f"{ips[name]}/24", gateway="10.1.0.1")
     a, b, c = devices(s, names, gone if own else gone + [room], without={name: [room] for name in without},
-                      own=[room] if own else ())
+                      own=[room] if own else (), cold=cold)
     introduce([(a, ips["a"]), (b, ips["b"]), (c, ips["c"])])
     for node in (a, b, c):
         node.group("g1", [a, b, c])
@@ -1185,6 +1186,18 @@ def own_node_after_a_long_ring(s):
     a, b, c = room_and_relays_that_are_gone(s, own=True)
     linked_to_their_node(s, [a, b, c])
     group_in_the_room(s, a, b, c, within=2, rings_for=6)
+
+
+def own_node_nobody_has_a_link_to(s, rings_for=0):
+    """C56 — C47, but no device has a link to the node: the caller asks it at the address of its own record, which is
+    in its own subnet (V071 3), and that makes the link."""
+    a, b, c = room_and_relays_that_are_gone(s, own=True, cold=("a", "b", "c"))
+    group_in_the_room(s, a, b, c, within=2 if rings_for else 7, rings_for=rings_for)
+
+
+def own_node_nobody_has_a_link_to_after_a_long_ring(s):
+    """C57 — C56, the third answering after 6 s."""
+    own_node_nobody_has_a_link_to(s, rings_for=6)
 
 
 def own_node_and_relays_missed_before(s):
@@ -1833,6 +1846,8 @@ SCENARIOS = {
     "C53": own_node_with_two_addresses,
     "C54": own_node_with_two_addresses_not_parked,
     "C55": own_node_on_the_callers_computer,
+    "C56": own_node_nobody_has_a_link_to,
+    "C57": own_node_nobody_has_a_link_to_after_a_long_ring,
 }
 
 # Run again between versions (CL004): which devices take the older build, each way round.

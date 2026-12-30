@@ -697,9 +697,8 @@ TEST(OwnNodesTest, PrivateAddressesAloneServeTheNetworkTheyAreOn) {
   own.rig.deps.effective_seeds = nullptr;
   own.nodes = {OwnNodesRig::Node("own1", {"10.1.0.10"})};
   const std::vector<std::string> in = {"own1"};
-  EXPECT_TRUE(own.Order(LiveHopScope::Wide, false).empty()) << "no link to it there";
-  own.on_lan = {"own1"};
-  EXPECT_EQ(own.Order(LiveHopScope::Wide, false), in) << "the other's address is unknown: not another network";
+  EXPECT_EQ(own.Order(LiveHopScope::Wide, false), in)
+      << "in our own subnet, without a link; the other's address is unknown: not another network";
   EXPECT_EQ(own.ranking.HopMultiaddr("own1"), own.nodes[0].multiaddrs[0]);
   own.remotes["account:B"] = {"/ip4/10.1.0.44/udp/4001/adp/2/p2p/b"};
   EXPECT_EQ(own.Order(LiveHopScope::Link, true), in);
@@ -711,10 +710,22 @@ TEST(OwnNodesTest, PrivateAddressesAloneServeTheNetworkTheyAreOn) {
   EXPECT_EQ(own.ranking.HopMultiaddr("own1"), own.nodes[0].multiaddrs[1]);
 }
 
+TEST(OwnNodesTest, InAnotherSubnetAPrivateNodeNeedsALink) {
+  OwnNodesRig own;
+  own.rig.deps.effective_seeds = nullptr;
+  own.nodes = {OwnNodesRig::Node("own1", {"10.1.7.10"})};
+  EXPECT_TRUE(own.Order(LiveHopScope::Wide, false).empty());
+  EXPECT_EQ(own.ranking.HopMultiaddr("own1"), "");
+  own.on_lan = {"own1"};
+  EXPECT_EQ(own.Order(LiveHopScope::Wide, false), std::vector<std::string>{"own1"});
+  EXPECT_EQ(own.ranking.HopMultiaddr("own1"), "") << "reached by its PeerId, on the link we have";
+  own.remotes["account:B"] = {"/ip4/192.168.7.4/udp/4001/adp/2/p2p/b"};
+  EXPECT_TRUE(own.Order(LiveHopScope::Site, false).empty()) << "someone is elsewhere";
+}
+
 TEST(OwnNodesTest, ANodeOnThisComputerIsNamedAtItsNetworksAddress) {
   OwnNodesRig own;
   own.rig.deps.effective_seeds = nullptr;
-  own.on_lan = {"own1"};
   own.nodes = {OwnNodesRig::Node("own1", {"127.0.0.1", "10.1.0.3"})};
   EXPECT_EQ(own.Order(LiveHopScope::Wide, false), std::vector<std::string>{"own1"});
   EXPECT_EQ(own.ranking.HopMultiaddr("own1"), own.nodes[0].multiaddrs[1]);
@@ -722,6 +733,7 @@ TEST(OwnNodesTest, ANodeOnThisComputerIsNamedAtItsNetworksAddress) {
   EXPECT_TRUE(own.Order(LiveHopScope::Site, false).empty()) << "loopback makes it no public node";
   own.remotes.clear();
   own.nodes = {OwnNodesRig::Node("own1", {"127.0.0.1"})};
+  own.on_lan = {"own1"};
   EXPECT_TRUE(own.Order(LiveHopScope::Wide, false).empty()) << "nobody else can dial it";
   own.nodes[0].multiaddrs = {"/ip6/::1/udp/4001/adp/2/p2p/own1"};
   EXPECT_TRUE(own.Order(LiveHopScope::Wide, false).empty());

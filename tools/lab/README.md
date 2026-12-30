@@ -153,6 +153,8 @@ counters and fails on hearing is a finding.
 | C53 | C1's LAN with no serving node outside; the node of C45 is on it, and its record names the router's public address before the LAN one; the router does not lead the LAN to that address | All three on the node, at which they are parked |
 | C54 | C53, but the third device is not parked at the node | As C53 |
 | C55 | C53's LAN; the node runs on the caller's computer, on another port: the caller's records name that computer's LAN address, then the loopback one, at which its device is parked; the two others know it at the LAN one | All three on the node |
+| C56 | C47, but no device has a link to the node (`--own-nodes-cold`) | As C47: the caller asks it at the address of its own record, in its own subnet |
+| C57 | C56, the third answering after 6 s | As C48 |
 
 Versions (`VERSIONS` in `lab.py`): C1 with either device older, C7 with the joiner older or the two others older, C9
 with the rejoiner or the one who stayed older, C10 with an answerer or the owner older, C16 with the device that missed
