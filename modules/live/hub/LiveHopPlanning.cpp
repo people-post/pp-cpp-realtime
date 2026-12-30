@@ -70,7 +70,7 @@ std::optional<LivePlannedHop> LiveHopPlanning::Plan(const std::vector<std::strin
   const LiveHopScope scope = ranking_.ScopeForPeers(remotes);
   const bool lan_ok = ranking_.LanConfirmedForPeers(remotes);
   const bool prefer_local = deps_->MayHostHop() && deps_->relay->IsStarted() && !local_peer_id.empty();
-  const auto ranked = SelectMediaHop(ranking_.Ranked(), scope, local_peer_id, prefer_local, local_ma, lan_ok);
+  const auto ranked = ranking_.RankedFor(scope, prefer_local, local_ma, lan_ok);
   for (const mesh::MeshHopCandidate& hop : ranked) {
     if (!hop.peer_id.empty()) {
       LivePlannedHop planned{hop.peer_id, hop.multiaddr.empty() ? ranking_.HopMultiaddr(hop.peer_id) : hop.multiaddr};

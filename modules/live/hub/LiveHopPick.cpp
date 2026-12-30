@@ -52,7 +52,7 @@ LiveHopPick::Ranked LiveHopPick::Rank(const LiveHopAsk& ask) const {
   if (prefer_local_flag && local_ma.empty()) {
     log().warning << "PreferLocal skipped: no advertise multiaddr for local hop";
   }
-  auto ranked = SelectMediaHop(ranking_.Ranked(), hop_scope, local_peer_id, prefer_local_flag, local_ma, lan_ok);
+  auto ranked = ranking_.RankedFor(hop_scope, prefer_local_flag, local_ma, lan_ok);
   log().info << "SoftMigrate PickHop scope=" << static_cast<int>(hop_scope) << " lan_ok=" << (lan_ok ? 1 : 0)
              << " prefer_local=" << (prefer_local_flag ? 1 : 0)
              << " first=" << pp::logging::LogId((ranked.empty() ? "" : ranked.front().peer_id))

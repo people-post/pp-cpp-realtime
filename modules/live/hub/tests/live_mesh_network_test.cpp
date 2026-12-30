@@ -392,7 +392,7 @@ protected:
     return transport ? transport->Legs().PathsForTest()->Timers() : LivePathTimers{};
   }
 
-  std::shared_ptr<pp::adp::VirtualClock> clock_ = std::make_shared<pp::adp::VirtualClock>();
+  std::shared_ptr<pp::adp::VirtualClock> clock_ = std::make_shared<pp::adp::VirtualClock>(1'000'000);
   std::shared_ptr<pp::adp::MemoryDatagramHub> net_ = std::make_shared<pp::adp::MemoryDatagramHub>();
   mesh::MeshHost host_{mesh::MeshExecutors{}, MetricsRegistry::Global()};
   live_testing::LiveTestMesh mesh_;
@@ -431,6 +431,39 @@ TEST_F(LiveMeshNetworkOnAHostTest, ADeviceIsARelayOnlyWhileItsMeshSaysItServes) 
   config->node_enabled = false;
   EXPECT_FALSE((*network)->ServesMediaRelay()) << "a client never is one, whatever its mesh serves (V030)";
   EXPECT_FALSE((*network)->HopRelay(device).MayHostHop());
+}
+
+// What orders the relays in a room without internet: this device dials one out there, hears nobody outside, and the mesh
+// holds nobody down for that. It tells the ranking all the same.
+TEST_F(LiveMeshNetworkOnAHostTest, ARelayThatDidNotAnswerIsMarkedThoughNotHeldDown) {
+  auto config = std::make_shared<MeshConfig>();
+  LiveMeshNetwork::Deps deps = mesh_.Deps();
+  deps.host = [this] { return &host_; };
+  deps.mesh_config = [config] { return config; };
+  auto network = LiveMeshNetwork::Make(std::move(deps));
+  ASSERT_TRUE(network);
+  LiveDevice device;
+  const LiveHopRelayDeps hops = (*network)->HopRelay(device);
+
+  auto keys = pp::crypto::MlDsa::GenerateKeyPair();
+  ASSERT_TRUE(keys);
+  const auto relay = pp::crypto::PeerIdFromMlDsaPublicKey(keys->public_key);
+  ASSERT_TRUE(relay);
+  const auto nobody_there = pp::amp::FormatAdpMultiaddr(pp::adp::IpEndpoint::V4(198, 51, 100, 9, 1000), *relay);
+  ASSERT_TRUE(nobody_there);
+  ASSERT_TRUE(host_.RegisterEndpoint(*relay, *nobody_there));
+  EXPECT_FALSE(hops.reach_unanswered(*relay)) << "not dialled yet";
+
+  std::optional<bool> linked;
+  mesh::test::EnsureAssociation(host_, *relay, [&](pp::amp::LinkRoe r) { linked = static_cast<bool>(r); });
+  for (int i = 0; i < 3000 && !linked; ++i) {
+    clock_->Advance(10);
+    host_.Tick();
+  }
+  ASSERT_EQ(linked, std::optional<bool>(false));
+  EXPECT_TRUE(hops.reach_unanswered(*relay));
+  EXPECT_FALSE(hops.reach_held_down(*relay));
+  EXPECT_FALSE(hops.reach_unanswered(host_.LocalPeerId())) << "nobody else";
 }
 
 // The redial's hold, the failover and the heartbeats read these from the paths: a time the host's settings name must
