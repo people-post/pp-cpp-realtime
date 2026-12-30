@@ -1,5 +1,6 @@
 #include "live/hub/LiveHopRanking.h"
 #include "core/people/ContactPeerSets.h"
+#include "live/hub/LiveHopPlan.h"
 #include "live/hub/LiveMediaHopRank.h"
 #include "mesh/reach/relays/CircuitHopList.h"
 #include "mesh/reach/relays/RelaySetRules.h"
@@ -114,11 +115,33 @@ std::vector<mesh::MeshHopCandidate> LiveHopRanking::Ranked() const {
       mesh::MakeRelaySetContext(friendly, directory_nodes, org_seeds, deps_->preferred_min_node_version,
                                 reputation.get(), mesh::MeshNodeReputation::NowMs());
   ranked = mesh::ApplyRelaySetRules(std::move(ranked), context);
+  return MissedLast(std::move(ranked));
+}
+
+std::vector<mesh::MeshHopCandidate> LiveHopRanking::RankedFor(const LiveHopScope scope, const bool prefer_local_as_hop,
+                                                              const std::string& local_advertise_ma,
+                                                              const bool lan_confirmed) const {
+  // The scope puts the public relays first, those this device lately missed too.
+  return MissedLast(
+      SelectMediaHop(Ranked(), scope, LocalPeerId(), prefer_local_as_hop, local_advertise_ma, lan_confirmed));
+}
+
+std::vector<mesh::MeshHopCandidate> LiveHopRanking::MissedLast(std::vector<mesh::MeshHopCandidate> ranked) const {
+  if (!deps_) {
+    return ranked;
+  }
+  // Each costs a walk its whole quote timeout, so it is tried after the rest. Not dropped: it may be back, and it may be
+  // the only one there is.
+  auto held_down = ranked.end(); // the first of them
   if (deps_->reach_held_down) {
-    // The merge above also brings back a relay the mesh holds down: each costs a walk its whole quote timeout, so it is
-    // tried after the rest. Not dropped: it may be back, and it may be the only one there is.
-    std::stable_partition(ranked.begin(), ranked.end(),
-                          [this](const mesh::MeshHopCandidate& hop) { return !deps_->reach_held_down(hop.peer_id); });
+    held_down = std::stable_partition(ranked.begin(), ranked.end(), [this](const mesh::MeshHopCandidate& hop) {
+      return !deps_->reach_held_down(hop.peer_id);
+    });
+  }
+  if (deps_->reach_unanswered) {
+    // Without a way out the mesh holds nobody down for silence, and a relay out there costs the same.
+    std::stable_partition(ranked.begin(), held_down,
+                          [this](const mesh::MeshHopCandidate& hop) { return !deps_->reach_unanswered(hop.peer_id); });
   }
   return ranked;
 }
@@ -127,7 +150,7 @@ bool LiveHopRanking::HasCandidates() const {
   if (!deps_ || !deps_->relay || !deps_->dial) {
     return false;
   }
-  if (deps_->prefer_local_as_hop && deps_->relay->IsStarted()) {
+  if (deps_->MayHostHop() && deps_->relay->IsStarted()) {
     return true;
   }
   for (const mesh::MeshHopCandidate& hop : Ranked()) {

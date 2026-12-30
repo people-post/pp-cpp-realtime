@@ -57,8 +57,8 @@ public:
   bool CanTakeHops() const { return relay_deps_.relay && relay_deps_.dial; }
   /** This device hosts the hop its session is on now. */
   bool HostsHop() const { return relay_deps_.relay && relay_deps_.relay->IsLocalHopAttached(); }
-  /** This device may host a session's hop (a durable node; never a phone, V027). */
-  bool MayHostHop() const { return relay_deps_.prefer_local_as_hop; }
+  /** This device may host a session's hop now (a durable node whose relay takes work; never a phone, V027). */
+  bool MayHostHop() const { return relay_deps_.MayHostHop(); }
   /** This device's id as a hop; empty without a relay client. */
   std::string OwnHopId() const { return ranking_.LocalPeerId(); }
 

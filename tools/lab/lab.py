@@ -951,11 +951,9 @@ def room_with_a_guest_who_does_not_know_the_node(s):
     room_without_internet(s, without=("c",))
 
 
-def room_with_relays_that_are_gone(s):
-    """C41 — C38's room, but each device first knows three public relays that no longer answer (a router that leads
-    nowhere), the group call comes before any of them was missed, and the third device knows nothing of the node. The
-    caller asks its relays in turn and comes to the node; the third may not dial it, says so to each of the caller's
-    attaches, and is refused with the reason, long before its own wait for the relay (45 s) runs out."""
+def room_and_relays_that_are_gone(s, without=()):
+    """C38's room for C41 and C42: three devices and the node, each device knowing first three public relays that no
+    longer answer (a router that leads nowhere), then the node (not those in `without`)."""
     n = s.net
     n.bridge("lan1")
     n.host("r", "lan1", "10.1.0.1/24")
@@ -970,10 +968,18 @@ def room_with_relays_that_are_gone(s):
     ips = {name: f"10.1.0.{i + 2}" for i, name in enumerate(names)}
     for name in names:
         n.host(name, "lan1", f"{ips[name]}/24", gateway="10.1.0.1")
-    a, b, c = devices(s, names, gone + [room], without={"c": [room]})
+    a, b, c = devices(s, names, gone + [room], without={name: [room] for name in without})
     introduce([(a, ips["a"]), (b, ips["b"]), (c, ips["c"])])
     for node in (a, b, c):
         node.group("g1", [a, b, c])
+    return a, b, c
+
+
+def room_with_relays_that_are_gone(s):
+    """C41 — the group call comes before any of the relays that are gone was missed, and the third device knows nothing
+    of the node. The caller asks its relays in turn and comes to the node; the third may not dial it, says so to each of
+    the caller's attaches, and is refused with the reason, long before its own wait for the relay (45 s) runs out."""
+    a, b, c = room_and_relays_that_are_gone(s, without=("c",))
     placed = a.call(b, c, group_id="g1")
     s.expect("the group call is placed", placed.get("ok"), placed)
     until([b, c], lambda st: all(x.get("ringing") for x in st.values()), 20)
@@ -986,6 +992,34 @@ def room_with_relays_that_are_gone(s):
     s.results["told_after_s"] = round(time.monotonic() - began, 1)
     s.results["end_reason"] = [call.get("end_reason") for call in left.get("calls", [])]
     s.expect("c: told within 25 s that it cannot be in the call", time.monotonic() - began < 25, left)
+
+
+def room_whose_gone_relays_were_missed(s):
+    """C42 — every device knows the node, and each has missed the relays that are gone before the group call (the caller
+    rang the two others for a moment, which has all three look for a relay). No one outside is heard, so the mesh holds
+    none of them down; they go after the node all the same, and the call is on it as soon as the third joins."""
+    a, b, c = room_and_relays_that_are_gone(s)
+    for other in (b, c):
+        a.call(other)
+        until([other], lambda st: all(x.get("ringing") for x in st.values()), 20)
+        a.leave()
+        until([a, other], lambda st: all(x.get("phase") == "Idle" and not x.get("ringing") for x in st.values()), 20)
+    time.sleep(12)  # each dial gives up after 8 s, and the three begin 1.5 s apart
+    placed = a.call(b, c, group_id="g1")
+    s.expect("the group call is placed", placed.get("ok"), placed)
+    until([b, c], lambda st: all(x.get("ringing") for x in st.values()), 20)
+    b.accept()
+    until([a, b], lambda st: all(in_call(x) for x in st.values()), 45)
+    c.accept()
+    began = time.monotonic()
+    three = until([a, b, c], lambda st: all(in_call(x) and x.get("media_path") == "hop" and len(publishers(x)) >= 2
+                                            for x in st.values()), 20)
+    took = time.monotonic() - began
+    s.results["on_the_relay_after_s"] = round(took, 1)
+    for name, state in three.items():
+        s.expect(f"{name}: on the node's relay, hearing both", in_call(state) and state.get("media_path") == "hop"
+                 and len(publishers(state)) >= 2, state)
+    s.expect("within 5 s", took < 5, round(took, 1))
 
 
 def roster_overtakes_the_accept(s):
@@ -1520,6 +1554,7 @@ SCENARIOS = {
     "C38": room_without_internet,
     "C39": room_with_a_guest_who_does_not_know_the_node,
     "C41": room_with_relays_that_are_gone,
+    "C42": room_whose_gone_relays_were_missed,
 }
 
 # Run again between versions (CL004): which devices take the older build, each way round.

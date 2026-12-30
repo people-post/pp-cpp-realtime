@@ -24,6 +24,9 @@ public:
   void SetMediaRelayDeps(const LiveHopRelayDeps* deps) { deps_ = deps; }
 
   std::vector<mesh::MeshHopCandidate> Ranked() const;
+  /** Ranked() in the order a session of this scope asks them (SelectMediaHop, V035), this device first when it may be. */
+  std::vector<mesh::MeshHopCandidate> RankedFor(LiveHopScope scope, bool prefer_local_as_hop,
+                                                const std::string& local_advertise_ma, bool lan_confirmed) const;
   /** A hop we could move to now (or we host one). */
   bool HasCandidates() const;
   /** The ranked hops this device can dial now, best first, by peer id. */
@@ -47,6 +50,8 @@ public:
   std::string LocalPeerId() const;
 
 private:
+  /** What did not answer lately after the rest, what the mesh holds down after that; the order otherwise kept. */
+  std::vector<mesh::MeshHopCandidate> MissedLast(std::vector<mesh::MeshHopCandidate> ranked) const;
   void FillDialInfo(std::vector<mesh::MeshHopCandidate>& ranked, bool published_ma_is_dialable) const;
 
   const IContactBook& contacts_;

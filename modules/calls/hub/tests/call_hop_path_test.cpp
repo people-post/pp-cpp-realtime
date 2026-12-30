@@ -695,6 +695,43 @@ TEST_F(CallHopPathTest, PreferLocalOwnerHopOverInCallContact) {
   EXPECT_NE(decoded->hop_multiaddr.find(relay_->local_peer_id), std::string::npos);
 }
 
+TEST_F(CallHopPathTest, AnOwnRelayThatTakesNoWorkHostsNoCall) {
+  const std::string call_id = "call:own-relay-off";
+  SeedJoinedCall(call_id, {"account:A", "account:B", "account:C"}, 1000);
+  host_->local_identity = "account:A";
+  relay_->started = true; // on every device, whether it takes work or not
+
+  bool serves = false;
+  CallHopPath::MediaRelayDeps deps;
+  deps.relay = relay_.get();
+  deps.dial = dial_.get();
+  deps.prefer_local_as_hop = true;
+  deps.serves_media_relay = [&serves] { return serves; };
+  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/tcp/18517/p2p/" + relay_->local_peer_id};
+  WireLinkScopeRemotes(deps, "account:A", {"account:A", "account:B", "account:C"});
+  SetRelayDeps(std::move(deps));
+
+  const std::vector<std::string> invitees = {"account:B", "account:C"};
+  EXPECT_FALSE(hops_->Ranking().HasCandidates()) << "its own is the only one";
+  EXPECT_FALSE(hops_->Planning().Plan(invitees, "account:A")) << "no invite names it";
+  CallSfuAttachDetail own;
+  own.call_id = call_id;
+  own.hop_peer_id = relay_->local_peer_id;
+  own.hop_multiaddr = "/ip4/10.0.0.1/tcp/18517/p2p/" + relay_->local_peer_id;
+  EXPECT_FALSE(AttachToHop(call_id, own)) << "no seat of its own there either";
+  EXPECT_FALSE(SoftMigrate(call_id, SoftMigrateTrigger::JoinedCountObserved)) << "no other relay is known";
+  EXPECT_EQ(relay_->local_hop_calls, 0) << "the others would be refused there";
+  EXPECT_EQ(host_->LastFanOut(CallControlType::CallSfuAttach), nullptr) << "nobody is sent there";
+
+  serves = true; // turned on while the device runs, with the wiring it has
+  EXPECT_TRUE(hops_->Ranking().HasCandidates());
+  const auto planned = hops_->Planning().Plan(invitees, "account:A");
+  ASSERT_TRUE(planned);
+  EXPECT_EQ(planned->peer_id, relay_->local_peer_id);
+  ASSERT_TRUE(SoftMigrate(call_id, SoftMigrateTrigger::JoinedCountObserved));
+  EXPECT_EQ(relay_->local_hop_calls, 1);
+}
+
 TEST_F(CallHopPathTest, EphemeralStartedDoesNotPreferLocalWithoutFlag) {
   const std::string call_id = "call:ephemeral-no-local";
   SeedJoinedCall(call_id, {"account:A", "account:B", "account:C"}, 1000);
