@@ -1036,6 +1036,60 @@ def room_whose_gone_relays_were_missed(s):
     group_in_the_room(s, a, b, c, within=5)
 
 
+def group_moves_to_a_relay_in_the_room(s, without=()):
+    """C43 — a group call of three on one LAN, on the relay outside; the caller stops hearing that relay, and the two
+    others still do. The caller moves the call to a node on the devices' own LAN, and the two leave the seats they hold
+    and follow: each has the node set on it at that address (V035). `without`: devices that do not know the node."""
+    names = ["a", "b", "c"]
+    seeds, ips = lan(s, names)
+    s.net.host("room", "lan1", "10.1.0.10/24", "10.1.0.1")
+    room = s.node("room", "room", "--serve")
+    seeds = seeds + [s.addr(room, "10.1.0.10")]
+    a, b, c = devices(s, names, seeds, without={name: seeds[1:] for name in without})
+    introduce([(a, ips["a"]), (b, ips["b"]), (c, ips["c"])])
+    for node in (a, b, c):
+        node.group("g1", [a, b, c])
+    placed = a.call(b, c, group_id="g1")
+    s.expect("the group call is placed", placed.get("ok"), placed)
+    until([b, c], lambda st: all(x.get("ringing") for x in st.values()), 20)
+    b.accept()
+    until([a, b], lambda st: all(in_call(x) for x in st.values()), 45)
+    c.accept()
+
+    def seated(relay):
+        return relay.command("snapshot", 10, cmd="snapshot").get("relay_participants", 0)
+
+    outside = next(n for n in s.nodes if n.name == "relay1")
+    until([a, b, c], lambda st: all(in_call(x) and len(publishers(x)) >= 2 for x in st.values()), 60)
+    s.expect("the three are on the relay outside", seated(outside) >= 3 and seated(room) == 0,
+             {"outside": seated(outside), "room": seated(room)})
+    drop_udp_from("a", "11.0.0.10")
+    moved = time.monotonic()
+    follow = [n for n in (a, b, c) if n.name not in without]
+    while time.monotonic() - moved < 60 and seated(room) < len(follow):
+        time.sleep(0.25)
+    s.results["on_the_room_relay_after_s"] = round(time.monotonic() - moved, 1)
+    s.results["seated"] = {"outside": seated(outside), "room": seated(room)}
+    for node in follow:
+        state = node.state()
+        s.expect(f"{node.name}: in the call", in_call(state) and state.get("media_path") == "hop", state)
+    s.expect("each who knows the node is on it", seated(room) == len(follow), s.results["seated"])
+    left = [n for n in (a, b, c) if n.name in without]
+    told = until(left, lambda st: all(x.get("phase") == "Idle" for x in st.values()), 60) if left else {}
+    if left:
+        s.results["told_after_s"] = round(time.monotonic() - moved, 1)
+    for name, state in told.items():
+        s.results["end_reason"] = [call.get("end_reason") for call in state.get("calls", [])]
+        s.expect(f"{name}: told that it cannot be in the call", state.get("phase") == "Idle", state)
+    steady(s, follow, seconds=5, publishers=len(follow) - 1)
+
+
+def group_moves_past_a_guest_who_does_not_know_the_relay(s):
+    """C44 — C43, but the third device does not know the node: it leaves its seat, dials nothing, says so, and is told;
+    the two others go on at the node."""
+    group_moves_to_a_relay_in_the_room(s, without=("c",))
+
+
 def roster_overtakes_the_accept(s):
     """C37 — C7, each device behind its own NAT and the relay some round trips away; the third's CallAccept reaches the
     caller after the roster that has them in, and once more while the caller's own attach to the relay is under way. The
@@ -1570,6 +1624,8 @@ SCENARIOS = {
     "C40": room_before_any_relay_was_missed,
     "C41": room_with_relays_that_are_gone,
     "C42": room_whose_gone_relays_were_missed,
+    "C43": group_moves_to_a_relay_in_the_room,
+    "C44": group_moves_past_a_guest_who_does_not_know_the_relay,
 }
 
 # Run again between versions (CL004): which devices take the older build, each way round.
