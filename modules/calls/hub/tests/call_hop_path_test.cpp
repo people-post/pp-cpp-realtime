@@ -2639,7 +2639,7 @@ protected:
     deps.relay = relay_.get();
     deps.dial = dial_.get();
     deps.local_advertise_multiaddrs = {"/ip4/192.168.1.20/udp/4001/adp/2/p2p/12D3KooWGuest"};
-    deps.own_relays = std::move(own_relays);
+    deps.own_relays = [own_relays] { return own_relays; };
     deps.peer_lan_confirmed = [this](const std::string&) { return confirmed; };
     SetRelayDeps(std::move(deps));
     dial_->force_dialable[room_hop] = true;
