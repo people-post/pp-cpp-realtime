@@ -67,6 +67,9 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v1.7.4**: when the third person of a group call goes again before the group has its relay (refused, or by their own
+  word), the two others, whose direct link still carries them, wait for no relay: their call reads Live at once. A pair
+  that is on its relay stays there. No API change, nothing new on the wire.
 - **v1.7.3**: a group call forms on the relay in the room it is in: an accept calls that relay unreachable only if this
   device is still not confirmed on its LAN when the accept goes out. The owner does not move the group to a named relay
   that it cannot take itself, and answers whoever waited for a move when it ends. No API change, nothing new on the wire.

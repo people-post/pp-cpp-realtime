@@ -494,6 +494,8 @@ private:
     mesh_config_.bootstrap_peers = options_.seeds;
     // The lab's devices disclose their addresses to anyone (traversal is what it checks), as a product configured so.
     mesh_config_.direct_connections = mesh::DirectAudience::Everyone;
+    // Only a serving node carries others' group calls: a device that said it may would be picked, and refuse.
+    mesh_config_.capabilities.media_relay = options_.serve;
     connectivity_ = std::make_unique<mesh::MeshConnectivity>();
     media_relay_ = std::make_unique<mesh::MeshMediaRelay>(*connectivity_);
     connectivity_->SetDeps(mesh::MeshConnectivityDeps{[this]() { return host_.get(); }, [](const std::string&) {},

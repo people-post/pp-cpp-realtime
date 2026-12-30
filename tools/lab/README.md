@@ -133,16 +133,21 @@ counters and fails on hearing is a finding.
 | C34 | C36, the other network being mobile data: that pair races its relay at every reach | As C36 |
 | C36 | C33, the direct way opening only 20 s after the change | The dials go on beside the race to the end of the 30 s window: the call comes back once the direct way opens |
 | C37 | C7's, each device behind its own cone NAT (C25's network); the third's CallAccept reaches the caller 0.3 s late, after the roster that has them in, and again while the caller's attach to the relay is under way | As C7: the caller is on the relay with the others, hears both and is heard by both |
+| C38 | C7's in a room: the serving node on the devices' own LAN, no router, no internet | As C7, on the node in the room (within 1 s of the third's answer) |
+| C39 | C38's; the third device knows nothing of the node | It alone is refused and told; the two others keep the link they had, hearing each other, and their call reads Live again within 5 s |
 
 Versions (`VERSIONS` in `lab.py`): C1 with either device older, C7 with the joiner older or the two others older, C9
 with the rejoiner or the one who stayed older, C10 with an answerer or the owner older, C16 with the device that missed
 the add or the one it missed older. C21 with either device older, C22 with the one that moves or the other one
-older, C25 and C26 with the one that moves or the two others older. C30 and C32 with either older: with
-the one that stayed older as with none; an older caller that moves makes no new try, so its call stays on the relay
-(C30); an older called one that moves has 40 s (the second punch). C11–C15 have no older runs: no released build has the
-live mode, and calls do not use the signal channel. C17 has none either: an older lab node holds no copy of a group's
-list (`epoch`), so its invites carry none and the device behind would not ring. C18–C20 have none: an older node has no
-devices and no emulated phone.
+older, C25 and C26 with the one that moves or the two others older. C38 with the caller older or the two
+others older. C30 and C32 with either older: with the one that stayed older as with none; an older caller that moves
+makes no new try, so its call stays on the relay (C30); an older called one that moves has 40 s (the second punch).
+C11–C15 have no older runs: no released build has the live mode, and calls do not use the signal channel. C17 has none
+either: an older lab node holds no copy of a group's list (`epoch`), so its invites carry none and the device behind
+would not ring. C18–C20 have none: an older node has no devices and no emulated phone.
+
+Only a node started with `--serve` says it carries others' group calls. An older lab node (v1.7.3 and before) says so
+without it and refuses who comes: a run in which the caller takes the group onto itself then fails on the lab's account.
 
 ## What it found (2026-12-10, its first runs)
 
