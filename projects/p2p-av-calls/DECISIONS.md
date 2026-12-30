@@ -1626,7 +1626,7 @@ has not learned yet would not count, which is the common case for a first call).
 ## V071 — A person's nodes can carry their group calls
 
 **Date:** 2026-12-30  
-**Status:** Accepted (Hongwei, 2026-12-30), nothing built. His words: the order (3) "First in the room only"; the trust rule
+**Status:** Accepted (Hongwei, 2026-12-30), built 2026-12-30. His words: the order (3) "First in the room only"; the trust rule
 (5) "Say it in the setting"; asking while it rings belongs here (4), a relay whose question failed is "Tried last", and
 the person's nodes are among those asked, "Add them". Amends V054 § 3 and one sentence of V050's third join, "SoftMigrate
 onto the planned hop": now not first when the owner's own question to that hop failed (4)  
@@ -1646,8 +1646,9 @@ how long, never the content.
    computer is also out while its status says that it takes no new sessions; of a node elsewhere the app reads no
    status, and its quote (4) says so. The list is as long as the records; a call asks at most 4 of them
    (`kMaxOwnNodesTried`), owned before registered.
-2. **Who uses them.** The call's owner, the one picker (V054). The others get the relay in the notice they get today.
-   Nothing new on the wire.
+2. **Who uses them.** The call's owner, the one picker (V054). The others get the relay in the notice they get today;
+   a guest uses its own list for the address rule alone (3: which address to dial, never which relay). Nothing new on
+   the wire.
 3. **The order**, in one function, the only place that knows it (`PlaceOwnNodes`):
    - the call on one confirmed local network (V035 `Link`): this device's own hosting first if it serves now, then
      the person's nodes, then as below;
