@@ -532,13 +532,16 @@ TEST(LiveHopRankingTest, AGuestDialsAPrivateRelayWhereItWasSetHereAndNowhereElse
   rig.deps.local_advertise_multiaddrs = {"/ip4/10.1.0.3/udp/4001/adp/2/p2p/" + kPeers[1]};
   using Ma = std::optional<std::string>;
   EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], open), Ma(open));
-  EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], ""), Ma("")) << "no address named: the dial finds one";
+  EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], ""), Ma(rig.ranking.HopMultiaddr(kPeers[0]))) << "the address known here";
+  EXPECT_EQ(rig.ranking.GuestHopMa("", ""), Ma("")) << "none known";
   EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], named), std::nullopt) << "nobody here set it";
 
   rig.deps.effective_seeds = [&] {
     return std::vector<mesh::MeshSeed>{{kPeers[0], named, mesh::MeshSeedOrigin::Configured, true}};
   };
   EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], named), std::nullopt) << "a seed's address may be a directory's";
+  ASSERT_EQ(rig.ranking.HopMultiaddr(kPeers[0]), named);
+  EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], ""), std::nullopt) << "nor when it is the one known here";
 
   rig.deps.own_relays = [&] { return std::vector<std::string>{"/ip4/10.1.0.11/udp/4001/adp/2/p2p/" + kPeers[2], set}; };
   EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], named), Ma(set)) << "not where the notice says";

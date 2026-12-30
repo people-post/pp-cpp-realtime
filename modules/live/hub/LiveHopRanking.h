@@ -39,7 +39,8 @@ public:
   /**
    * Where a guest dials a relay named to it at `named_ma` (V035): there, unless it is a private address nothing
    * confirms is on our LAN; then where the person set that relay on this device, if that is in our own subnet. nullopt:
-   * nowhere.
+   * nowhere. Named without an address, the one this device knows (HopMultiaddr) is under the same rule; empty: it knows
+   * none, and the relay is reached by its PeerId, as the mesh can.
    */
   std::optional<std::string> GuestHopMa(const std::string& hop_peer_id, const std::string& named_ma) const;
   /** A dialable multiaddr for `hop_peer_id` (ranked candidates, then the dial registry); empty if none. */

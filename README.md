@@ -67,6 +67,9 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v1.9.1**: a guest of a group call asks the address rule (V035) on every way it comes to the group's relay: when it
+  joins, when it accepts an invite to a call on a relay already, and when the owner moves the group. A guest that may not
+  dial the relay leaves its seat, dials nothing and reports to the owner. No API change, nothing new on the wire.
 - **v1.9.0**: in a group call, a guest dials a relay at a private address when the person set that relay on the device:
   at the address set there, never the one named, and only in the device's own subnet (V035). `LiveHopRelayDeps` gains
   `own_relays`, which `LiveMeshNetwork` fills from the settings. Nothing new on the wire.

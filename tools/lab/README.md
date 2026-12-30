@@ -138,6 +138,8 @@ counters and fails on hearing is a finding.
 | C40 | C41's, but every device knows the node | The caller asks its relays in turn and comes to the node; all three on its relay within 15 s of the third's answer |
 | C41 | C38's room; each device first knows three public relays that no longer answer, the call comes before any was missed, and the third device knows nothing of the node | The caller asks its relays in turn; the third is told within 25 s of its answer that it cannot be in the call |
 | C42 | C41's, but every device knows the node, and each has already missed the three relays | All three on the node's relay within 5 s of the third's answer |
+| C43 | C7's, with a second serving node on the devices' own LAN that each device knows; the caller stops hearing the relay outside, which the two others still hear | The caller moves the call to the node; the two leave their seats and follow it there |
+| C44 | C43, but the third device does not know the node | It leaves its seat, dials nothing, and is told that it cannot be in the call; the two others go on at the node |
 
 Versions (`VERSIONS` in `lab.py`): C1 with either device older, C7 with the joiner older or the two others older, C9
 with the rejoiner or the one who stayed older, C10 with an answerer or the owner older, C16 with the device that missed
