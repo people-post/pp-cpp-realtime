@@ -230,6 +230,12 @@ Without a standby, primary-path loss goes to k4 re-anchor (`Reconnecting…`, re
 
 **Older peers:** the race itself changes nothing on the wire, and the release is a message they know. The end that reconnects races, whatever the other runs; an older end that reconnects dials first, as today. With the release, an older peer that never noticed the loss goes onto a direct link as soon as the first punch lands, whether it is the one that punches (C32) or the one asked (C30): without it, one that punches would keep the call on the relay after the race, and one that is asked answers `busy` until its path's abandon time, and goes direct at the second try, 20 s later.
 
+**Limit: the peer may hold a dead path as its standby.** It keeps the released path when it has no other standby and the path's link still counts as up:
+- A direct path, until the first punch lands and the relayed path takes its place (seconds: C30, C32).
+- A direct path with no punch to come (a pair with a Mobile end, C23), or a relayed one over another relay (read in the code, not run): until its link is found lost, 2.5 keepalive intervals after its last word, which is 25 s at a call's 10 s interval.
+
+A failover onto it in that time finds nobody, and the call reconnects from there. If the dead path is a relayed one and the call goes direct meanwhile, the peer takes no new standby until then. Without the release the same path waits as the retiring one, 10 s at most.
+
 **Not covered:** a group call, whose members reconnect to its relay with no direct dial before it.
 
 **Rationale:** a call that lost its path is silent until the next link lands. A device that moves to another Wi-Fi or wired network, behind a NAT its peer's old address does not pass, waited out the dial. Lab, seconds until both hear each other again, four runs each:
