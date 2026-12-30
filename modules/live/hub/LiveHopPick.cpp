@@ -263,6 +263,11 @@ void LiveHopPick::Failed(Walking& walk, std::string detail) {
 }
 
 void LiveHopPick::End(Walking& walk) {
+  for (const Candidate& candidate : walk.left) {
+    if (questions_.Of(walk.ask.session_id, candidate.hop.peer_id, walk.gate) == LiveHopAnswer::Failed) {
+      walk.result.passed_over.push_back(candidate.hop.peer_id);
+    }
+  }
   questions_.Forget(walk.ask.session_id); // a later pick asks anew
   walk.done(std::move(walk.result));
 }

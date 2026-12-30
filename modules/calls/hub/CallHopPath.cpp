@@ -2135,6 +2135,7 @@ void CallHopPath::OnHopPicked(HopPick& pick, LiveHopPick::Result result) {
   // Told to the others by the seat's own announce at its commit (and once more 2 s later), and by number (LS009
   // change 5): the group's relay is this pick.
   RecordPickedHop(pick, result.picked->peer_id);
+  pick.missed.insert(pick.missed.end(), result.passed_over.begin(), result.passed_over.end());
   for (const std::string& relay : pick.missed) {
     planning_.NoteMissedByUs(pick.call_id, relay); // the group is on another: nobody's word takes it back there
   }

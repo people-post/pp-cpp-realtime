@@ -1687,6 +1687,9 @@ how long, never the content.
      rest is used up, and nobody is refused for the owner's failure alone. The pick looks at the answers again before
      each relay it tries. A question still open changes nothing; one still open at its relay's turn gives that relay the
      rest of its time, not a second question. What a guest reports keeps V050's meaning: such a relay is no target.
+     When a pick ends on a relay, those whose question failed and that the walk did not come to count as missed by this
+     device in this call, as the ones it tried and missed do: no member's naming moves the group there (V050). The pick's
+     own order is unchanged.
    - **The turn of its own nodes.** The pick waits for those whose question is still open, until the 5 s are over or the
      first in order has answered well; then it attaches to the first in order that did, within a relay's usual 8 s. If
      that fails, their turn is over. A node that refuses the caller (its list of members may lag), is full, draining,

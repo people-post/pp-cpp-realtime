@@ -977,6 +977,9 @@ TEST(OwnersQuestionTest, ARelayWhoseQuestionFailedIsTriedLast) {
   during.Answer(second);
   EXPECT_EQ(during.Tried(), Names{second});
   EXPECT_EQ(during.tried_at, std::vector<int64_t>{1'000});
+  ASSERT_TRUE(during.result && during.result->picked);
+  EXPECT_EQ(during.result->passed_over, Names{planned}) << "the walk did not come to it, and it failed all the same";
+  EXPECT_TRUE(ring.result->passed_over.empty()) << "all were tried";
 }
 
 TEST(OwnersQuestionTest, AnOpenQuestionEndsFiveSecondsAfterTheRingBegan) {

@@ -2943,6 +2943,85 @@ TEST_F(CallHopPathTest, AGuestWhoCannotReachTheOwnersNodeIsRefusedAloneAndToldWh
   EXPECT_EQ(relay_->detach_calls, detaches) << "the others stay where they are";
 }
 
+// A relay that did not take the owner's question while it rang is as good as one its pick tried and missed: a member who
+// names it does not take the others off the relay they are on. Seven of them, the most there are, keep the group from
+// no other relay.
+TEST_F(CallHopPathTest, ARelayWhoseQuestionFailedIsNoTargetOfAMove) {
+  const std::string call_id = "call:question-failed";
+  const std::vector<std::string> gone = {"12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR", "12D3KooWGoneSecond",
+                                         "12D3KooWGoneThird"};
+  const std::vector<std::string> own = {"12D3KooWOwnFirst", "12D3KooWOwnSecond", "12D3KooWOwnThird",
+                                        "12D3KooWOwnFourth"};
+  const std::string taken = "12D3KooW9xCm2jWjNVrwh51SWCQBMYdMyeU3NpT85QhLVkF6PcNM";
+  const std::string other = "12D3KooWDpJ7As7BWAwRMfu1VU2WCqNjvq387JEYKDBj4kx6nXTN";
+  SeedJoinedCall(call_id, {"account:A", "account:B", "account:C", "account:D"}, 1000);
+  host_->local_identity = "account:A";
+  std::vector<std::string> seeds;
+  std::vector<LiveOwnNode> nodes;
+  auto next = [n = 0](const std::string& peer) mutable {
+    return "/ip4/1.2.3." + std::to_string(++n) + "/udp/443/adp/2/p2p/" + peer;
+  };
+  for (const std::vector<std::string>& relays : {gone, {taken, other}}) {
+    for (const std::string& relay : relays) {
+      seeds.push_back(next(relay));
+    }
+  }
+  for (const std::string& node : own) {
+    nodes.push_back({.peer_id = node, .multiaddrs = {next(node)}, .owned = true});
+  }
+  for (const std::vector<std::string>& relays : {gone, own, {taken, other}}) {
+    for (const std::string& relay : relays) {
+      dial_->force_dialable[relay] = true;
+    }
+  }
+  relay_->refusing_hops = {gone.begin(), gone.end()};
+  relay_->refusing_hops.insert(own.begin(), own.end());
+  CallHopPath::MediaRelayDeps deps;
+  deps.relay = relay_.get();
+  deps.dial = dial_.get();
+  deps.effective_seeds = ConfiguredSeeds(seeds);
+  deps.own_nodes = [nodes] { return nodes; };
+  SetRelayDeps(std::move(deps));
+  auto session = sessions_->LoadSession(call_id);
+  ASSERT_TRUE(session && session->has_value());
+  (*session)->planned_hop = CallPlannedHop{gone[0], seeds[0]};
+  ASSERT_TRUE(sessions_->UpsertSession(**session));
+
+  OnCallsOwner(
+      [&] { hops_->Planning().AskWhileRinging(call_id, {"account:B", "account:C", "account:D"}, "account:A"); });
+  AppRuntime::RunUIAndOwnerTasks();
+  ASSERT_EQ(relay_->quote_calls, 7) << "the three seeds and the four nodes";
+  ASSERT_TRUE(SoftMigrate(call_id, SoftMigrateTrigger::JoinedCountObserved));
+  ASSERT_EQ(relay_->last_attach_hop, taken);
+
+  const auto reports = [&](const std::string& guest, const std::vector<std::string>& names, const int times) {
+    for (int report = 1; report <= times; ++report) {
+      CallSfuAttachFailedDetail fail;
+      fail.call_id = call_id;
+      fail.identity = guest;
+      fail.failed_hop_peer_id = taken;
+      fail.error = "no way to the relay";
+      fail.preferred_hop_peer_ids = names;
+      fail.report_id = guest + "-" + std::to_string(report);
+      OnCallsOwner([&] { topo_->OnInboundSfuAttachFailed(fail); });
+      AppRuntime::RunUIAndOwnerTasks();
+    }
+  };
+  const auto refusals = [&](const std::string& guest) {
+    return std::count_if(host_->directs.begin(), host_->directs.end(), [&](const auto& d) {
+      return d.type == CallControlType::CallHopRefuse && d.peer_identity == guest;
+    });
+  };
+  const int detaches = relay_->detach_calls;
+  reports("account:C", gone, kMaxSameHopRetries + 1);
+  EXPECT_EQ(relay_->detach_calls, detaches) << "the others stay where they are";
+  EXPECT_EQ(relay_->quotes_by_hop[gone[0]], 1) << "it is not asked again";
+  EXPECT_EQ(refusals("account:C"), 1);
+  reports("account:D", {other}, 1);
+  EXPECT_EQ(relay_->last_attach_hop, other) << "one that nobody missed is a target as ever";
+  EXPECT_EQ(refusals("account:D"), 0);
+}
+
 TEST_F(CallHopPathTest, LeftoverMediaCallIdDoesNotBlockNewCallInboundAttach) {
   // Dogfood cbe535: End left MediaEngine on call:old. With V036 MediaSeat, End/Leave must
   // Release the seat; leftover engine ActiveCallId must not veto call:new attach.

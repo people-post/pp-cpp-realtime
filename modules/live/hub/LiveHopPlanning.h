@@ -107,8 +107,9 @@ public:
   /** Initiator: `identity` could not attach to `hop`: out of its reach for as long as it stays in the call. */
   void NoteAttachFailed(const std::string& call_id, const std::string& identity, const std::string& hop);
   /**
-   * Initiator: a move of ours tried `hop` and ended on another: it is named to us in vain for the rest of the call. This
-   * is for what the mesh does not hold down: a relay that answers and refuses.
+   * Initiator: a pick or a move of ours ended on another relay, and `hop` had failed in it, tried or at its question
+   * (V071 § 4): it is named to us in vain for the rest of the call. This is for what the mesh does not hold down: a relay
+   * that answers and refuses.
    */
   void NoteMissedByUs(const std::string& call_id, const std::string& hop);
   /** Initiator: `identity` came into the call, not being in it: what it failed on in an earlier stay is forgotten. */
@@ -124,10 +125,10 @@ public:
    * Where `guest`, who failed on a hop, may meet the group: `hops` (in order) without those `guest` failed to attach to,
    * and those one of `others` reported unreachable or failed to attach to. An unknown one stays, and so does one the
    * group is on already (`group_is_on`), whatever the others said: that is no move. Nor does the group move to one that
-   * this device cannot take itself: the mesh holds it down, or a move of ours missed it (NoteMissedByUs). Each failure
-   * takes a hop away, so the moves end; who left or was refused is not in `others` and limits nobody. When `guest`
-   * failed on a node of our person's (`failed_hop`), the group moves only to a durable relay or to one that somebody in
-   * the call has reached (V071 § 3).
+   * this device cannot take itself: the mesh holds it down, a pick or a move of ours missed it, or it failed our
+   * question and the pick did not come to it (NoteMissedByUs). Each failure takes a hop away, so the moves end; who left
+   * or was refused is not in `others` and limits nobody. When `guest` failed on a node of our person's (`failed_hop`),
+   * the group moves only to a durable relay or to one that somebody in the call has reached (V071 § 3).
    */
   std::vector<std::string> UsableForMove(const std::string& call_id, const std::string& guest,
                                          const std::vector<std::string>& others, const std::vector<std::string>& hops,
@@ -157,7 +158,7 @@ private:
   std::unordered_map<std::string, std::map<std::string, LiveHopReport>> accept_reports_;
   /** Initiator: identity → the hops it failed to attach to in this stay, per call. */
   std::unordered_map<std::string, std::map<std::string, std::set<std::string>>> attach_failures_;
-  /** Initiator: the hops a move of ours missed, per call. */
+  /** Initiator: the hops a pick of ours missed or passed over as failed, per call; one pick notes 7 of those at most. */
   std::unordered_map<std::string, std::set<std::string>> missed_by_us_;
   /** Calls whose first group hop is settled (planned kept or the one adjustment made). */
   std::unordered_set<std::string> resolved_;

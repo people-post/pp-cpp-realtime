@@ -90,6 +90,8 @@ public:
   struct Result {
     std::optional<LiveHopTry> picked;
     std::vector<std::string> failures;
+    /** Relays whose question failed and that the walk did not come to: this device could not take them either. */
+    std::vector<std::string> passed_over;
     bool stale = false;
   };
   using Done = std::function<void(Result)>;

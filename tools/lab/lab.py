@@ -1102,7 +1102,8 @@ def room_and_relays_that_are_gone(s, without=(), own=False, cold=()):
 def room_with_relays_that_are_gone(s):
     """C41 — the group call comes before any of the relays that are gone was missed, and the third device knows nothing
     of the node. The caller asks its relays in turn and comes to the node; the third may not dial it, says so to each of
-    the caller's attaches, and is refused with the reason, long before its own wait for the relay (45 s) runs out."""
+    the caller's attaches, and is refused with the reason, long before its own wait for the relay (45 s) runs out. The
+    relays it names are ones the caller could not take, so the call does not leave the node for them."""
     a, b, c = room_and_relays_that_are_gone(s, without=("c",))
     placed = a.call(b, c, group_id="g1")
     s.expect("the group call is placed", placed.get("ok"), placed)
@@ -1115,7 +1116,7 @@ def room_with_relays_that_are_gone(s):
     left = until([c], lambda st: all(x.get("phase") == "Idle" for x in st.values()), 60)["c"]
     s.results["told_after_s"] = round(time.monotonic() - began, 1)
     s.results["end_reason"] = [call.get("end_reason") for call in left.get("calls", [])]
-    s.expect("c: told within 25 s that it cannot be in the call", time.monotonic() - began < 25, left)
+    s.expect("c: told within 14 s that it cannot be in the call", time.monotonic() - began < 14, left)
 
 
 def group_in_the_room(s, a, b, c, within, rings_for=0):
