@@ -1644,9 +1644,13 @@ how long, never the content.
 2. **Who uses them.** The call's owner, the one picker (V054). The others get the relay in the notice they get today.
    Nothing new on the wire.
 3. **The order**, in one function, the only place that knows it (`PlaceOwnNodes`):
-   - the call on one confirmed local network (V035 `Link`): this device's own hosting first if it hosts, then the
-     person's nodes, then as below;
+   - the call on one confirmed local network (V035 `Link`): this device's own hosting first if it serves now, then
+     the person's nodes, then as below;
    - otherwise: the durable relays, then the person's nodes, then contacts' devices.
+
+   In both, a relay the mesh holds down (a dial to it failed a short while ago) goes last, whichever kind it is: the
+   person's node too, until its hold ends, a connect to it succeeds or this device's network changes. The relay the call
+   was planned on at the invite keeps its first turn (V050).
 
    The caller often does not know every participant's addresses, at the invite and at the pick too: unknown is not
    another network. So a node with private addresses alone is a candidate when this device has a link to it there and no
@@ -1679,24 +1683,28 @@ how long, never the content.
 
 **Older participants:** an older guest follows the notice, as for any relay.
 
-**Run in the lab (v1.6.0, no change to the code):** three devices and a serving node on one network with no internet,
-each device with the node as its configured relay and a link to it: the group call goes over the node, each hears the
-others. So the link is enough for a guest, and the node has nothing to announce for the people registered at it. The
-caller did not know the others' addresses at the pick, which is why 3 names that case.
+**Run in the lab (v1.7.4, no change to the code):** three devices and a serving node on one network with no internet,
+each device with the node as its configured relay and a link to it.
+- The group call goes over the node within 0.3 s of the third's answer, and each hears the others. So the link is enough
+  for a guest, and the node has nothing to announce for the people registered at it. The caller did not know the others'
+  addresses at the pick, which is why 3 names that case.
+- The same when the devices also know three public relays that no longer answer, listed before the node: 0.3 s too. The
+  dials to those had failed before the call, so they ranked last and the call was planned on the node from the invite.
+- With a third device that knows nothing of the node: it alone is refused, and the two others keep their call.
 
-**Still to measure, with the build:** the same room when the devices also know a public relay that no longer answers:
-how long the pick stays on it before the person's node has its turn.
+**The wait that stays:** a relay that no longer answers and is not held down yet has its turn before the person's nodes
+in the second order, and takes the 5 s of its quote. Several take it one after another.
 
-**Tests:** the order per case (one network, wide, an owner with *Trusted relays only*: owned, registered at a Friendly
-contact's, registered at another's, registered at a node that names a Friendly contact without the proof); a node with
-private addresses alone when a participant's address is unknown (a candidate) and when it is on another network (not
-one); four nodes that never answer (the pick goes on within 2 s), and one that answers and then fails the attach (within
-10 s); a guest with the node in its list and no link, and one with neither (refused alone, and told why); each number a
-node states (load, quote) at 0 and at its type's largest; a node that refuses, that has private addresses alone, and
-whose registration ended.
+**Tests:** the order per case (one network, wide, a node held down, an owner with *Trusted relays only*: owned,
+registered at a Friendly contact's, registered at another's, registered at a node that names a Friendly contact without
+the proof); a node with private addresses alone when a participant's address is unknown (a candidate) and when it is on
+another network (not one); four nodes that never answer (the pick goes on within 2 s), and one that answers and then
+fails the attach (within 10 s); a guest with the node in its list and no link, and one with neither (refused alone, and
+told why); each number a node states (load, quote) at 0 and at its type's largest; a node that refuses, that has private
+addresses alone, and whose registration ended.
 **Lab:** three devices and such a node on one network with no internet; the same with a guest that does not know the
-node; the same with a public relay that no longer answers; the same with a seed in reach from different networks; both
-with an older guest.
+node; the same with public relays that no longer answer, held down and not yet; the same with a seed in reach from
+different networks; both with an older guest.
 
 **Alternatives rejected:** the person's nodes as directory rows (the ranking and the trust filter treat those as public
 relays); the person's node first everywhere (the upload above; a setting could choose it later, in the one function);
