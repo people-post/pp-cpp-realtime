@@ -1031,6 +1031,11 @@ Roe<void> CallHopPath::OnInboundSfuAttach(const std::string& call_id, const Call
   if (!ExpectsInboundSfuAttach(call_id, attach)) {
     return {};
   }
+  if (!sender.empty() && IsStickyInitiator(call_id, sender)) {
+    // V069: the owner's attach is another attempt, also when it ends before a dial (an address we may not dial): a
+    // failure is reported again, so the owner's retries run out and its answer comes.
+    CloseOpenReport("the owner's attach");
+  }
   const bool moved = LeaveHopForOwnerMove(call_id, attach, sender); // a move leaves the old seat first
   StepPath(LivePathEvent::RelayAttach, call_id);
   if (!moved && SettleInboundSfuAttachWithoutDial(call_id, attach)) {
