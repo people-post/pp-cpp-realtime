@@ -1624,9 +1624,10 @@ has not learned yet would not count, which is the common case for a first call).
 ## V071 — A person's nodes can carry their group calls
 
 **Date:** 2026-12-30  
-**Status:** Proposed (nothing built); the order (3), the trust rule (5) and that asking while it rings (4) belongs here are
-Hongwei's (2026-12-30). Amends V054 § 3 and one sentence of V050's third join, "SoftMigrate onto the planned hop": now
-not first when the owner's own question to that hop failed (4)  
+**Status:** Accepted (Hongwei, 2026-12-30), nothing built. His words: the order (3) "First in the room only"; the trust rule
+(5) "Say it in the setting"; asking while it rings belongs here (4), a relay whose question failed is "Tried last", and
+the person's nodes are among those asked, "Add them". Amends V054 § 3 and one sentence of V050's third join, "SoftMigrate
+onto the planned hop": now not first when the owner's own question to that hop failed (4)  
 **Context:** A person can own a node, or be registered at one. Such a node may serve its members' group calls and still
 be in no directory and in no DHT: then no source of the ranking names it, and a group call cannot choose it. In a room
 with no internet it may be the only relay there is. A relay sees each participant's address, who is in the call and for
