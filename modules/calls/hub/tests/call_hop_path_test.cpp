@@ -2743,6 +2743,73 @@ TEST_P(MovedGuestTest, AnotherMembersWordMovesNobodyOffASeat) {
   EXPECT_TRUE(Reports().empty());
 }
 
+/** A guest asked into a call that is on a relay already: its accept takes the invite's relay, at the address known here. */
+class InviteHintGuestTest : public MovedGuestTest {
+protected:
+  void AcceptOnTheHint(std::vector<std::string> own_relays = {}, const std::string& listed_ma = {}) {
+    CallHopPath::MediaRelayDeps deps;
+    deps.relay = relay_.get();
+    deps.dial = dial_.get();
+    deps.local_advertise_multiaddrs = {"/ip4/192.168.1.20/udp/4001/adp/2/p2p/12D3KooWGuest"};
+    deps.own_relays = [own_relays] { return own_relays; };
+    deps.peer_lan_confirmed = [this](const std::string&) { return confirmed; };
+    deps.list_directory_nodes = [this, listed_ma] {
+      mesh::MeshDirectoryNode node;
+      node.peer_id = room_hop;
+      node.multiaddrs = {listed_ma};
+      node.media_relay = true;
+      return std::vector<mesh::MeshDirectoryNode>{node};
+    };
+    deps.peer_has_media_relay = [this](const std::string& peer) { return peer == room_hop; };
+    SetRelayDeps(std::move(deps));
+    dial_->force_dialable[room_hop] = true;
+    auto session = sessions_->LoadSession(call_id);
+    ASSERT_TRUE(session && *session);
+    (*session)->sfu_hint = room_hop;
+    ASSERT_TRUE(sessions_->UpsertSession(**session));
+    quotes = relay_->quote_calls;
+    attaches = relay_->attach_calls;
+    if (GetParam()) {
+      EXPECT_TRUE(topo_->OnLocalAcceptJoined(call_id, 3, room_hop));
+    } else { // the owner's attach names the relay and no address
+      CallSfuAttachDetail attach;
+      attach.call_id = call_id;
+      attach.hop_peer_id = room_hop;
+      ASSERT_TRUE(topo_->OnInboundSfuAttach(call_id, attach, "account:A"));
+    }
+    AppRuntime::RunUIAndOwnerTasks();
+  }
+};
+
+INSTANTIATE_TEST_SUITE_P(ByInviteOrAttach, InviteHintGuestTest, ::testing::Bool(),
+                         [](const auto& of) { return std::string(of.param ? "Invite" : "Attach"); });
+
+// V035: an address this device knows itself, from a directory or a contact, is under the rule too.
+TEST_P(InviteHintGuestTest, ARelayListedAtAPrivateAddressIsNotDialedAndIsReported) {
+  AcceptOnTheHint({}, named_ma);
+  ExpectNothingDialed();
+  EXPECT_FALSE(topo_->IsSfuAttached());
+  EXPECT_EQ(Reports().size(), 1u);
+}
+
+TEST_P(InviteHintGuestTest, ARelayListedAtAPrivateAddressAndConfirmedOnItsLanIsTaken) {
+  confirmed = true;
+  AcceptOnTheHint({}, named_ma);
+  ExpectFollowedAt(named_ma);
+}
+
+TEST_P(InviteHintGuestTest, ARelaySetOnThisDeviceIsTakenWhereItWasSet) {
+  const std::string set = "/ip4/192.168.1.10/udp/4001/adp/2/p2p/" + room_hop;
+  AcceptOnTheHint({set}, named_ma);
+  ExpectFollowedAt(set);
+}
+
+TEST_P(InviteHintGuestTest, ARelayListedAtAPublicAddressIsTaken) {
+  const std::string open = "/ip4/203.0.113.4/udp/4001/adp/2/p2p/" + room_hop;
+  AcceptOnTheHint({}, open);
+  ExpectFollowedAt(open);
+}
+
 TEST_F(HopRefuseReportTest, ARefusalOfAReportTheGuestMovedPastDoesNotEndItsCall) {
   const std::string report_id = ReportAFailure();
   ASSERT_FALSE(report_id.empty()) << "a report carries its id";

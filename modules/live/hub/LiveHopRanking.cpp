@@ -183,12 +183,13 @@ bool LiveHopRanking::OnOurLan(const std::string& peer_id) const {
 
 std::optional<std::string> LiveHopRanking::GuestHopMa(const std::string& hop_peer_id,
                                                       const std::string& named_ma) const {
-  if (!IsPrivateHopMa(named_ma)) {
-    return named_ma;
+  const std::string ma = named_ma.empty() ? HopMultiaddr(hop_peer_id) : named_ma;
+  if (!IsPrivateHopMa(ma)) {
+    return ma;
   }
   const std::vector<std::string> local_mas = LocalAdvertiseMas();
-  if (OnOurLan(hop_peer_id) && GuestMayDialPrivateHopMa(named_ma, local_mas)) {
-    return named_ma;
+  if (OnOurLan(hop_peer_id) && GuestMayDialPrivateHopMa(ma, local_mas)) {
+    return ma;
   }
   if (!deps_ || !deps_->own_relays || hop_peer_id.empty()) {
     return std::nullopt;

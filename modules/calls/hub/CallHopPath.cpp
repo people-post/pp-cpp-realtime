@@ -694,6 +694,10 @@ void CallHopPath::AttachFromInviteHint(const std::string& call_id, const std::st
     DeferInboundSfuAttach(call_id, attach);
     return;
   }
+  if (RefusePrivateHopMultiaddr(call_id, attach)) {
+    return;
+  }
+  attach.hop_multiaddr = ranking_.GuestHopMa(hop_peer_id, attach.hop_multiaddr).value_or(std::string{});
   const LiveRelayPath::Take take = path_.BeginTake();
   AttachLocalToSfuAsync(call_id, attach, [this, call_id, take](Roe<void> ok) {
     Defer([this, call_id, ok, take]() { FinishInviteHintAttach(call_id, take, ok); });
@@ -1332,8 +1336,8 @@ void CallHopPath::StartInboundSfuAttach(const std::string& call_id, const CallSf
   CallSfuAttachDetail attach = notice;
   if (const auto dial_ma = ranking_.GuestHopMa(notice.hop_peer_id, notice.hop_multiaddr);
       dial_ma && *dial_ma != notice.hop_multiaddr) {
-    log().info << "OnInboundSfuAttach our own relay hop=" << pp::logging::LogId(notice.hop_peer_id)
-               << " at the address set here ma=" << pp::logging::LogAddress(*dial_ma);
+    log().info << "OnInboundSfuAttach dials hop=" << pp::logging::LogId(notice.hop_peer_id)
+               << " at the address this device has ma=" << pp::logging::LogAddress(*dial_ma);
     attach.hop_multiaddr = *dial_ma;
   }
   BeginSfuAttachWait(call_id);
