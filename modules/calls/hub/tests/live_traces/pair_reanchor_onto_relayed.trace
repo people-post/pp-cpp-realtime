@@ -28,30 +28,28 @@
 +1080 B path lost
 +1080 B path lost call:sim-pair
 +1080 net A-B direct down
++1200 A migrate call:sim-pair relayed
++1200 A reached B relayed
++1230 B migrated call:sim-pair relayed
++1230 B path changed
++1260 A migrated call:sim-pair relayed
++1260 A report connected
++1260 A report progress Live
++1260 A status Live phase=InCall
++2260 A frames B:25
++2260 A person account:peer stream=3369783730 sender=- heard
++2260 A the direct link is back
++2260 B frames A:24
++2260 net A-B direct up
 +4080 A dial peerB timed out
-+8580 A dial peerB timed out
-+13080 A dial peerB timed out
-+13200 A migrate call:sim-pair relayed
-+13200 A reached B relayed
-+13230 B migrated call:sim-pair relayed
-+13230 B path changed
-+13260 A migrated call:sim-pair relayed
-+13260 A report connected
-+13260 A report progress Live
-+13260 A status Live phase=InCall
-+14260 A frames B:25
-+14260 A person account:peer stream=3369783730 sender=- heard
-+14260 A the direct link is back
-+14260 B frames A:24
-+14260 net A-B direct up
-+16340 A migrate call:sim-pair direct
-+16340 A reached B direct
-+16360 B migrated call:sim-pair direct
-+16360 B path changed
-+16380 A migrated call:sim-pair direct
-+21380 A standby call:sim-pair relayed
-+44260 A frames B:751
-+44260 A person account:peer stream=3369783730 sender=- heard
-+44260 A stopped sending
-+44260 B frames A:751
-+44260 B stopped sending
++4340 A migrate call:sim-pair direct
++4340 A reached B direct
++4360 B migrated call:sim-pair direct
++4360 B path changed
++4380 A migrated call:sim-pair direct
++5080 A standby call:sim-pair relayed
++32260 A frames B:751
++32260 A person account:peer stream=3369783730 sender=- heard
++32260 A stopped sending
++32260 B frames A:751
++32260 B stopped sending

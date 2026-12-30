@@ -2,16 +2,22 @@
 
 #include "calls/hub/CallDirectPath.h"
 #include "calls/hub/CallDirectPathQueries.h"
+#include "calls/hub/CallHopPath.h"
+#include "calls/hub/CallPlannedHopOf.h"
+#include "calls/hub/ICallSessionNotes.h"
 #include "calls/testing/call_stack_compose_support.h"
 #include "calls/testing/InMemoryCallStores.h"
+#include "core/people/ContactsStore.h"
 #include "media/MediaEngineAdapter.h"
 #include "live/testing/LiveManualClock.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 #include "calls/types/Names.h"
 
@@ -179,6 +185,54 @@ TEST_F(CallMediaTest, ACallMessageReachesTheListenerWithItsSendersIdentity) {
   EXPECT_EQ(heard[1].seq, 3u);
   EXPECT_EQ(heard[2].from_identity, "") << "a stream the session does not know names no one";
   EXPECT_FALSE(media.SendData({'x'})) << "no path carries the call yet";
+}
+
+// Whoever goes, by whatever word, the call's path hears that fewer are in: a wait for the group's relay ends with the
+// third (CallHopPath::OnSomeoneLeft); one that comes ends none.
+TEST_F(CallMediaTest, ThePathHearsThatFewerAreIn) {
+  struct NoNotes final : ICallSessionNotes {
+    void NoteCallHop(const std::string&, const std::string&) override {}
+    void NotePlannedHop(const std::string&, const CallPlannedHop&) override {}
+    void NoteParticipantLeft(const std::string&, const std::string&) override {}
+  } notes;
+  ContactsStore contacts{""};
+  LiveHopService hops{PlannedHopOfSessions(sessions_), contacts};
+  std::vector<HopPathEvent> events;
+  no_seat_.make_hop = [&](const std::string& call_id, uint64_t, LiveSession& session, auto) {
+    auto path = std::make_unique<CallHopPath>(call_id, sessions_, notes, contacts, session, hops, clock_);
+    OwnerOutbox<HopPathEvent>::Sink sink; // what the path asks to run next, recorded
+    sink.emit = [&events](HopPathEvent event) { events.push_back(std::move(event)); };
+    path->SetOutbox(OwnerOutbox<HopPathEvent>(std::move(sink)));
+    return path;
+  };
+  CallMedia call("call:1", no_seat_);
+  const auto joined = [&](const std::vector<std::string>& others) { // as the workflow: the rows, then the media
+    CallMediaPeople people;
+    people.self = "account:me";
+    for (const std::string who : {"account:bob", "account:carol"}) {
+      CallParticipant row;
+      row.call_id = "call:1";
+      row.identity = who;
+      const bool in = std::find(others.begin(), others.end(), who) != others.end();
+      row.state = in ? CallParticipantState::Joined : CallParticipantState::Left;
+      ASSERT_TRUE(sessions_.UpsertParticipant(row));
+      if (in) {
+        people.others.push_back({who, {}});
+      }
+    }
+    call.SetParticipants(people);
+    for (HopPathEvent& event : std::exchange(events, {})) {
+      call.Hop()->Handle(event);
+    }
+  };
+  ASSERT_NE(call.Hop(), nullptr);
+  ASSERT_TRUE(call.StartEngine(CallMediaPath::Direct, [](const MediaEngine::MediaPacket&) {}));
+  joined({"account:bob"});
+  call.Hop()->BeginSfuAttachWait("call:1");
+  joined({"account:bob", "account:carol"});
+  EXPECT_TRUE(call.Hop()->IsSfuAttachWaitActive());
+  joined({"account:bob"});
+  EXPECT_FALSE(call.Hop()->IsSfuAttachWaitActive());
 }
 
 } // namespace

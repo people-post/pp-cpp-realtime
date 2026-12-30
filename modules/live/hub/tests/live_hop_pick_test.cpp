@@ -12,6 +12,7 @@
 #include "live/testing/FakeLivePolicy.h"
 #include "live/testing/FakeLiveSignals.h"
 #include "live/testing/FakeParticipantsOwner.h"
+#include "live/testing/FakeRelayClient.h"
 #include "live/testing/FakeSessionEngine.h"
 
 #include "core/people/IContactBook.h"
@@ -321,6 +322,67 @@ TEST(LiveHopRankingTest, SaysWhichHopsCanBeReachedByPeerId) {
   EXPECT_FALSE(IsPrivateHopMa(""));
 }
 
+// A relay that advertises itself and is held down by the mesh's reach record is tried after every other, a contact's
+// device too: it costs a walk its whole quote timeout. It is still tried when there is no other.
+TEST(LiveHopRankingTest, AHeldDownRelayThatAdvertisesItselfIsTheLastToTry) {
+  const std::string seed = kPeers[0];
+  const std::string down = kPeers[1];
+  const std::string up = kPeers[2];
+  Rig rig({seed});
+  rig.deps.list_media_relay_peers = [down, up]() { return std::vector<std::string>{down, up}; };
+  const auto ids = [&rig] {
+    std::vector<std::string> out;
+    for (const mesh::MeshHopCandidate& hop : rig.ranking.Ranked()) {
+      out.push_back(hop.peer_id);
+    }
+    return out;
+  };
+  const std::vector<std::string> before = ids();
+  ASSERT_EQ(before.size(), 3U);
+  EXPECT_EQ(before[1], down) << "the order without a mark";
+  rig.deps.reach_held_down = [down](const std::string& peer) { return peer == down; };
+  EXPECT_EQ(ids(), (std::vector<std::string>{seed, up, down}));
+
+  rig.deps.list_media_relay_peers = [down]() { return std::vector<std::string>{down}; };
+  rig.deps.reach_held_down = [](const std::string&) { return true; };
+  EXPECT_EQ(ids(), std::vector<std::string>{down}) << "a configured seed that is held down is no hop, as before";
+}
+
+// The same for listed relays, which go before a contact's device while they are up, by both rules at the end of the
+// ranking: durable relays go first, and a device that states no node version counts as older than preferred.
+TEST(LiveHopRankingTest, ListedRelaysHeldDownGoAfterAContactsDevice) {
+  const std::string device = "12D3KooWContactsDevice";
+  Rig rig(std::vector<std::string>{});
+  rig.deps.list_directory_nodes = [] {
+    std::vector<mesh::MeshDirectoryNode> out;
+    for (const std::string& peer : kPeers) {
+      mesh::MeshDirectoryNode node;
+      node.peer_id = peer;
+      node.multiaddrs = {SeedAddr(peer)};
+      node.media_relay = true;
+      node.node_version = "3.0.0";
+      out.push_back(std::move(node));
+    }
+    return out;
+  };
+  rig.deps.preferred_min_node_version = "2.0.0";
+  rig.deps.list_media_relay_peers = [device] {
+    return std::vector<std::string>{device, kPeers[0], kPeers[1], kPeers[2]};
+  };
+  const auto ids = [&rig] {
+    std::vector<std::string> out;
+    for (const mesh::MeshHopCandidate& hop : rig.ranking.Ranked()) {
+      out.push_back(hop.peer_id);
+    }
+    return out;
+  };
+  EXPECT_EQ(ids(), (std::vector<std::string>{kPeers[0], kPeers[1], kPeers[2], device})) << "all up";
+  rig.deps.reach_held_down = [](const std::string& peer) {
+    return std::find(kPeers.begin(), kPeers.end(), peer) != kPeers.end();
+  };
+  EXPECT_EQ(ids(), (std::vector<std::string>{device, kPeers[0], kPeers[1], kPeers[2]}));
+}
+
 // V050 at the third join: a relay this device cannot dial is no adjustment, whoever else reached it. The pick would skip
 // it and could end on the planned one, which someone in the call refused.
 TEST(LiveHopPlanningTest, TheAdjustmentIsARelayThisDeviceCanDial) {
@@ -358,6 +420,43 @@ TEST(LiveHopPlanningTest, TheAdjustmentIsARelayThisDeviceCanDial) {
   EXPECT_EQ(outcome.action, Action::Proceed);
   ASSERT_TRUE(outcome.adjusted_plan);
   EXPECT_EQ(outcome.adjusted_plan->peer_id, other);
+}
+
+// The link that confirms the LAN often comes up after the invite: a relay in the same room is then not known, and the
+// group may form on it.
+TEST(LiveHopPlanningTest, APrivateHopNotAskedIsUnreachableOnlyIfOffOurLanWhenWeAccept) {
+  Rig rig({});
+  live_testing::FakeMediaRelayClient relay;
+  rig.deps.relay = &relay;
+  rig.deps.local_advertise_multiaddrs = {"/ip4/10.1.0.3/tcp/4001/p2p/" + relay.local_peer_id};
+  bool on_our_lan = false;
+  rig.deps.peer_lan_confirmed = [&](const std::string&) { return on_our_lan; };
+  LivePlannedHop planned{kPeers[0], "/ip4/10.1.0.10/tcp/4001/p2p/" + kPeers[0]};
+  LiveHopPlanning planning([&](const LiveSessionId&) { return planned; }, rig.ranking);
+  planning.SetMediaRelayDeps(&rig.deps);
+
+  planning.ProbeInvite("call:1");
+  EXPECT_EQ(relay.quote_calls, 0) << "off our LAN as far as we know: not asked";
+  LiveHopReport report = planning.ReportForAccept("call:1");
+  EXPECT_EQ(report.planned_hop_ok, std::optional<bool>(false)) << "still off it: the group need not come to us";
+  EXPECT_EQ(report.unreachable_hops, std::vector<std::string>{planned.peer_id});
+
+  on_our_lan = true;
+  report = planning.ReportForAccept("call:1");
+  EXPECT_EQ(report.planned_hop_ok, std::nullopt) << "nobody asked it: unknown, which rules nothing out";
+  EXPECT_TRUE(report.unreachable_hops.empty());
+  EXPECT_TRUE(report.reachable_hops.empty());
+  EXPECT_EQ(relay.quote_calls, 0);
+
+  on_our_lan = false; // confirmed only after the accept went out: that one said unreachable
+  planning.ProbeInvite("call:3");
+  report = planning.ReportForAccept("call:3");
+  on_our_lan = true;
+  EXPECT_EQ(report.planned_hop_ok, std::optional<bool>(false));
+
+  planned.multiaddr = "/ip4/192.168.7.10/tcp/4001/p2p/" + planned.peer_id; // another LAN's address
+  planning.ProbeInvite("call:2");
+  EXPECT_EQ(planning.ReportForAccept("call:2").planned_hop_ok, std::optional<bool>(false));
 }
 
 /** A planner on its own: what members said of their relays, and where the group may move for one of them. */
@@ -410,6 +509,27 @@ TEST(LiveHopPlanningTest, TheHopTheGroupIsOnNeedsNoMove) {
   EXPECT_EQ(on.For("d", {"b", "c"}, {"Y"}), HopList{"Y"});
   on.planning.NoteAttachFailed("call:1", "d", "Y");
   EXPECT_TRUE(on.For("d", {"b", "c"}, {"Y"}).empty()) << "d failed there itself";
+}
+
+// A member names a relay that this device cannot take itself: the group would leave the relay it is on for nothing.
+TEST(LiveHopPlanningTest, NoMoveToARelayTheOwnerCannotTake) {
+  MoveRig on;
+  on.rig.deps.reach_held_down = [](const std::string& peer) { return peer == "Y"; };
+  on.planning.SetMediaRelayDeps(&on.rig.deps);
+  EXPECT_EQ(on.For("d", {"b", "c"}), (HopList{"X", "Z"})) << "the mesh holds Y down";
+  on.planning.NoteMissedByUs("call:1", "Z");
+  EXPECT_EQ(on.For("d", {"b", "c"}), HopList{"X"}) << "a move of ours missed Z";
+  EXPECT_EQ(on.For("b", {}), HopList{"X"}) << "for anyone who names it";
+  on.group_on = "Y";
+  EXPECT_EQ(on.For("d", {"b", "c"}), (HopList{"X", "Y"})) << "the group is on Y: no move";
+  on.planning.NoteNewStay("call:1", "d");
+  EXPECT_EQ(on.For("d", {"b", "c"}, {"Z"}), HopList{}) << "ours, whoever comes back";
+  on.planning.Forget("call:1");
+  EXPECT_EQ(on.For("d", {"b", "c"}, {"Z"}), HopList{"Z"}) << "the call's media is over";
+  for (int i = 0; i < 16; ++i) {
+    on.planning.NoteMissedByUs("call:1", "hop:" + std::to_string(i));
+  }
+  EXPECT_EQ(on.For("d", {"b", "c"}), HopList{"Y"}) << "too many missed: no more moves for a named relay";
 }
 
 TEST(LiveHopPlanningTest, AMemberThatNamesTooManyFailuresIsMovedForNoMore) {

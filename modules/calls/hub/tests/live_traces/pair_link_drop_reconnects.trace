@@ -29,6 +29,7 @@
 +1080 B path lost call:sim-pair
 +1080 net A-B direct down
 +4080 A dial peerB timed out
++6080 A reach peerB circuit failed
 +7080 A frames none
 +7080 A person account:peer stream=3369783730 sender=- heard
 +7080 B frames none

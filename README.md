@@ -67,6 +67,19 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v1.7.4**: when the third person of a group call goes again before the group has its relay (refused, or by their own
+  word), the two others, whose direct link still carries them, wait for no relay: their call reads Live at once. A pair
+  that is on its relay stays there. No API change, nothing new on the wire.
+- **v1.7.3**: a group call forms on the relay in the room it is in: an accept calls that relay unreachable only if this
+  device is still not confirmed on its LAN when the accept goes out. The owner does not move the group to a named relay
+  that it cannot take itself, and answers whoever waited for a move when it ends. No API change, nothing new on the wire.
+- **v1.7.2**: a group call ranks a relay that the mesh holds down after every other one. No API change, nothing new on the
+  wire.
+- **v1.7.1**: an end that gets a path back from its peer keeps it as the standby only if the peer was heard on it in the
+  1.5 s before the call left it, or since (K018).
+- **v1.7.0**: a 1:1 call that lost its last path asks for the relay together with the direct dial, for every pair, and goes
+  on over the first that lands (call-path-resilience K017). The end that came back over a relay releases the path its peer
+  left for it, with the `path_release` that earlier releases know. No API change, no new message on the wire.
 - **v1.6.0**: takes pp-cpp-mesh v16.12.0. A reach that dials the peer and its relay side by side goes on redialling after its
   punch, until its deadline: a 1:1 call with an end on mobile data tries for its whole 30 s reconnect window. No
   relay-chosen split in this mesh. No API or wire change here.

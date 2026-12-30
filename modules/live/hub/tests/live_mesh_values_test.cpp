@@ -158,6 +158,30 @@ TEST(LiveMeshValues, AnAnswerersDialAndAReanchorReachWithTheConnectsPolicy) {
   }
 }
 
+// A session that lost its path is silent until the next one: the circuit starts beside the dial, whatever the pair does
+// at its first connect. It carries the session, so it is no standby a full relay may refuse first.
+TEST(LiveMeshValues, AReanchorRacesTheCircuitWhenTheFirstConnectDoesNot) {
+  LivePathPolicy policy = RacingPolicy();
+  policy.race_circuit_at_start = false;
+  EXPECT_FALSE(MeshReachRequest(LivePairReachCase::Connect, IntentFor(true), policy).race_circuit);
+  EXPECT_FALSE(MeshReachRequest(LivePairReachCase::AnswererDial, IntentFor(false), policy).race_circuit);
+  for (const bool offerer : {true, false}) {
+    const mesh::PeerReachRequest reach = MeshReachRequest(LivePairReachCase::Reanchor, IntentFor(offerer), policy);
+    EXPECT_TRUE(reach.race_circuit);
+    EXPECT_FALSE(reach.exclude_direct) << "the direct dial goes on beside it";
+    EXPECT_EQ(reach.circuit_standby_priority, mesh::CircuitStandbyPriority::None);
+  }
+}
+
+// A pair whose peer may not learn this device's address: racing the circuit never brings the direct dial back.
+TEST(LiveMeshValues, ARelayOnlyPairsReanchorStillExcludesTheDirectDial) {
+  LivePathPolicy policy = RacingPolicy();
+  policy.relay_only = true;
+  for (const bool offerer : {true, false}) {
+    EXPECT_TRUE(MeshReachRequest(LivePairReachCase::Reanchor, IntentFor(offerer), policy).exclude_direct);
+  }
+}
+
 TEST(LiveMeshValues, AStandbyIsACircuitAtThePolicysPriority) {
   const mesh::PeerReachRequest dialled = MeshReachRequest(LivePairReachCase::Standby, IntentFor(false), RacingPolicy());
   EXPECT_EQ(dialled.mode, mesh::PeerReachMode::Reach);

@@ -112,8 +112,13 @@ class RealtimeNode(LabNode):
     def watch(self):
         return self.command("watch", 15, cmd="watch")
 
-    def network(self):
-        return self.command("network", 15, cmd="network")
+    def network(self, cellular=False):
+        """The device's network moved, onto mobile data when `cellular` (an older node knows no difference)."""
+        return self.command("network", 15, cmd="network", cellular=cellular)
+
+    def serve_circuits(self, on):
+        """A serving node takes new circuits, or refuses them (those it carries go on)."""
+        return self.command("serve_circuits", 15, cmd="serve_circuits", on=on)
 
     def late_accepts(self, ms):
         """A CallAccept reaches this device `ms` late: what was sent after it goes first."""
@@ -218,18 +223,18 @@ def expect_media(s, name, state, seconds, publishers=1, max_gap_ms=STEADY_MAX_GA
 # --- Shapes -----------------------------------------------------------------------------------------------------------
 
 
-def devices(s, names, seeds, phone=None, rules=None):
+def devices(s, names, seeds, phone=None, rules=None, without=()):
     """Start a device in each namespace of `names`, its seeds `seeds`, all on this scenario's inbox. A current device
     sends the tone at its place (--tone) and says whose it hears; `phone` ("ios", "android") gives each current device
     an emulated phone (--phone), under `rules` (the iPhone's variants, --rules). An older build takes none of these."""
     inbox = os.path.join(s.out, f"{s.name}-inbox")
     shutil.rmtree(inbox, ignore_errors=True)
     os.makedirs(inbox)
-    args = ["--inbox", inbox]
-    for seed in seeds:
-        args += ["--seed", seed]
     nodes = []
     for i, name in enumerate(names):
+        args = ["--inbox", inbox]
+        for seed in seeds if name not in without else []:
+            args += ["--seed", seed]
         audio = []
         if s.versions.get(name) != "old":
             audio = ["--tone", str(i % len(TONES_HZ))]
@@ -573,7 +578,7 @@ def another_network(s):
     n.netem("r3", "wan", "delay 20ms")
 
 
-def network_moved(s, mover_calls=True, firewall=False, then_hang_up=True):
+def network_moved(s, mover_calls=True, firewall=False, then_hang_up=True, cellular=False):
     """C22 — a 1:1 call between two devices, each behind its own cone NAT (C3's network), on a direct link with the relay
     behind it; one leaves its network for another, as a phone that goes from Wi-Fi to mobile: its interface goes down, a
     moment later another comes up with another address behind another NAT, and the app says that the network changed.
@@ -597,7 +602,7 @@ def network_moved(s, mover_calls=True, firewall=False, then_hang_up=True):
     sh("ip -n a link set eth0 down")
     time.sleep(NETWORK_GAP_S)
     s.net.attach("a", "mobile0", "mobile", "10.9.0.2/24", "10.9.0.1")
-    a.network()
+    a.network(cellular)
     moved = time.monotonic()
     for node in (a, b):
         node.watch()
@@ -648,17 +653,18 @@ def network_moved_at_the_called(s):
 
 def direct_again(s, within_s, firewall=True, mover_calls=True, may_stay=False):
     """C22 or C24, and then the call that came back over the relay moves onto a direct link again within `within_s`,
-    make-before-break: no gap past 1 s. A caller of an older build tries only after a failover of its own: its call may
-    stay on the relay, and lasts. So may one of this build where its tries may all miss (`may_stay`)."""
+    make-before-break: no gap past 1 s. An older build at the end that stayed changes nothing: the one that came back
+    releases the path that end left (K017). A caller of an older build that moves makes no new try: its call may stay on
+    the relay, and lasts. So may one of this build where its tries may all miss (`may_stay`)."""
     a, b, call_id = network_moved(s, mover_calls, firewall, then_hang_up=False)
     caller = "a" if mover_calls else "b"
     for node in (a, b):
         node.watch()
     began = time.monotonic()
-    if s.versions.get(caller) == "old":
+    if s.versions.get("a") == "old" and caller == "a":
         within_s = OLDER_CALLER_S
         may_stay = True
-    elif s.versions:
+    elif s.versions.get("a") == "old":
         within_s = max(within_s, DIRECT_AGAIN_OLDER_S)
     states = until([a, b], lambda st: all(x.get("path_kind") in DIRECT for x in st.values()), within_s, step=0.2)
     direct = all(state.get("path_kind") in DIRECT for state in states.values())
@@ -670,6 +676,107 @@ def direct_again(s, within_s, firewall=True, mover_calls=True, may_stay=False):
         s.expect(f"{name}: no gap past 1000 ms", 0 < watch(state).get("max_gap_ms", -1) <= 1000, watch(state))
     steady(s, [a, b], seconds=5)
     hang_up(s, b, a, call_id)
+
+
+def network_moved_to_mobile_data(s):
+    """C23 — C22, the other network being mobile data: the pair's policy changes with it (the relay anchors the call)."""
+    network_moved(s, cellular=True)
+
+
+def reconnect_counts(s, name, since):
+    """What `name`'s log says of its reconnect after its last `since` line: the bridges it asked relays for."""
+    with open(os.path.join(s.out, f"{s.name}-{name}.log"), errors="replace") as log:
+        lines = log.read().splitlines()
+    starts = [i for i, line in enumerate(lines) if since in line]
+    tail = lines[starts[-1]:] if starts else []
+    end = next((i for i, line in enumerate(tail) if " gone set=" in line), len(tail))
+    return {"reaches": sum("reach reanchor" in line for line in tail[:end]),
+            "bridges_asked": sum("EnsureViaCircuit try" in line for line in tail[:end])}
+
+
+def peer_gone_behind_nats(s):
+    """C27 — C22's call, but the other device loses its network for good: the caller reconnects for the whole window and
+    then the call ends. What that costs a relay: the bridges the caller asked for in the window (`results`)."""
+    seeds, ips = behind_nats(s, ["a", "b"], "cone", routed=True)
+    a, b = devices(s, ["a", "b"], seeds)
+    introduce([(a, ips["a"]), (b, ips["b"])])
+    call_id, _ = place_and_answer(s, a, b, timeout=60)
+    first = until([a, b], lambda st: all(x.get("path_kind") in DIRECT for x in st.values()), MOVE_S, step=0.5)
+    s.expect("the call is on a direct link", all(x.get("path_kind") in DIRECT for x in first.values()), first)
+    steady(s, [a, b], seconds=5)
+    cut("b")
+    ended = until([a], lambda st: call_row(st["a"], call_id).get("state") == "Ended", 60, step=0.5)
+    s.expect("a: the call ended", call_row(ended["a"], call_id).get("state") == "Ended", ended["a"])
+    s.results["window"] = reconnect_counts(s, "a", "reconnecting (window")
+    mend("b")
+
+
+def network_moved_to_a_public_peer(s, direct_after=0, relay_refuses=False, cellular=False):
+    """C28 — C22, but the other device has a public address, so the direct dial of the reconnect lands. `direct_after`
+    (C29, 4 s): the direct way opens only that long after the change, so the relay lands first, and the call then
+    moves onto the direct link with the relay behind it. `relay_refuses` (C33): the relay takes no circuit any more.
+    `cellular` (C34): the other network is mobile data."""
+    seeds, ips = behind_nats(s, ["a"], "cone", routed=True)
+    s.net.host("b", "mid", "11.0.0.50/24")
+    s.net.service_routes("b")
+    another_network(s)
+    sh("ip -n b route add 11.0.3.0/24 via 11.0.0.3")
+    a, b = devices(s, ["a", "b"], seeds)
+    introduce([(a, ips["a"]), (b, "11.0.0.50")])
+    call_id, _ = place_and_answer(s, a, b, timeout=60)
+    first = until([a, b], lambda st: all(x.get("path_kind") in DIRECT for x in st.values()), MOVE_S, step=0.5)
+    s.expect("the call is on a direct link", all(x.get("path_kind") in DIRECT for x in first.values()), first)
+    steady(s, [a, b], seconds=7)  # past the standby's first wait (K003: 5 s)
+    if direct_after:
+        drop_udp_from("b", "11.0.3.2")
+    if relay_refuses:
+        refuses = next(n for n in s.nodes if n.name == "relay1").serve_circuits(False)
+        s.expect("the relay refuses circuits", refuses.get("ok"), refuses)
+    sh("ip -n a link set eth0 down")
+    time.sleep(NETWORK_GAP_S)
+    s.net.attach("a", "mobile0", "mobile", "10.9.0.2/24", "10.9.0.1")
+    a.network(cellular)
+    moved = time.monotonic()
+    for node in (a, b):
+        node.watch()
+    opened = False
+    seen = []
+    states = {}
+    while time.monotonic() - moved < NETWORK_MOVE_S:
+        now = round(time.monotonic() - moved, 1)
+        if direct_after and not opened and now >= direct_after:
+            allow_udp("b")
+            opened = True
+        states = {n.name: n.state() for n in (a, b)}
+        if all(watch(x).get("rx", 0) >= FRAMES_PER_SECOND for x in states.values()):
+            s.results.setdefault("back_after_s", now)
+        kind = states["a"].get("path_kind") if "back_after_s" in s.results else None
+        if kind and (not seen or seen[-1][1] != kind):
+            seen.append((now, kind))
+        if "back_after_s" in s.results and kind in DIRECT and now > s.results["back_after_s"] + 8:
+            break  # past the standby's wait again
+        time.sleep(0.1)
+    s.results["path_kinds"] = seen
+    s.results["reconnect"] = reconnect_counts(s, "a", "reconnecting (window")
+    s.expect("the call is back", "back_after_s" in s.results, states)
+    s.expect("on a direct link in the end", states["a"].get("path_kind") in DIRECT, seen)
+    steady(s, [a, b], seconds=4)
+    hang_up(s, b, a, call_id)
+
+
+def direct_link_opens_late(s):
+    """C29 — C28, the direct way opening 4 s after the change."""
+    network_moved_to_a_public_peer(s, direct_after=4)
+
+
+def direct_link_opens_last(s):
+    """C36 — C33, the direct way opening only 20 s after the change: the dials go on to the end of the window (30 s)."""
+    network_moved_to_a_public_peer(s, direct_after=20, relay_refuses=True)
+
+
+def direct_link_opens_last_on_mobile_data(s):
+    """C34 — C36, the other network being mobile data: that pair races its relay at every reach."""
+    network_moved_to_a_public_peer(s, direct_after=20, relay_refuses=True, cellular=True)
 
 
 def tries_for_direct(s, name):
@@ -699,6 +806,12 @@ def direct_again_for_the_called(s):
     """C32 — C30, but the device that moves was called (C24): the caller punches, through a relay the called one came
     back by."""
     direct_again(s, DIRECT_AGAIN_S, mover_calls=False)
+
+
+def relay_refuses_the_reconnect(s):
+    """C33 — C29 with a relay that refuses the circuit the reconnect asks for: the direct dial goes on beside it, and
+    brings the call back once the direct way opens."""
+    network_moved_to_a_public_peer(s, direct_after=4, relay_refuses=True)
 
 
 def link_lost_for_good(s):
@@ -778,6 +891,62 @@ def two_then_three(s, roster_first=False):
     for name, state in ended.items():
         s.expect(f"{name}: idle after leaving", state.get("phase") == "Idle", state)
     s.results["call_id"] = call_id
+
+
+def room_without_internet(s, without=()):
+    """C38 — C7 in a room: a serving node on the same LAN, no router, no internet. Each device holds the node as its
+    seed (a link to it at its private address), but those of `without`, which know nothing of it."""
+    n = s.net
+    n.bridge("lan1")
+    n.host("relay1", "lan1", "10.1.0.10/24")
+    seeds = [s.addr(s.node("relay1", "relay1", "--serve"), "10.1.0.10")]
+    names = ["a", "b", "c"]
+    ips = {name: f"10.1.0.{i + 2}" for i, name in enumerate(names)}
+    for name in names:
+        n.host(name, "lan1", f"{ips[name]}/24")
+    a, b, c = devices(s, names, seeds, without=without)
+    introduce([(a, ips["a"]), (b, ips["b"]), (c, ips["c"])])
+    for node in (a, b, c):
+        node.group("g1", [a, b, c])
+    # An open app holds a link to its node while idle; a lab device makes its own at a call. So a short call to each.
+    for other in (b, c):
+        first = a.call(other)
+        s.expect("the first call is placed", first.get("ok"), first)
+        until([other], lambda st: all(x.get("ringing") for x in st.values()), 20)
+        a.leave()
+        until([a, other], lambda st: all(x.get("phase") == "Idle" and not x.get("ringing") for x in st.values()), 20)
+    placed = a.call(b, c, group_id="g1")
+    s.expect("the group call is placed", placed.get("ok"), placed)
+    until([b, c], lambda st: all(x.get("ringing") for x in st.values()), 20)
+    b.accept()
+    until([a, b], lambda st: all(in_call(x) for x in st.values()), 45)
+    c.accept()
+    began = time.monotonic()
+    if not without:
+        three = until([a, b, c], lambda st: all(in_call(x) and x.get("media_path") == "hop" and len(publishers(x)) >= 2
+                                                for x in st.values()), 60)
+        s.results["on_the_relay_after_s"] = round(time.monotonic() - began, 1)
+        for name, state in three.items():
+            s.expect(f"{name}: in the call on the relay", in_call(state) and state.get("media_path") == "hop", state)
+        steady(s, [a, b, c], seconds=5, publishers=2)
+        return
+    left = until([c], lambda st: all(x.get("phase") == "Idle" for x in st.values()), 10)["c"]
+    s.expect("c: told it cannot be in the call", left.get("phase") == "Idle", left)
+    # The two others wait for no relay: their call reads Live again at once, on the link they had.
+    two = until([a, b], lambda st: all(in_call(x) and x.get("media_status") == "Live" and x.get("media_take") == "None"
+                                       for x in st.values()), 60)
+    s.results["live_again_after_s"] = round(time.monotonic() - began, 1)
+    s.expect("the two others' call reads Live again within 5 s", time.monotonic() - began < 5, two)
+    steady(s, [a, b], seconds=5, publishers=1)
+    for node in (a, b):
+        state = node.state()
+        s.expect(f"{node.name}: still Live", state.get("media_status") == "Live", state)
+
+
+def room_with_a_guest_who_does_not_know_the_node(s):
+    """C39 — C38, but the third device has no link to the node: it alone is refused, and the two others go on
+    as they were."""
+    room_without_internet(s, without=("c",))
 
 
 def roster_overtakes_the_accept(s):
@@ -1295,13 +1464,22 @@ SCENARIOS = {
     "C20": os_events_in_a_call,
     "C21": relayed_call_goes_direct,
     "C22": network_moved,
+    "C23": network_moved_to_mobile_data,
     "C24": network_moved_at_the_called,
     "C25": group_member_moves,
     "C26": group_owner_moves,
+    "C27": peer_gone_behind_nats,
+    "C28": network_moved_to_a_public_peer,
+    "C29": direct_link_opens_late,
     "C30": direct_again_after_a_reconnect,
     "C31": direct_again_past_a_router_that_remembers,
     "C32": direct_again_for_the_called,
+    "C33": relay_refuses_the_reconnect,
+    "C34": direct_link_opens_last_on_mobile_data,
+    "C36": direct_link_opens_last,
     "C37": roster_overtakes_the_accept,
+    "C38": room_without_internet,
+    "C39": room_with_a_guest_who_does_not_know_the_node,
 }
 
 # Run again between versions (CL004): which devices take the older build, each way round.
@@ -1317,6 +1495,7 @@ VERSIONS = {
     "C26": [{"a": "old"}, {"b": "old", "c": "old"}],
     "C30": [{"a": "old"}, {"b": "old"}],
     "C32": [{"a": "old"}, {"b": "old"}],
+    "C38": [{"a": "old"}, {"b": "old", "c": "old"}],
 }
 
 

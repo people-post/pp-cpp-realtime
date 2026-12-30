@@ -233,6 +233,8 @@ public:
   /** Hop health when SFU attached (V032). */
   LiveRelayHealth HopHealth() const;
   void OnParticipantGone(const std::string& call_id, const std::string& identity);
+  /** Fewer are joined than were, however they left (the session's participants are told already). */
+  void OnSomeoneLeft();
 
   /**
    * One step of the session's path for the relay seat (LS009 machine 2: the relay's take, seat and loss), reported
@@ -273,6 +275,18 @@ private:
   bool IsActiveCallForTopology(const std::string& call_id) const;
   /** Tell the joined that the call is on `hop_peer_id` (our publisher stream with it): a seat notice. */
   void FanOutSfuAttachForHop(const std::string& call_id, const std::string& hop_peer_id);
+  /** What the owner does about a joiner's report (`waited`: it waited for a move of ours; the group may be elsewhere). */
+  void AnswerAttachFailure(const CallSfuAttachFailedDetail& detail, bool waited);
+  /** `take` finished, or is stale (LiveRelayPath::EndTake). Either way the reports that waited are looked at next. */
+  bool EndTake(const LiveRelayPath::Take& take);
+  /** The waiting reports are answered as the next event, unless a take runs then (its end looks again). */
+  void AnswerWaitingReportsNext();
+  /** Reports that waited for a move of ours are answered from where the group is now. */
+  void AnswerWaitingReports();
+  /** The relays a report names that the group may move to (V050), or is on. */
+  std::vector<std::string> UsableNamedHops(const CallSfuAttachFailedDetail& detail) const;
+  /** A named relay may still be tried for `guest` (kMaxMissedMovesPerJoiner, kMaxMissedMovesPerCall). */
+  bool MayTryNamedHop(const std::string& guest) const;
   /** The owner's held move onto `prefer` runs now (it waits again behind a flight that still runs). */
   void RunHeldMove(const std::string& call_id, const std::string& prefer);
   /** The owner's move onto `prefer`, asked while a flight runs: it waits (one take, one next). */
@@ -289,6 +303,16 @@ private:
   HopFacts HopFactsFor(const std::string& call_id) const;
   /** The attach wait's time is over (its manager's current arm): left, or looked at again (PollSfuAttachWait). */
   void OnAttachWaitTimerFire();
+  /** What becomes of the attach wait, were its time over now. */
+  SfuAttachWaitPollResult JudgeAttachWait() const;
+  /** The pair goes on without a relay: the wait for one is over. */
+  void EndWaitAsPair();
+  /**
+   * Someone left while this device waited for the group's relay: the two that are left, still on their pair, wait for none.
+   * Looked at as the next event, once no take is under way (each take's end looks again). Only a departure asks: a device
+   * whose own count says two before the roster comes goes on waiting for the relay the owner names.
+   */
+  void EndWaitOfAPairNext();
   /** Learn publisher_stream_id from CallSfuAttach even when roster lacks that peer (dogfood). */
   void NoteRemotePublisherFromAttach(const CallSfuAttachDetail& attach);
   /** A migrate flight runs for `call_id` (this path's call). */
@@ -332,9 +356,8 @@ private:
   bool HopHintMayLeavePreferLocal(const std::string& prefer_hop_peer_id) const;
   bool IsOnOrHintedHop(const std::string& call_id, const std::string& hop_peer_id) const;
   /** `report_id`: the guest's report the move answers (a refusal, if the move fails, names it). */
-  void StartHopHintRepick(const std::string& call_id, const std::string& prefer, const std::string& guest,
-                          const std::string& report_id);
-  void FinishHopHintRepick(const std::string& call_id, const std::string& guest, const std::string& report_id,
+  void StartHopHintRepick(const CallSfuAttachFailedDetail& detail, const std::string& prefer);
+  void FinishHopHintRepick(const CallSfuAttachFailedDetail& detail, const std::string& prefer,
                            const LiveRelayPath::Take& take, const Roe<void>& mig);
   // Inbound CallSfuAttach steps (OnInboundSfuAttach → expect → settle without dial → start → finish on the calls owner).
   bool ExpectsInboundSfuAttach(const std::string& call_id, const CallSfuAttachDetail& attach) const;
@@ -517,6 +540,14 @@ private:
   std::map<std::string, std::string> hop_hint_repicked_;
   /** Guest → how often we sent it back to the hop it failed on (RetrySameHop, at most kMaxSameHopRetries; this call). */
   std::map<std::string, int> same_hop_retries_;
+  /** Guest → its report, waiting for the move in flight to end. */
+  std::map<std::string, CallSfuAttachFailedDetail> waiting_reports_;
+  /** Guest → how many moves to a relay it named missed that relay (this call). */
+  std::map<std::string, int> missed_moves_;
+  /** The take of the last move to a relay that a guest named. */
+  uint64_t named_move_gen_ = 0;
+  /** Someone left during the attach wait that runs (EndWaitOfAPairNext). */
+  bool left_while_waiting_ = false;
   /** V050: a joined remote this device invited whose CallAccept has not arrived yet. */
   bool AwaitsOwnInviteeAccept(const std::string& call_id, const std::string& local_identity) const;
   /** The group forms on its planned hop from the CallAccept of someone this device, the owner, invited: not here yet. */

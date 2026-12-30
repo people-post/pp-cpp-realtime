@@ -22,10 +22,12 @@
 //      {"cmd":"accept"}  {"cmd":"decline"}                     (the top ring)
 //      {"cmd":"leave"}                                         (the active call)
 //      {"cmd":"watch"}                                         (start counting media afresh: frames, the longest gap)
-//      {"cmd":"network"}                                       (the device's network moved, as a monitor says)
+//      {"cmd":"network","cellular":C}                          (the device's network moved, as a monitor says; C: onto
+//                                                               mobile data, else false or absent)
 //      {"cmd":"late_accepts","ms":N}                           (a CallAccept reaches this device N ms late: a delivery
 //                                                              that lets what was sent after it go first)
 //      {"cmd":"state"}  {"cmd":"snapshot"}  {"cmd":"quit"}
+// --serve: {"cmd":"serve_circuits","on":B}                       (false: every new circuit and reservation is refused)
 // --tone/--phone: {"cmd":"audio_state"}                     (the cross-call ledger, B2; and the phone's model)
 //      {"cmd":"other_app_audio","args":["start"|"stop", "mixable"?, "no_end"?]}  {"cmd":"os_call","args":["start"|"end"]}
 //      {"cmd":"assistant","args":["start"|"end"]}  {"cmd":"route","args":["bt_on"|"bt_off"|"wired_on"|"wired_off"|
@@ -492,6 +494,8 @@ private:
     mesh_config_.bootstrap_peers = options_.seeds;
     // The lab's devices disclose their addresses to anyone (traversal is what it checks), as a product configured so.
     mesh_config_.direct_connections = mesh::DirectAudience::Everyone;
+    // Only a serving node carries others' group calls: a device that said it may would be picked, and refuse.
+    mesh_config_.capabilities.media_relay = options_.serve;
     connectivity_ = std::make_unique<mesh::MeshConnectivity>();
     media_relay_ = std::make_unique<mesh::MeshMediaRelay>(*connectivity_);
     connectivity_->SetDeps(mesh::MeshConnectivityDeps{[this]() { return host_.get(); }, [](const std::string&) {},
@@ -782,6 +786,11 @@ private:
       } else {
         Fail(name, "the live mode takes no calls");
       }
+    } else if (options_.serve && name == "serve_circuits") {
+      const bool on = cmd.getIf<bool>("on").value_or(true);
+      Object o = Event("serve_circuits");
+      o.set("ok", host_->SetCircuitRelayServeInbound(on));
+      Emit(o);
     } else if (options_.serve) {
       Fail(name, "a serving node takes no calls");
     } else if (name == "contact") {
@@ -797,7 +806,7 @@ private:
     } else if (name == "watch") {
       Watch();
     } else if (name == "network") {
-      NetworkMoved();
+      NetworkMoved(cmd.getIf<bool>("cellular").value_or(false));
     } else if (name == "late_accepts") {
       late_accepts_ms_ = cmd.getIf<int64_t>("ms").value_or(0);
       Object o = Event("late_accepts");
@@ -939,7 +948,7 @@ private:
   }
 
   /** The device's network moved (a new attachment): what a product's network monitor tells the mesh and the calls. */
-  void NetworkMoved() {
+  void NetworkMoved(const bool cellular) {
     mesh::LocalNetworkChange local;
     local.was_online = true;
     local.online = true;
@@ -950,6 +959,8 @@ private:
     change.previous.online = true;
     change.previous.fingerprint = "lab:" + std::to_string(network_generation_ - 1);
     change.current.online = true;
+    change.current.transport = cellular ? NetworkTransport::Cellular : NetworkTransport::Wifi;
+    change.current.expensive = cellular;
     change.current.fingerprint = "lab:" + std::to_string(network_generation_); // another attachment
     network_->OnLocalNetworkChanged(change.current, &local);
     Object o = Event("network");

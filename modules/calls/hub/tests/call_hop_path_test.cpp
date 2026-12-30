@@ -394,13 +394,18 @@ protected:
           joined.push_back(row.identity);
         }
       }
+      bool someone_left = false;
       for (const LiveParticipant* participant : session->Participants().InSession()) {
         if (std::find(joined.begin(), joined.end(), participant->Id()) == joined.end()) {
           session->Remove(participant->Id());
+          someone_left = true;
         }
       }
       for (const std::string& who : joined) {
         session->Admit(who);
+      }
+      if (someone_left && topo_ && topo_->CallId() == call_id) {
+        topo_->OnSomeoneLeft(); // as CallMedia tells the call's path
       }
     }
   }
@@ -834,6 +839,327 @@ TEST_F(CallHopPathTest, HopHintRefusesWhenGuestPrefsMissOwnerDialable) {
   EXPECT_TRUE(refused);
 }
 
+/**
+ * We own a call and host its relay; the others cannot reach it and name relays of ours. `kNamed` answer us; those in
+ * `refusing_hops` refuse the quote, which marks nothing in the mesh's reach record.
+ */
+class NamedRelayTest : public CallHopPathTest {
+protected:
+  inline static const std::vector<std::string> kNamed = {
+      "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR", "12D3KooW9xCm2jWjNVrwh51SWCQBMYdMyeU3NpT85QhLVkF6PcNM",
+      "12D3KooWDpJ7As7BWAwRMfu1VU2WCqNjvq387JEYKDBj4kx6nXTN", "12D3KooWNamedFourth", "12D3KooWNamedFifth"};
+  static constexpr char kCallId[] = "call:named-relay";
+
+  void Start(const std::vector<std::string>& guests) {
+    std::vector<std::string> everyone = {"account:A"};
+    everyone.insert(everyone.end(), guests.begin(), guests.end());
+    SeedJoinedCall(kCallId, everyone, 1000);
+    host_->local_identity = "account:A";
+    CallHopPath::MediaRelayDeps deps;
+    deps.relay = relay_.get();
+    deps.dial = dial_.get();
+    deps.prefer_local_as_hop = true;
+    deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/tcp/18517/p2p/" + relay_->local_peer_id};
+    std::vector<std::string> seeds;
+    for (size_t i = 0; i < kNamed.size(); ++i) {
+      seeds.push_back("/ip4/1.2.3." + std::to_string(i + 1) + "/tcp/443/p2p/" + kNamed[i]);
+      dial_->force_dialable[kNamed[i]] = true;
+    }
+    deps.effective_seeds = ConfiguredSeeds(seeds);
+    deps.reach_held_down = [this](const std::string& peer) { return held_down_.contains(peer); };
+    deps.list_media_relay_peers = [] { return kNamed; }; // so one held down is in the ranking too
+    WireLinkScopeRemotes(deps, "account:A", everyone);
+    SetRelayDeps(std::move(deps));
+    ASSERT_TRUE(SoftMigrate(kCallId, SoftMigrateTrigger::JoinedCountObserved));
+    ASSERT_TRUE(relay_->IsLocalHopAttached());
+    detaches_ = relay_->detach_calls;
+  }
+
+  /** `guest` says that it failed on our relay, and which it can reach. */
+  void Report(const std::string& guest, const std::vector<std::string>& names) {
+    CallSfuAttachFailedDetail fail;
+    fail.call_id = kCallId;
+    fail.identity = guest;
+    fail.failed_hop_peer_id = relay_->local_peer_id;
+    fail.error = "quote timed out";
+    fail.preferred_hop_peer_ids = names;
+    fail.report_id = "rep-" + std::to_string(++reports_);
+    OnCallsOwner([&] { topo_->OnInboundSfuAttachFailed(fail); });
+  }
+
+  int Moves() const { return relay_->detach_calls - detaches_; }
+
+  int Refusals(const std::string& guest) const {
+    return static_cast<int>(std::count_if(host_->directs.begin(), host_->directs.end(), [&](const auto& d) {
+      return d.type == CallControlType::CallHopRefuse && d.peer_identity == guest;
+    }));
+  }
+
+  std::set<std::string> held_down_;
+  int detaches_ = 0;
+  int reports_ = 0;
+};
+
+TEST_F(NamedRelayTest, ARelayThatRefusedTheOwnerIsTriedOnceForAllWhoNameIt) {
+  relay_->refusing_hops = {kNamed[0]};
+  Start({"account:B", "account:C"});
+  Report("account:B", {kNamed[0]});
+  Report("account:C", {kNamed[0]}); // the move for B is in flight: it waits
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(Moves(), 1);
+  EXPECT_TRUE(relay_->IsLocalHopAttached()) << "the group is back where it was";
+  EXPECT_EQ(Refusals("account:B"), 1) << "no relay serves B and us: told now, not when its wait ends";
+  EXPECT_EQ(Refusals("account:C"), 1);
+}
+
+TEST_F(NamedRelayTest, ARelayTheMeshHoldsDownIsNotTried) {
+  held_down_ = {kNamed[0]};
+  Start({"account:B", "account:C"});
+  Report("account:B", {kNamed[0]});
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(Moves(), 0);
+  EXPECT_EQ(Refusals("account:B"), 1);
+  Report("account:C", {kNamed[0], kNamed[1]});
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(relay_->last_attach_hop, kNamed[1]) << "the next one named, which is up";
+  EXPECT_EQ(Refusals("account:C"), 0);
+}
+
+TEST_F(NamedRelayTest, AfterAMissTheNextRelayNamedIsTried) {
+  relay_->refusing_hops = {kNamed[0]};
+  Start({"account:B", "account:C"});
+  Report("account:B", {kNamed[0], kNamed[1]});
+  Report("account:C", {kNamed[0]}); // cannot say it reaches the second: it is told where the group went
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_FALSE(relay_->IsLocalHopAttached());
+  EXPECT_EQ(relay_->last_attach_hop, kNamed[1]);
+  EXPECT_EQ(Refusals("account:B") + Refusals("account:C"), 0);
+}
+
+TEST_F(NamedRelayTest, AReportThatWaitedIsAnsweredWhenAnotherTakeReplacesTheMove) {
+  relay_->refusing_hops = {kNamed.begin(), kNamed.end()};
+  Start({"account:B", "account:C"});
+  Report("account:B", {kNamed[0]});
+  Report("account:C", {}); // the move for B may serve C too: it waits
+  ASSERT_TRUE(OnCallsOwner([&] { return topo_->IsSoftMigrateInFlight(); }));
+  // The group's relay is lost and its re-takes are spent, before the move dialed: the owner's own pick replaces it.
+  OnCallsOwner([&] { ((ILiveRelayPathHost&)*topo_).OnReattachSlow(); }); // the path's word to its host (a private base)
+  EXPECT_EQ(Refusals("account:C"), 0);
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(Refusals("account:C"), 1) << "answered at the end of the take that replaced it";
+}
+
+TEST_F(NamedRelayTest, ARelayThatLeftTheGroupWithNoneIsTriedOnceForAllWhoNameIt) {
+  Start({"account:B", "account:C", "account:D"});
+  relay_->refusing_hops = {kNamed.begin(), kNamed.end()};
+  relay_->local_hop_ok = false; // our own is gone too, so there is nowhere to go back to: the move fails altogether
+  Report("account:B", {kNamed[0]});
+  Report("account:C", {kNamed[0]}); // it waits
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_FALSE(topo_->IsSfuAttached());
+  EXPECT_EQ(Refusals("account:B"), 1);
+  EXPECT_EQ(Refusals("account:C"), 1);
+  Report("account:D", {kNamed[0]});
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(Refusals("account:D"), 1);
+  EXPECT_EQ(relay_->quotes_by_hop[kNamed[0]], 1);
+}
+
+TEST_F(NamedRelayTest, WhoLeftDuringTheMoveIsNotAnsweredAndWhoseAcceptIsLateIs) {
+  relay_->refusing_hops = {kNamed.begin(), kNamed.end()};
+  Start({"account:B", "account:C", "account:D"});
+  const auto set_state = [this](const std::string& who, const CallParticipantState state) {
+    auto row = sessions_->FindParticipant(kCallId, who);
+    ASSERT_TRUE(row && row->has_value());
+    (*row)->state = state;
+    ASSERT_TRUE(sessions_->UpsertParticipant(**row));
+  };
+  Report("account:B", {kNamed[0]});
+  Report("account:C", {kNamed[0]});
+  Report("account:D", {kNamed[0]});
+  set_state("account:C", CallParticipantState::Invited);
+  set_state("account:D", CallParticipantState::Left);
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(Refusals("account:C"), 1);
+  EXPECT_EQ(Refusals("account:D"), 0);
+}
+
+TEST_F(NamedRelayTest, TheMovesThatMissAreBoundedPerJoinerAndPerCall) {
+  relay_->refusing_hops = {kNamed.begin(), kNamed.end()};
+  Start({"account:B", "account:C", "account:D"});
+  Report("account:B", kNamed);
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(Moves(), kMaxMissedMovesPerJoiner) << "a third it named is not tried";
+  EXPECT_EQ(Refusals("account:B"), 1);
+  Report("account:C", kNamed);
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(Moves(), kMaxMissedMovesPerCall) << "two others: each relay once in a call";
+  EXPECT_EQ(Refusals("account:C"), 1);
+  Report("account:D", kNamed);
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(Moves(), kMaxMissedMovesPerCall) << "a fifth is not tried, whoever names it";
+  EXPECT_EQ(Refusals("account:D"), 1);
+}
+
+// A call of two on its pair: a third joins, so both wait for the group's relay, and the third goes again before there is one.
+class ThirdGoesTest : public CallHopPathTest {
+protected:
+  static constexpr char kCallId[] = "call:third-goes";
+  static constexpr char kRelay[] = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
+
+  void SetUp() override {
+    CallHopPathTest::SetUp();
+    AppRuntime::Initialize(MediaSessionsManualRuntimeConfig());
+    AppRuntime::InitializeUI();
+  }
+
+  /** `everyone` joined, this device among them as B (A is the owner); its media runs on its pair, unless told not to. */
+  void Start(const std::vector<std::string>& everyone, const bool pair_runs = true) {
+    host_->local_identity = "account:B";
+    SeedJoinedCall(kCallId, everyone, 1000);
+    relay_->started = true;
+    dial_->force_dialable[kRelay] = true;
+    if (!pair_runs) {
+      return;
+    }
+    OnCallsOwner([&] {
+      LivePathFacts facts;
+      facts.peer_known = true;
+      facts.media_live = true;
+      (void)Session().StepPath(LivePathEvent::Connect, facts);
+      ASSERT_TRUE(Session().StartEngineFor(LivePathKind::Pair, [](const MediaEngine::MediaPacket&) {}));
+      (void)Session().StepPath(LivePathEvent::Connected, facts);
+    });
+    ASSERT_TRUE(OnThePairAlone());
+  }
+
+  LiveSession& Session() { return *live_sessions_.at(kCallId); }
+
+  /** Live on the pair, no move to a relay waited for. */
+  bool OnThePairAlone() {
+    return OnCallsOwner([&] {
+      const LiveSessionPath& path = Session().Path();
+      return path.Is(LiveSessionPath::State::Live) && path.On(LivePathKind::Pair) && !path.RelayInPlay() &&
+             Session().Engine()->RunsOn(LivePathKind::Pair);
+    });
+  }
+
+  bool Waits() {
+    return OnCallsOwner([&] { return topo_->IsSfuAttachWaitActive(); });
+  }
+
+  void Observe(const size_t n) {
+    OnCallsOwner([&] { topo_->OnJoinedCountObserved(kCallId, n); });
+  }
+
+  void Goes(const std::string& who, const CallParticipantState as) {
+    auto row = sessions_->FindParticipant(kCallId, who);
+    ASSERT_TRUE(row && row->has_value());
+    (*row)->state = as;
+    ASSERT_TRUE(sessions_->UpsertParticipant(**row));
+    OnCallsOwner([&] { TellSessionsWhoIsIn(); });
+  }
+};
+
+TEST_F(ThirdGoesTest, HoweverTheyGoTheTwoLeftWaitForNoRelay) {
+  Start({"account:A", "account:B"});
+  for (const CallParticipantState gone_as : {CallParticipantState::Left, CallParticipantState::Declined,
+                                             CallParticipantState::Missed, CallParticipantState::Removed}) {
+    SCOPED_TRACE(CallParticipantStateToString(gone_as));
+    SeedJoinedCall(kCallId, {"account:A", "account:B", "account:C"}, 1000);
+    Observe(3);
+    AppRuntime::RunUIAndOwnerTasks();
+    ASSERT_TRUE(Waits());
+    ASSERT_FALSE(OnThePairAlone()) << "a move is waited for";
+    Goes("account:C", gone_as);
+    AppRuntime::RunUIAndOwnerTasks();
+    EXPECT_FALSE(Waits());
+    EXPECT_TRUE(OnThePairAlone());
+    EXPECT_EQ(host_->media_activity, "") << "the line that says a group is being set up goes too";
+  }
+  EXPECT_TRUE(host_->leave_calls.empty());
+  EXPECT_EQ(relay_->attach_calls, 0) << "it ends a wait, and starts nothing";
+}
+
+TEST_F(ThirdGoesTest, WhoGoesWhileThePickRunsIsSeenAtItsEnd) {
+  Start({"account:A", "account:B", "account:C"});
+  OnCallsOwner([&] {
+    topo_->OnJoinedCountObserved(kCallId, 3);
+    ASSERT_TRUE(topo_->IsSoftMigrateInFlight());
+    Goes("account:C", CallParticipantState::Left);
+    ASSERT_TRUE(topo_->IsSoftMigrateInFlight()) << "nothing ends a pick that runs";
+  });
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_FALSE(Waits());
+  EXPECT_TRUE(OnThePairAlone());
+}
+
+TEST_F(ThirdGoesTest, ATakeUnderWayIsNotCutShort) {
+  Start({"account:A", "account:B", "account:C"});
+  OnCallsOwner([&] {
+    topo_->BeginSfuAttachWait(kCallId);
+    (void)Session().RelayPath()->BeginTake(); // its relay has not answered yet
+  });
+  Goes("account:C", CallParticipantState::Left);
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_TRUE(Waits()) << "looked at when it ends";
+}
+
+TEST_F(ThirdGoesTest, ThreeThatAreLeftGoOnWaiting) {
+  Start({"account:A", "account:B", "account:C", "account:D"});
+  Observe(4);
+  AppRuntime::RunUIAndOwnerTasks();
+  Goes("account:D", CallParticipantState::Left);
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_TRUE(Waits());
+}
+
+TEST_F(ThirdGoesTest, TwoWhosePairWasClosedGoOnWaiting) {
+  Start({"account:A", "account:B", "account:C"}, /*pair_runs=*/false);
+  Observe(3);
+  AppRuntime::RunUIAndOwnerTasks();
+  Goes("account:C", CallParticipantState::Left);
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_TRUE(Waits()) << "only a relay can carry them now";
+}
+
+// The roster that has the third in may come after the owner's relay: nobody has left, so the wait goes on.
+TEST_F(ThirdGoesTest, ACountOfTwoAloneEndsNoWait) {
+  Start({"account:A", "account:B"});
+  relay_->refusing_hops = {kRelay};
+  dial_->endpoints[kRelay] = std::string("/ip4/1.2.3.4/tcp/443/p2p/") + kRelay;
+  CallSfuAttachDetail attach;
+  attach.call_id = kCallId;
+  attach.hop_peer_id = kRelay;
+  attach.hop_multiaddr = dial_->endpoints[kRelay];
+  OnCallsOwner([&] {
+    topo_->BeginSfuAttachWait(kCallId);
+    ASSERT_TRUE(topo_->OnInboundSfuAttach(kCallId, attach));
+    ASSERT_TRUE(topo_->IsSoftMigrateInFlight());
+  });
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_FALSE(OnCallsOwner([&] { return topo_->IsSoftMigrateInFlight(); })) << "the relay refused";
+  EXPECT_TRUE(Waits()) << "for the owner's answer to our report";
+}
+
+// V038, V050: whoever leaves, a group on its relay stays there.
+TEST_F(ThirdGoesTest, TwoThatAreSeatedStayOnTheRelay) {
+  Start({"account:A", "account:B", "account:C"}, /*pair_runs=*/false);
+  dial_->endpoints[kRelay] = std::string("/ip4/1.2.3.4/tcp/443/p2p/") + kRelay;
+  CallSfuAttachDetail attach;
+  attach.call_id = kCallId;
+  attach.hop_peer_id = kRelay;
+  attach.hop_multiaddr = dial_->endpoints[kRelay];
+  OnCallsOwner([&] { ASSERT_TRUE(topo_->OnInboundSfuAttach(kCallId, attach)); });
+  AppRuntime::RunUIAndOwnerTasks();
+  ASSERT_TRUE(topo_->IsSfuAttached());
+  Goes("account:C", CallParticipantState::Left);
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_TRUE(topo_->IsSfuAttached());
+  EXPECT_EQ(relay_->detach_calls, 0);
+  EXPECT_TRUE(OnCallsOwner([&] { return Session().Path().On(LivePathKind::RelaySeat); }));
+}
+
 // LS009 change 5: the join is the owner's to decide. A move for a joiner that fails before any pick (no media relay
 // here) ejects the joiner only on the owner's device; a member that invited them leaves them in (the owner's pick, or
 // their failure report to it, decides).
@@ -1263,6 +1589,37 @@ TEST_F(CallHopPathTest, InboundSfuAttachSkipsPrivateHopOffLan) {
     }
   }
   EXPECT_TRUE(reported);
+}
+
+// Homes share the same numbers: an address that looks like our LAN's is not dialed until the mesh confirms the peer on it.
+// The accept may have left that relay unknown (V050); the owner naming it does not open the gate.
+TEST_F(CallHopPathTest, InboundSfuAttachSkipsAPrivateHopThatNothingConfirmed) {
+  const std::string call_id = "call:private-hop-unconfirmed";
+  SeedJoinedCall(call_id, {"account:A", "account:B", "account:C"}, 1000);
+  host_->local_identity = "account:B";
+  const std::string hop = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
+  bool confirmed = false;
+  CallHopPath::MediaRelayDeps deps;
+  deps.relay = relay_.get();
+  deps.dial = dial_.get();
+  deps.local_advertise_multiaddrs = {"/ip4/192.168.1.20/udp/4001/adp/2/p2p/12D3KooWGuest"};
+  deps.peer_lan_confirmed = [&confirmed](const std::string&) { return confirmed; };
+  SetRelayDeps(std::move(deps));
+  CallSfuAttachDetail attach;
+  attach.call_id = call_id;
+  attach.hop_peer_id = hop;
+  attach.hop_multiaddr = "/ip4/192.168.1.132/udp/59286/adp/2/p2p/" + hop;
+  dial_->endpoints[hop] = attach.hop_multiaddr;
+  dial_->force_dialable[hop] = true;
+
+  ASSERT_TRUE(topo_->OnInboundSfuAttach(call_id, attach));
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(relay_->quote_calls + relay_->attach_calls, 0);
+
+  confirmed = true;
+  ASSERT_TRUE(topo_->OnInboundSfuAttach(call_id, attach));
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(relay_->last_quote_hop, hop) << "confirmed on our LAN: taken";
 }
 
 TEST_F(CallHopPathTest, InboundSfuAttachDeferredWhileSoftMigrateInFlight) {

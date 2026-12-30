@@ -207,4 +207,67 @@ Without a standby, primary-path loss goes to k4 re-anchor (`Reconnecting…`, re
 
 **Rationale:** Lab C30 and C32: a call between two home-type NATs, one device moving to another network, comes back over the relay. The first punch brings it onto a direct link about 3 s later, with no gap past 1 s, whichever end moved. Without this it stayed on the relay for the rest of the call.  
 **A limit, not mended here:** the reconnect dials the peer's old addresses for 12 s before the relay carries the call. A NAT that remembers a datagram nobody inside asked for gives the peer's own ones another port as long as the entry lives, and each punch renews it. On Linux with no firewall in front that is 30 s, and up to a clean-up round more (at most 60 s) when the peer dials several addresses: the port given for one is given for the others until the round removes the expired entry. There the tries at 3 and 20 s miss. The third landed in 10 of 12 lab runs, 83 to 88 s after the call was back (C31). In the other two the call stayed on the relay with its sound; in the one looked into, the old port was still given. A router that drops such datagrams, as a home router's firewall does, keeps no entry: there the first try lands (C30, C32).  
-**Alternatives rejected:** keep punching for the whole call (three misses say that this pair's NATs let none through; a network change starts them over); space the punches past the entry's life (every other call would wait longer for its direct link); a `path_release` from the end that reconnected (it has no path to name, and older peers would still answer `busy`).
+**Alternatives rejected:** keep punching for the whole call (three misses say that this pair's NATs let none through; a network change starts them over); space the punches past the entry's life (every other call would wait longer for its direct link); a `path_release` from the end that reconnected (it has no path of its own to name; K017 has it name its peer's).
+
+---
+
+## K017 — Every reconnect races the relay beside the direct dial
+
+**Date:** 2026-12-29  
+**Status:** Accepted (Hongwei, 2026-12-30; normative: [CALLS.md § Call media paths](../../docs/architecture/CALLS.md#call-media-paths-11--call-path-resilience))  
+**Decision:**
+- **A re-anchor asks for the circuit together with its direct dial, for every pair** (`MeshReachRequest`, `LivePairReachCase::Reanchor`). K015 did so for a pair with a Mobile end alone. The first connect stays as K015 has it: a pair without one dials first.
+- **The first link up carries the call.** A direct link that lands later takes the call over: the dial that is still out, then K016's punches.
+- **An end that comes back onto a relayed path releases the one its peer left for it**: `path_release` with the number just before the new path's, at the peer's first heartbeat on the new path. The peer took the new number as the one after its own path's, so that is the path it left. An end that lost its last path has none of its own to release, and its peer waited for one: until the abandon time (10 s), or for 3 s of silence (K016). The message and what a peer does with it are as they were, in older releases too. Onto a direct path nothing is released: there the number of the next move does it (K016).
+- **The raced circuit asks as a call's own path, with no standby priority.** It carries the call until a direct link does. A relay that keeps few standbys refuses those first, and a refusal here would bring the dial's 12 s back.
+
+**What it costs a relay:**
+- **Direct dial first:** the circuit is up as well, and becomes the pair's standby at 5 s without another request. One bridge, as without the race, where the pair asks for its standby then.
+- **Circuit first:** one bridge. The relay carries the call from about 0.2 s after the reconnect began until a direct link lands. Without the race it carries nothing while the dial runs, 12 s at most: so where a direct link lands the race adds **at most 12 s of relayed call per reconnect**. Where none lands (a pair with a Mobile end does not punch, and some NATs let no punch through) the call stays on the relay for its rest, with the race or without.
+- **The peer is gone:** two bridge requests in the 30 s window, as without the race.
+- **The relay refuses:** one more request (the reach's own second one). The dial goes on beside it for the whole 30 s window, and the call comes back when it lands, as without the race (C33, C36). The mesh redials a raced reach until its deadline (pp-cpp-mesh v16.12.0).
+- **The standby is outside K003's order.** Before, a reconnected pair whose direct dial landed asked for its standby with its priority, and a full relay could refuse it. Now every call that reconnected may hold its standby as a bridge without a priority, which the relay neither refuses for its standby limits nor counts among them, as one kept from a relayed first connect. What bounds those are the relay's totals: 32 bridges per dialer and 4096 in all (pp-cpp-mesh `kCircuitMaxTunnelsPerDialer`, `kCircuitMaxTunnels`).
+
+**Older peers:** the race itself changes nothing on the wire, and the release is a message they know. The end that reconnects races, whatever the other runs; an older end that reconnects dials first, as today. With the release, an older peer that never noticed the loss goes onto a direct link as soon as the first punch lands, whether it is the one that punches (C32) or the one asked (C30): without it, one that punches would keep the call on the relay after the race, and one that is asked answers `busy` until its path's abandon time, and goes direct at the second try, 20 s later.
+
+**Limit: the peer may hold a dead path as its standby** (one that runs K018 mostly does not). It keeps the released path when it has no other standby and the path's link still counts as up:
+- A direct path, until the first punch lands and the relayed path takes its place (seconds: C30, C32).
+- A direct path with no punch to come (a pair with a Mobile end, C23), or a relayed one over another relay (read in the code, not run): until its link is found lost, 2.5 keepalive intervals after its last word, which is 25 s at a call's 10 s interval.
+
+A failover onto it in that time finds nobody, and the call reconnects from there. If the dead path is a relayed one and the call goes direct meanwhile, the peer takes no new standby until then. Without the release the same path waits as the retiring one, 10 s at most.
+
+**Not covered:** a group call, whose members reconnect to its relay with no direct dial before it.
+
+**Rationale:** a call that lost its path is silent until the next link lands. A device that moves to another Wi-Fi or wired network, behind a NAT its peer's old address does not pass, waited out the dial. Lab, seconds until both hear each other again, four runs each:
+
+| Case | Dial first | Raced |
+|---|---|---|
+| C22: the caller moves, both behind home NATs | 15.8 to 15.9 | 4.0 |
+| C24: the called device moves | 6.7 to 6.8 | 3.9 to 4.1 |
+| C29: the direct way opens 4 s after the change | 5.2 | 3.7, on a direct link 0.5 to 0.6 s later |
+| C28: the direct dial lands at once | 3.6 to 3.7 | 3.6 to 3.7 |
+| C33: C29, the relay refuses | 5.2 to 5.3 | 5.2 |
+| C36: the relay refuses, the direct way opens 20 s after the change | 22.7 to 22.8 (2 runs) | 22.6 to 22.7 (7 runs) |
+
+About 3 s of each are the old links' loss and the wait for the new network to settle (K012). Then to a direct link: 2.4 to 2.7 s after the call is back, with an older peer on either end too (C30, C32).  
+**Alternatives rejected:** race only at the end that moved (the other end cannot tell a lost network from a moved peer, and is as silent); a shorter dial budget for a reconnect (a slow direct path would be given up too soon, and the wait, though shorter, stays); the pair's standby priority on the raced circuit (above); a release onto a direct path too (the peer would keep the released path as its standby, and refuse the relayed one this end adds next).
+
+---
+
+## K018 — A released path that was silent is not kept as the standby
+
+**Date:** 2026-12-30  
+**Status:** Accepted (Hongwei, 2026-12-30; normative: [CALLS.md § Call media paths](../../docs/architecture/CALLS.md#call-media-paths-11--call-path-resilience)). Narrows the limit K017 states  
+**Decision:** An end that gets a path back by a release (`path_release`, or its ack) keeps it as the standby only if the path was alive when the end left it: the peer had been heard on it within the 1.5 s after which a silent path fails over (`kLivePathActiveSilenceFailoverMs`), or is heard on it after the switch. Else the path is let go at once, and the place is free for a relayed standby.
+- **Measured at the switch, not at the release.** A release comes 1 to 5 s after the switch (`kLivePathRetireAfterSwitchMs`, `kLivePathRetireAtMostMs`), and both ends send on the new path from the switch on, so a good path is as silent as a dead one by then.
+- **Heard means heard.** A failover onto a path starts its silence over, so that the path gets its time to answer. That does not count here: an end may fail over to its relay and back onto the dead path before its peer returns (C23).
+- **Only with a peer that heartbeats**, as a failover for silence.
+
+**Older peers:** nothing on the wire changes. The rule is the holding end's own, so it helps an end that runs it, whatever its peer runs; an older end keeps the path as K017 says.
+
+**What it costs:** a live path whose words were all lost for 1.5 s before the switch, or a standby that was made active and left again before its peer was heard on it (a standby speaks every 10 s), is let go too. The call then has no standby until the next one is added.
+
+**Limit:** a peer back within 1.5 s of its last word leaves a path that does not count as silent: it is kept, as before, until its link is found lost.
+
+**Lab** (two runs each of C22, C23, C24, C30, C32): the dead path is let go at the release in all ten, the call is back 4.0 to 4.1 s after the change, and direct again 2.5 to 2.7 s later where a direct link lands, as without this rule. The live relayed paths released in the same runs stay as standbys. Beside v1.5.0 on either end (C22, C30, C32) the call comes back as before, and the older end keeps the path. The second cost above was looked for and not seen: in two calls whose direct way was cut and opened again ten times each, for 0.5 to 6 s, no live standby was let go. A plain failover and the way back swap the two paths, with no release.  
+**Alternatives rejected:** drop what is silent for 3 s at the release (drops live paths, above); drop any path not heard since the switch (the same); a probe on the released path before it is kept (a wait and a message, for a path that has already said nothing).

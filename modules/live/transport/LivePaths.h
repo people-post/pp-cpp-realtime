@@ -356,6 +356,8 @@ public:
   void SetTakesOnlyNextNumberForTest(bool only_next);
   /** Refuse the peer's moves as `busy`, as a release before K016 does while a path retires there. */
   void SetBusyForTest(bool busy);
+  /** Come back onto a relayed path without releasing the one the peer left, as a release before K017 does. */
+  void SetReleasesNothingAfterReconnectForTest(bool nothing);
   /** Send nothing (media, heartbeats) on paths of `kind`: the path goes quiet while its link stays up. */
   void SetSilencedKindForTest(mesh::PeerLinkKind kind);
   /** Inbound control channels held for their first message. */
