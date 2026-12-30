@@ -78,16 +78,25 @@ public:
   std::optional<LivePlannedHop> Plan(const std::vector<std::string>& invitees, const std::string& local_identity) const;
   /**
    * Invitee, ringing: quote the planned hop and up to two other ranked hops; the results feed
-   * `ReportForAccept`. A private planned-hop MA off our LAN counts as unreachable (the same rule a
-   * guest applies to a seat notice). No-op without a planned hop.
+   * `ReportForAccept`. A private planned-hop MA off our LAN is not asked (the same rule a guest applies
+   * to a seat notice). No-op without a planned hop.
    */
   void ProbeInvite(const std::string& call_id);
-  /** Planned-hop reachability + reached hops for our answer (unknown while pending). */
+  /**
+   * Planned-hop reachability + reached hops for our answer (unknown while pending). A planned hop that was not asked is
+   * unreachable if it is off our LAN now too; else it is unknown: the link that confirms our LAN may come up after the
+   * invite.
+   */
   LiveHopReport ReportForAccept(const std::string& call_id) const;
   /** Initiator: what a joiner reported in its answer. */
   void NoteAcceptReport(const std::string& call_id, const std::string& identity, const LiveHopReport& report);
   /** Initiator: `identity` could not attach to `hop`: out of its reach for as long as it stays in the call. */
   void NoteAttachFailed(const std::string& call_id, const std::string& identity, const std::string& hop);
+  /**
+   * Initiator: a move of ours tried `hop` and ended on another: it is named to us in vain for the rest of the call. This
+   * is for what the mesh does not hold down: a relay that answers and refuses.
+   */
+  void NoteMissedByUs(const std::string& call_id, const std::string& hop);
   /** Initiator: `identity` came into the call, not being in it: what it failed on in an earlier stay is forgotten. */
   void NoteNewStay(const std::string& call_id, const std::string& identity);
 
@@ -100,8 +109,9 @@ public:
   /**
    * Where `guest`, who failed on a hop, may meet the group: `hops` (in order) without those `guest` failed to attach to,
    * and those one of `others` reported unreachable or failed to attach to. An unknown one stays, and so does one the
-   * group is on already (`group_is_on`), whatever the others said: that is no move. Each failure takes a hop away, so
-   * the moves end; who left or was refused is not in `others` and limits nobody.
+   * group is on already (`group_is_on`), whatever the others said: that is no move. Nor does the group move to one that
+   * this device cannot take itself: the mesh holds it down, or a move of ours missed it (NoteMissedByUs). Each failure
+   * takes a hop away, so the moves end; who left or was refused is not in `others` and limits nobody.
    */
   std::vector<std::string> UsableForMove(const std::string& call_id, const std::string& guest,
                                          const std::vector<std::string>& others, const std::vector<std::string>& hops,
@@ -110,9 +120,12 @@ public:
   void Forget(const std::string& call_id) {
     resolved_.erase(call_id);
     attach_failures_.erase(call_id);
+    missed_by_us_.erase(call_id);
   }
 
 private:
+  /** `hop` has a private address, and it is not confirmed that this device is on its LAN. */
+  bool OffOurLan(const LivePlannedHop& hop) const;
   void QuoteProbe(const std::string& call_id, const std::string& hop_peer_id, const std::string& hop_multiaddr);
   void OnProbeAnswered(const live_hop_planning_event::ProbeAnswered& answer);
 
@@ -122,10 +135,14 @@ private:
   /** Invitee: hop PeerId → quote ok (nullopt while in flight), per call. */
   std::unordered_map<std::string, std::map<std::string, std::optional<bool>>> probes_;
   std::unordered_map<std::string, std::string> probe_planned_hop_;
+  /** Invitee: the planned hop that was off our LAN when the invite came, per call. */
+  std::unordered_map<std::string, LivePlannedHop> not_asked_;
   /** Initiator: joiner identity → its accept report, per call. */
   std::unordered_map<std::string, std::map<std::string, LiveHopReport>> accept_reports_;
   /** Initiator: identity → the hops it failed to attach to in this stay, per call. */
   std::unordered_map<std::string, std::map<std::string, std::set<std::string>>> attach_failures_;
+  /** Initiator: the hops a move of ours missed, per call. */
+  std::unordered_map<std::string, std::set<std::string>> missed_by_us_;
   /** Calls whose first group hop is settled (planned kept or the one adjustment made). */
   std::unordered_set<std::string> resolved_;
   /** Per call: the invite's probe round (an answer from an earlier round is stale). */

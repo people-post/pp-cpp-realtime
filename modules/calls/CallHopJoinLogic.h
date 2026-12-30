@@ -166,6 +166,13 @@ struct HopFailureInput {
 /** How often the owner sends a joiner back to the hop it failed on, before refusing it, per joiner and call. */
 inline constexpr int kMaxSameHopRetries = 2;
 
+/**
+ * How often a relay a joiner names may cost the group a move that misses it (the group's media stops for each, up to a
+ * quote's timeout): per joiner, and for all of them, per call. After that nobody's named relays are tried.
+ */
+inline constexpr int kMaxMissedMovesPerJoiner = 2;
+inline constexpr int kMaxMissedMovesPerCall = 4;
+
 enum class HopFailureAction {
   /** Not ours to answer. */
   Ignore,
