@@ -9,6 +9,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -30,7 +31,7 @@ public:
     last_quote_hop = hop_peer_key;
     last_quote_session = request.session_id;
     last_quote = request;
-    if (!quote_ok) {
+    if (!quote_ok || refusing_hops.contains(hop_peer_key)) {
       return mesh::MediaRelayFailure::Of(mesh::MediaRelayErr::Generic, quote_error);
     }
     mesh::MediaRelayQuote q;
@@ -125,6 +126,8 @@ public:
   std::string local_peer_id = "12D3KooWLocal";
   bool started = true;
   bool quote_ok = true;
+  /** Relays that answer and refuse the quote. */
+  std::set<std::string> refusing_hops;
   double quote_rate = 0.0;
   bool attach_ok = true;
   bool local_hop_ok = true;

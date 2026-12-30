@@ -273,6 +273,14 @@ private:
   bool IsActiveCallForTopology(const std::string& call_id) const;
   /** Tell the joined that the call is on `hop_peer_id` (our publisher stream with it): a seat notice. */
   void FanOutSfuAttachForHop(const std::string& call_id, const std::string& hop_peer_id);
+  /** What the owner does about a joiner's report (`waited`: it waited for a move of ours; the group may be elsewhere). */
+  void AnswerAttachFailure(const CallSfuAttachFailedDetail& detail, bool waited);
+  /** Reports that waited for a move of ours are answered from where the group is now. */
+  void AnswerWaitingReports();
+  /** The relays a report names that the group may move to (V050), or is on. */
+  std::vector<std::string> UsableNamedHops(const CallSfuAttachFailedDetail& detail) const;
+  /** A named relay may still be tried for `guest` (kMaxMissedMovesPerJoiner, kMaxMissedMovesPerCall). */
+  bool MayTryNamedHop(const std::string& guest) const;
   /** The owner's held move onto `prefer` runs now (it waits again behind a flight that still runs). */
   void RunHeldMove(const std::string& call_id, const std::string& prefer);
   /** The owner's move onto `prefer`, asked while a flight runs: it waits (one take, one next). */
@@ -332,9 +340,8 @@ private:
   bool HopHintMayLeavePreferLocal(const std::string& prefer_hop_peer_id) const;
   bool IsOnOrHintedHop(const std::string& call_id, const std::string& hop_peer_id) const;
   /** `report_id`: the guest's report the move answers (a refusal, if the move fails, names it). */
-  void StartHopHintRepick(const std::string& call_id, const std::string& prefer, const std::string& guest,
-                          const std::string& report_id);
-  void FinishHopHintRepick(const std::string& call_id, const std::string& guest, const std::string& report_id,
+  void StartHopHintRepick(const CallSfuAttachFailedDetail& detail, const std::string& prefer);
+  void FinishHopHintRepick(const CallSfuAttachFailedDetail& detail, const std::string& prefer,
                            const LiveRelayPath::Take& take, const Roe<void>& mig);
   // Inbound CallSfuAttach steps (OnInboundSfuAttach → expect → settle without dial → start → finish on the calls owner).
   bool ExpectsInboundSfuAttach(const std::string& call_id, const CallSfuAttachDetail& attach) const;
@@ -517,6 +524,12 @@ private:
   std::map<std::string, std::string> hop_hint_repicked_;
   /** Guest → how often we sent it back to the hop it failed on (RetrySameHop, at most kMaxSameHopRetries; this call). */
   std::map<std::string, int> same_hop_retries_;
+  /** Guest → its report, waiting for the move in flight to end. */
+  std::map<std::string, CallSfuAttachFailedDetail> waiting_reports_;
+  /** Guest → how many moves to a relay it named missed that relay (this call). */
+  std::map<std::string, int> missed_moves_;
+  /** A move to a relay that a guest named runs now. */
+  bool named_move_in_flight_ = false;
   /** V050: a joined remote this device invited whose CallAccept has not arrived yet. */
   bool AwaitsOwnInviteeAccept(const std::string& call_id, const std::string& local_identity) const;
   /** The group forms on its planned hop from the CallAccept of someone this device, the owner, invited: not here yet. */

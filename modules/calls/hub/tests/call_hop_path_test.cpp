@@ -834,6 +834,120 @@ TEST_F(CallHopPathTest, HopHintRefusesWhenGuestPrefsMissOwnerDialable) {
   EXPECT_TRUE(refused);
 }
 
+/**
+ * We own a call and host its relay; the others cannot reach it and name relays of ours. `kNamed` answer us; those in
+ * `refusing_hops` refuse the quote, which marks nothing in the mesh's reach record.
+ */
+class NamedRelayTest : public CallHopPathTest {
+protected:
+  inline static const std::vector<std::string> kNamed = {
+      "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR", "12D3KooW9xCm2jWjNVrwh51SWCQBMYdMyeU3NpT85QhLVkF6PcNM",
+      "12D3KooWDpJ7As7BWAwRMfu1VU2WCqNjvq387JEYKDBj4kx6nXTN", "12D3KooWNamedFourth", "12D3KooWNamedFifth"};
+  static constexpr char kCallId[] = "call:named-relay";
+
+  void Start(const std::vector<std::string>& guests) {
+    std::vector<std::string> everyone = {"account:A"};
+    everyone.insert(everyone.end(), guests.begin(), guests.end());
+    SeedJoinedCall(kCallId, everyone, 1000);
+    host_->local_identity = "account:A";
+    CallHopPath::MediaRelayDeps deps;
+    deps.relay = relay_.get();
+    deps.dial = dial_.get();
+    deps.prefer_local_as_hop = true;
+    deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/tcp/18517/p2p/" + relay_->local_peer_id};
+    std::vector<std::string> seeds;
+    for (size_t i = 0; i < kNamed.size(); ++i) {
+      seeds.push_back("/ip4/1.2.3." + std::to_string(i + 1) + "/tcp/443/p2p/" + kNamed[i]);
+      dial_->force_dialable[kNamed[i]] = true;
+    }
+    deps.effective_seeds = ConfiguredSeeds(seeds);
+    deps.reach_held_down = [this](const std::string& peer) { return held_down_.contains(peer); };
+    deps.list_media_relay_peers = [] { return kNamed; }; // so one held down is in the ranking too
+    WireLinkScopeRemotes(deps, "account:A", everyone);
+    SetRelayDeps(std::move(deps));
+    ASSERT_TRUE(SoftMigrate(kCallId, SoftMigrateTrigger::JoinedCountObserved));
+    ASSERT_TRUE(relay_->IsLocalHopAttached());
+    detaches_ = relay_->detach_calls;
+  }
+
+  /** `guest` says that it failed on our relay, and which it can reach. */
+  void Report(const std::string& guest, const std::vector<std::string>& names) {
+    CallSfuAttachFailedDetail fail;
+    fail.call_id = kCallId;
+    fail.identity = guest;
+    fail.failed_hop_peer_id = relay_->local_peer_id;
+    fail.error = "quote timed out";
+    fail.preferred_hop_peer_ids = names;
+    fail.report_id = "rep-" + std::to_string(++reports_);
+    OnCallsOwner([&] { topo_->OnInboundSfuAttachFailed(fail); });
+  }
+
+  int Moves() const { return relay_->detach_calls - detaches_; }
+
+  int Refusals(const std::string& guest) const {
+    return static_cast<int>(std::count_if(host_->directs.begin(), host_->directs.end(), [&](const auto& d) {
+      return d.type == CallControlType::CallHopRefuse && d.peer_identity == guest;
+    }));
+  }
+
+  std::set<std::string> held_down_;
+  int detaches_ = 0;
+  int reports_ = 0;
+};
+
+TEST_F(NamedRelayTest, ARelayThatRefusedTheOwnerIsTriedOnceForAllWhoNameIt) {
+  relay_->refusing_hops = {kNamed[0]};
+  Start({"account:B", "account:C"});
+  Report("account:B", {kNamed[0]});
+  Report("account:C", {kNamed[0]}); // the move for B is in flight: it waits
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(Moves(), 1);
+  EXPECT_TRUE(relay_->IsLocalHopAttached()) << "the group is back where it was";
+  EXPECT_EQ(Refusals("account:B"), 1) << "no relay serves B and us: told now, not when its wait ends";
+  EXPECT_EQ(Refusals("account:C"), 1);
+}
+
+TEST_F(NamedRelayTest, ARelayTheMeshHoldsDownIsNotTried) {
+  held_down_ = {kNamed[0]};
+  Start({"account:B", "account:C"});
+  Report("account:B", {kNamed[0]});
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(Moves(), 0);
+  EXPECT_EQ(Refusals("account:B"), 1);
+  Report("account:C", {kNamed[0], kNamed[1]});
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(relay_->last_attach_hop, kNamed[1]) << "the next one named, which is up";
+  EXPECT_EQ(Refusals("account:C"), 0);
+}
+
+TEST_F(NamedRelayTest, AfterAMissTheNextRelayNamedIsTried) {
+  relay_->refusing_hops = {kNamed[0]};
+  Start({"account:B", "account:C"});
+  Report("account:B", {kNamed[0], kNamed[1]});
+  Report("account:C", {kNamed[0]}); // cannot say it reaches the second: it is told where the group went
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_FALSE(relay_->IsLocalHopAttached());
+  EXPECT_EQ(relay_->last_attach_hop, kNamed[1]);
+  EXPECT_EQ(Refusals("account:B") + Refusals("account:C"), 0);
+}
+
+TEST_F(NamedRelayTest, TheMovesThatMissAreBoundedPerJoinerAndPerCall) {
+  relay_->refusing_hops = {kNamed.begin(), kNamed.end()};
+  Start({"account:B", "account:C", "account:D"});
+  Report("account:B", kNamed);
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(Moves(), kMaxMissedMovesPerJoiner) << "a third it named is not tried";
+  EXPECT_EQ(Refusals("account:B"), 1);
+  Report("account:C", kNamed);
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(Moves(), kMaxMissedMovesPerCall) << "two others: each relay once in a call";
+  EXPECT_EQ(Refusals("account:C"), 1);
+  Report("account:D", kNamed);
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(Moves(), kMaxMissedMovesPerCall) << "a fifth is not tried, whoever names it";
+  EXPECT_EQ(Refusals("account:D"), 1);
+}
+
 // LS009 change 5: the join is the owner's to decide. A move for a joiner that fails before any pick (no media relay
 // here) ejects the joiner only on the owner's device; a member that invited them leaves them in (the owner's pick, or
 // their failure report to it, decides).

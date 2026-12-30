@@ -412,6 +412,27 @@ TEST(LiveHopPlanningTest, TheHopTheGroupIsOnNeedsNoMove) {
   EXPECT_TRUE(on.For("d", {"b", "c"}, {"Y"}).empty()) << "d failed there itself";
 }
 
+// A member names a relay that this device cannot take itself: the group would leave the relay it is on for nothing.
+TEST(LiveHopPlanningTest, NoMoveToARelayTheOwnerCannotTake) {
+  MoveRig on;
+  on.rig.deps.reach_held_down = [](const std::string& peer) { return peer == "Y"; };
+  on.planning.SetMediaRelayDeps(&on.rig.deps);
+  EXPECT_EQ(on.For("d", {"b", "c"}), (HopList{"X", "Z"})) << "the mesh holds Y down";
+  on.planning.NoteMissedByUs("call:1", "Z");
+  EXPECT_EQ(on.For("d", {"b", "c"}), HopList{"X"}) << "a move of ours missed Z";
+  EXPECT_EQ(on.For("b", {}), HopList{"X"}) << "for anyone who names it";
+  on.group_on = "Y";
+  EXPECT_EQ(on.For("d", {"b", "c"}), (HopList{"X", "Y"})) << "the group is on Y: no move";
+  on.planning.NoteNewStay("call:1", "d");
+  EXPECT_EQ(on.For("d", {"b", "c"}, {"Z"}), HopList{}) << "ours, whoever comes back";
+  on.planning.Forget("call:1");
+  EXPECT_EQ(on.For("d", {"b", "c"}, {"Z"}), HopList{"Z"}) << "the call's media is over";
+  for (int i = 0; i < 16; ++i) {
+    on.planning.NoteMissedByUs("call:1", "hop:" + std::to_string(i));
+  }
+  EXPECT_EQ(on.For("d", {"b", "c"}), HopList{"Y"}) << "too many missed: no more moves for a named relay";
+}
+
 TEST(LiveHopPlanningTest, AMemberThatNamesTooManyFailuresIsMovedForNoMore) {
   MoveRig on;
   for (int i = 0; i < 15; ++i) {

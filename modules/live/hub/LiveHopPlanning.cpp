@@ -177,6 +177,18 @@ void LiveHopPlanning::NoteAttachFailed(const std::string& call_id, const std::st
   }
 }
 
+void LiveHopPlanning::NoteMissedByUs(const std::string& call_id, const std::string& hop) {
+  if (call_id.empty() || hop.empty()) {
+    return;
+  }
+  if (missed_by_us_.size() > kMaxTrackedCalls && missed_by_us_.count(call_id) == 0) {
+    missed_by_us_.clear();
+  }
+  if (auto& hops = missed_by_us_[call_id]; hops.size() < kMaxFailedHops) {
+    hops.insert(hop);
+  }
+}
+
 LiveHopPlanning::JoinOutcome LiveHopPlanning::ResolveAtJoin(const std::string& call_id,
                                                             const std::string& joiner_identity,
                                                             const std::vector<std::string>& joined_remotes) {
@@ -249,12 +261,20 @@ std::vector<std::string> LiveHopPlanning::UsableForMove(
     const auto theirs = reports->second.find(identity);
     return theirs != reports->second.end() && !NobodyReportedUnreachable(hop, {*theirs});
   };
+  const auto missed = missed_by_us_.find(call_id);
+  const auto out_of_ours = [&](const std::string& hop) {
+    if (deps_ && deps_->reach_held_down && deps_->reach_held_down(hop)) {
+      return true;
+    }
+    return missed != missed_by_us_.end() && (missed->second.contains(hop) || missed->second.size() >= kMaxFailedHops);
+  };
   std::vector<std::string> out;
   for (const std::string& hop : hops) {
     const bool usable =
         !failed_on(guest, hop) &&
-        (group_is_on(hop) || std::none_of(others.begin(), others.end(),
-                                          [&](const std::string& identity) { return ruled_out(identity, hop); }));
+        (group_is_on(hop) ||
+         (!out_of_ours(hop) && std::none_of(others.begin(), others.end(),
+                                            [&](const std::string& identity) { return ruled_out(identity, hop); })));
     if (usable) {
       out.push_back(hop);
     } else {
