@@ -1625,7 +1625,8 @@ has not learned yet would not count, which is the common case for a first call).
 
 **Date:** 2026-12-30  
 **Status:** Proposed (nothing built); the order (3), the trust rule (5) and that asking while it rings (4) belongs here are
-Hongwei's (2026-12-30). Amends V054 § 3 and V050 (4)  
+Hongwei's (2026-12-30). Amends V054 § 3 and one sentence of V050's third join, "SoftMigrate onto the planned hop": now
+not first when the owner's own question to that hop failed (4)  
 **Context:** A person can own a node, or be registered at one. Such a node may serve its members' group calls and still
 be in no directory and in no DHT: then no source of the ranking names it, and a group call cannot choose it. In a room
 with no internet it may be the only relay there is. A relay sees each participant's address, who is in the call and for
@@ -1651,7 +1652,7 @@ how long, never the content.
 
    In both, a relay the mesh holds down (a dial to it failed a short while ago) goes last, whichever kind it is: the
    person's node too, until its hold ends, a connect to it succeeds or this device's network changes. The relay the call
-   was planned on at the invite keeps its first turn (V050).
+   was planned on at the invite keeps its first turn (V050) unless the owner's question to it failed (4).
 
    The caller often does not know every participant's addresses, at the invite and at the pick too: unknown is not
    another network. So a node with private addresses alone is a candidate when this device has a link to it there and no
@@ -1674,11 +1675,11 @@ how long, never the content.
    - **What is asked.** When it places a group call, the owner asks its planned relay, the next two of its order and its
      own nodes (at most 4) for a quote: all at once, at most 7 questions, through the code by which an invitee asks. It
      attaches to none. Each question has a quote's usual 5 s, so all have ended 5 s after the ring began.
-   - **What an answer does.** At the third join, a relay whose question failed counts as reported unreachable by the
-     owner, beside what the accepts report (V050). The owner's failure alone never refuses the joiner. A question still
-     open excludes nothing. The pick looks at the answers again before each relay it tries: one whose question has
-     failed goes after the rest, and is not dropped. One whose question is still open at its turn gets the rest of that
-     question's time, not a second question.
+   - **What an answer does.** One thing, whenever it comes, before the third join or during the pick: a relay whose
+     question failed goes after all the rest, the planned one too. It is not ruled out: the pick still tries it when the
+     rest is used up, and nobody is refused for the owner's failure alone. The pick looks at the answers again before
+     each relay it tries. A question still open changes nothing; one still open at its relay's turn gives that relay the
+     rest of its time, not a second question. What a guest reports keeps V050's meaning: such a relay is no target.
    - **The turn of its own nodes.** The pick waits for those whose question is still open, until the 5 s are over or the
      first in order has answered well; then it attaches to the first in order that did, within a relay's usual 8 s. If
      that fails, their turn is over. A node that refuses the caller (its list of members may lag), is full, draining,
@@ -1724,10 +1725,10 @@ registered at a Friendly contact's, registered at another's, registered at a nod
 the proof); a node with private addresses alone when a participant's address is unknown (a candidate) and when it is on
 another network (not one); four nodes that never answer (the pick goes on 5 s after the ring began, and at once when it
 rang longer), one that answers after 1.9 s (it keeps its turn), and one that answers and then fails the attach (within
-13 s); the owner's own failed question alone (the joiner is not refused); a question that fails during the walk (that
-relay goes last); a guest with the node in its list and no link, and one with neither (refused alone, and told why);
-each number a node states (load, quote) at 0 and at its type's largest; a node that refuses, that has private addresses
-alone, and whose registration ended.
+13 s); a question of the owner's that fails before the join, and one that fails during the walk (the same: that relay is
+tried last, and the joiner is not refused for it); a guest with the node in its list and no link, and one with neither
+(refused alone, and told why); each number a node states (load, quote) at 0 and at its type's largest; a node that
+refuses, that has private addresses alone, and whose registration ended.
 **Lab:** three devices and such a node on one network with no internet; the same with a guest that does not know the
 node; the same with public relays that no longer answer, held down and not yet, the third answering at once and after 6
 s; the same with a seed in reach from different networks; both with an older guest.
