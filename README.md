@@ -67,6 +67,12 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v1.8.0**: on pp-cpp-mesh v16.22.0 and pp-cpp-amp v9.28.0. A relay that did not answer in the last 5 minutes goes
+  after the others and before those held down, also where nobody outside is heard. A device is a relay for group calls
+  only while its mesh serves as one. `LiveHopRelayDeps` gains `reach_unanswered`, `serves_media_relay` and
+  `MayHostHop()`; nothing new on the wire.
+- **v1.7.5**: a guest of a group call whose device may not dial the relay's address says so to each attach of the owner, so
+  the owner's retries run out and the guest is told why within seconds (V069). No API change, nothing new on the wire.
 - **v1.7.4**: when the third person of a group call goes again before the group has its relay (refused, or by their own
   word), the two others, whose direct link still carries them, wait for no relay: their call reads Live at once. A pair
   that is on its relay stays there. No API change, nothing new on the wire.

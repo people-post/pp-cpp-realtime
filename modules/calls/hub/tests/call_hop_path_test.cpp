@@ -34,6 +34,8 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <set>
+#include <string>
 #include "calls/hub/tests/calls_on_owner.h"
 
 #include <gtest/gtest.h>
@@ -691,6 +693,43 @@ TEST_F(CallHopPathTest, PreferLocalOwnerHopOverInCallContact) {
   EXPECT_EQ(decoded->hop_peer_id, relay_->local_peer_id);
   EXPECT_FALSE(decoded->hop_multiaddr.empty()) << "remotes need dialable hop_multiaddr";
   EXPECT_NE(decoded->hop_multiaddr.find(relay_->local_peer_id), std::string::npos);
+}
+
+TEST_F(CallHopPathTest, AnOwnRelayThatTakesNoWorkHostsNoCall) {
+  const std::string call_id = "call:own-relay-off";
+  SeedJoinedCall(call_id, {"account:A", "account:B", "account:C"}, 1000);
+  host_->local_identity = "account:A";
+  relay_->started = true; // on every device, whether it takes work or not
+
+  bool serves = false;
+  CallHopPath::MediaRelayDeps deps;
+  deps.relay = relay_.get();
+  deps.dial = dial_.get();
+  deps.prefer_local_as_hop = true;
+  deps.serves_media_relay = [&serves] { return serves; };
+  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/tcp/18517/p2p/" + relay_->local_peer_id};
+  WireLinkScopeRemotes(deps, "account:A", {"account:A", "account:B", "account:C"});
+  SetRelayDeps(std::move(deps));
+
+  const std::vector<std::string> invitees = {"account:B", "account:C"};
+  EXPECT_FALSE(hops_->Ranking().HasCandidates()) << "its own is the only one";
+  EXPECT_FALSE(hops_->Planning().Plan(invitees, "account:A")) << "no invite names it";
+  CallSfuAttachDetail own;
+  own.call_id = call_id;
+  own.hop_peer_id = relay_->local_peer_id;
+  own.hop_multiaddr = "/ip4/10.0.0.1/tcp/18517/p2p/" + relay_->local_peer_id;
+  EXPECT_FALSE(AttachToHop(call_id, own)) << "no seat of its own there either";
+  EXPECT_FALSE(SoftMigrate(call_id, SoftMigrateTrigger::JoinedCountObserved)) << "no other relay is known";
+  EXPECT_EQ(relay_->local_hop_calls, 0) << "the others would be refused there";
+  EXPECT_EQ(host_->LastFanOut(CallControlType::CallSfuAttach), nullptr) << "nobody is sent there";
+
+  serves = true; // turned on while the device runs, with the wiring it has
+  EXPECT_TRUE(hops_->Ranking().HasCandidates());
+  const auto planned = hops_->Planning().Plan(invitees, "account:A");
+  ASSERT_TRUE(planned);
+  EXPECT_EQ(planned->peer_id, relay_->local_peer_id);
+  ASSERT_TRUE(SoftMigrate(call_id, SoftMigrateTrigger::JoinedCountObserved));
+  EXPECT_EQ(relay_->local_hop_calls, 1);
 }
 
 TEST_F(CallHopPathTest, EphemeralStartedDoesNotPreferLocalWithoutFlag) {
@@ -1620,6 +1659,46 @@ TEST_F(CallHopPathTest, InboundSfuAttachSkipsAPrivateHopThatNothingConfirmed) {
   ASSERT_TRUE(topo_->OnInboundSfuAttach(call_id, attach));
   AppRuntime::RunUIAndOwnerTasks();
   EXPECT_EQ(relay_->last_quote_hop, hop) << "confirmed on our LAN: taken";
+}
+
+// V069: each attach the owner sends is an attempt of its own. A guest that may not dial its address says so each time, so
+// the owner's retries run out and it is refused, with the reason, instead of waiting out its attach wait. The others'
+// attaches announce their streams: no attempt, no report.
+TEST_F(CallHopPathTest, AGuestThatMayNotDialTheAddressSaysSoToEachAttachOfTheOwner) {
+  const std::string call_id = "call:private-hop-again";
+  SeedJoinedCall(call_id, {"account:A", "account:B", "account:C"}, 1000);
+  host_->local_identity = "account:B";
+  CallHopPath::MediaRelayDeps deps;
+  deps.relay = relay_.get();
+  deps.dial = dial_.get();
+  deps.local_advertise_multiaddrs = {"/ip4/192.168.1.20/udp/4001/adp/2/p2p/12D3KooWGuest"};
+  SetRelayDeps(std::move(deps));
+  CallSfuAttachDetail attach;
+  attach.call_id = call_id;
+  attach.hop_peer_id = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
+  attach.hop_multiaddr = "/ip4/192.168.1.132/udp/59286/adp/2/p2p/" + attach.hop_peer_id;
+  const auto reports = [this] {
+    std::vector<std::string> ids;
+    for (const auto& d : host_->directs) {
+      if (d.type == CallControlType::CallSfuAttachFailed && d.peer_identity == "account:A") {
+        ids.push_back(CallControlCodec::DecodeSfuAttachFailed(d.detail_json).value().report_id);
+      }
+    }
+    return ids;
+  };
+
+  ASSERT_TRUE(topo_->OnInboundSfuAttach(call_id, attach, "account:A"));
+  ASSERT_EQ(reports().size(), 1u);
+  ASSERT_TRUE(topo_->OnInboundSfuAttach(call_id, attach, "account:C"));
+  EXPECT_EQ(reports().size(), 1u) << "another member's: the open report stands";
+
+  for (int retry = 1; retry <= kMaxSameHopRetries; ++retry) {
+    ASSERT_TRUE(topo_->OnInboundSfuAttach(call_id, attach, "account:A"));
+    EXPECT_EQ(reports().size(), 1u + retry);
+  }
+  EXPECT_EQ(relay_->quote_calls + relay_->attach_calls, 0) << "never dialed";
+  const std::vector<std::string> ids = reports();
+  EXPECT_EQ(std::set<std::string>(ids.begin(), ids.end()).size(), ids.size()) << "each its own id";
 }
 
 TEST_F(CallHopPathTest, InboundSfuAttachDeferredWhileSoftMigrateInFlight) {
