@@ -223,18 +223,18 @@ def expect_media(s, name, state, seconds, publishers=1, max_gap_ms=STEADY_MAX_GA
 # --- Shapes -----------------------------------------------------------------------------------------------------------
 
 
-def devices(s, names, seeds, phone=None, rules=None):
+def devices(s, names, seeds, phone=None, rules=None, without=()):
     """Start a device in each namespace of `names`, its seeds `seeds`, all on this scenario's inbox. A current device
     sends the tone at its place (--tone) and says whose it hears; `phone` ("ios", "android") gives each current device
     an emulated phone (--phone), under `rules` (the iPhone's variants, --rules). An older build takes none of these."""
     inbox = os.path.join(s.out, f"{s.name}-inbox")
     shutil.rmtree(inbox, ignore_errors=True)
     os.makedirs(inbox)
-    args = ["--inbox", inbox]
-    for seed in seeds:
-        args += ["--seed", seed]
     nodes = []
     for i, name in enumerate(names):
+        args = ["--inbox", inbox]
+        for seed in seeds if name not in without else []:
+            args += ["--seed", seed]
         audio = []
         if s.versions.get(name) != "old":
             audio = ["--tone", str(i % len(TONES_HZ))]
@@ -893,6 +893,62 @@ def two_then_three(s, roster_first=False):
     s.results["call_id"] = call_id
 
 
+def room_without_internet(s, without=()):
+    """C38 — C7 in a room: a serving node on the same LAN, no router, no internet. Each device holds the node as its
+    seed (a link to it at its private address), but those of `without`, which know nothing of it."""
+    n = s.net
+    n.bridge("lan1")
+    n.host("relay1", "lan1", "10.1.0.10/24")
+    seeds = [s.addr(s.node("relay1", "relay1", "--serve"), "10.1.0.10")]
+    names = ["a", "b", "c"]
+    ips = {name: f"10.1.0.{i + 2}" for i, name in enumerate(names)}
+    for name in names:
+        n.host(name, "lan1", f"{ips[name]}/24")
+    a, b, c = devices(s, names, seeds, without=without)
+    introduce([(a, ips["a"]), (b, ips["b"]), (c, ips["c"])])
+    for node in (a, b, c):
+        node.group("g1", [a, b, c])
+    # An open app holds a link to its node while idle; a lab device makes its own at a call. So a short call to each.
+    for other in (b, c):
+        first = a.call(other)
+        s.expect("the first call is placed", first.get("ok"), first)
+        until([other], lambda st: all(x.get("ringing") for x in st.values()), 20)
+        a.leave()
+        until([a, other], lambda st: all(x.get("phase") == "Idle" and not x.get("ringing") for x in st.values()), 20)
+    placed = a.call(b, c, group_id="g1")
+    s.expect("the group call is placed", placed.get("ok"), placed)
+    until([b, c], lambda st: all(x.get("ringing") for x in st.values()), 20)
+    b.accept()
+    until([a, b], lambda st: all(in_call(x) for x in st.values()), 45)
+    c.accept()
+    began = time.monotonic()
+    if not without:
+        three = until([a, b, c], lambda st: all(in_call(x) and x.get("media_path") == "hop" and len(publishers(x)) >= 2
+                                                for x in st.values()), 60)
+        s.results["on_the_relay_after_s"] = round(time.monotonic() - began, 1)
+        for name, state in three.items():
+            s.expect(f"{name}: in the call on the relay", in_call(state) and state.get("media_path") == "hop", state)
+        steady(s, [a, b, c], seconds=5, publishers=2)
+        return
+    left = until([c], lambda st: all(x.get("phase") == "Idle" for x in st.values()), 10)["c"]
+    s.expect("c: told it cannot be in the call", left.get("phase") == "Idle", left)
+    # The two others wait for no relay: their call reads Live again at once, on the link they had.
+    two = until([a, b], lambda st: all(in_call(x) and x.get("media_status") == "Live" and x.get("media_take") == "None"
+                                       for x in st.values()), 60)
+    s.results["live_again_after_s"] = round(time.monotonic() - began, 1)
+    s.expect("the two others' call reads Live again within 5 s", time.monotonic() - began < 5, two)
+    steady(s, [a, b], seconds=5, publishers=1)
+    for node in (a, b):
+        state = node.state()
+        s.expect(f"{node.name}: still Live", state.get("media_status") == "Live", state)
+
+
+def room_with_a_guest_who_does_not_know_the_node(s):
+    """C39 — C38, but the third device has no link to the node: it alone is refused, and the two others go on
+    as they were."""
+    room_without_internet(s, without=("c",))
+
+
 def roster_overtakes_the_accept(s):
     """C37 — C7, each device behind its own NAT and the relay some round trips away; the third's CallAccept reaches the
     caller after the roster that has them in, and once more while the caller's own attach to the relay is under way. The
@@ -1422,6 +1478,8 @@ SCENARIOS = {
     "C34": direct_link_opens_last_on_mobile_data,
     "C36": direct_link_opens_last,
     "C37": roster_overtakes_the_accept,
+    "C38": room_without_internet,
+    "C39": room_with_a_guest_who_does_not_know_the_node,
 }
 
 # Run again between versions (CL004): which devices take the older build, each way round.
@@ -1437,6 +1495,7 @@ VERSIONS = {
     "C26": [{"a": "old"}, {"b": "old", "c": "old"}],
     "C30": [{"a": "old"}, {"b": "old"}],
     "C32": [{"a": "old"}, {"b": "old"}],
+    "C38": [{"a": "old"}, {"b": "old", "c": "old"}],
 }
 
 
