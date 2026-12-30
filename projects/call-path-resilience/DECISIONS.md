@@ -257,7 +257,7 @@ About 3 s of each are the old links' loss and the wait for the new network to se
 ## K018 — A released path that was silent is not kept as the standby
 
 **Date:** 2026-12-30  
-**Status:** Proposed. Narrows the limit K017 states  
+**Status:** Accepted (Hongwei, 2026-12-30; normative: [CALLS.md § Call media paths](../../docs/architecture/CALLS.md#call-media-paths-11--call-path-resilience)). Narrows the limit K017 states  
 **Decision:** An end that gets a path back by a release (`path_release`, or its ack) keeps it as the standby only if the path was alive when the end left it: the peer had been heard on it within the 1.5 s after which a silent path fails over (`kLivePathActiveSilenceFailoverMs`), or is heard on it after the switch. Else the path is let go at once, and the place is free for a relayed standby.
 - **Measured at the switch, not at the release.** A release comes 1 to 5 s after the switch (`kLivePathRetireAfterSwitchMs`, `kLivePathRetireAtMostMs`), and both ends send on the new path from the switch on, so a good path is as silent as a dead one by then.
 - **Heard means heard.** A failover onto a path starts its silence over, so that the path gets its time to answer. That does not count here: an end may fail over to its relay and back onto the dead path before its peer returns (C23).
