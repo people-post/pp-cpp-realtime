@@ -348,6 +348,8 @@ TEST_F(LiveMeshNetworkTest, ARelayIsWhoSaidSoOrWhoTheDirectoryLists) {
   (void)device.NotePeerCaps("said", LivePeerCaps{true}); // an invite or an answer said so
   EXPECT_TRUE(hops.peer_has_media_relay("said"));
   EXPECT_EQ(hops.list_media_relay_peers().size(), 3u);
+  (*network)->Close();
+  EXPECT_TRUE(hops.own_relays().empty()) << "closed: the settings are not asked";
 }
 
 /** A running mesh of one device, on a network in memory. */
