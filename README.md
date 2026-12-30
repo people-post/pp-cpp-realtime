@@ -67,6 +67,9 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v1.9.0**: in a group call, a guest dials a relay at a private address when the person set that relay on the device:
+  at the address set there, never the one named, and only in the device's own subnet (V035). `LiveHopRelayDeps` gains
+  `own_relays`, which `LiveMeshNetwork` fills from the settings. Nothing new on the wire.
 - **v1.8.0**: on pp-cpp-mesh v16.22.0 and pp-cpp-amp v9.28.0. A relay that did not answer in the last 5 minutes goes
   after the others and before those held down, also where nobody outside is heard. A device is a relay for group calls
   only while its mesh serves as one. `LiveHopRelayDeps` gains `reach_unanswered`, `serves_media_relay` and
