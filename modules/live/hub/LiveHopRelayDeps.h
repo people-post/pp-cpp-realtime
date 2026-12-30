@@ -53,7 +53,10 @@ struct LiveHopRelayDeps {
   std::function<std::vector<mesh::MeshDirectoryNode>()> list_dht_nodes;
   /** When false, org seed hops are omitted (bridge score / n-dir). */
   std::function<bool()> seed_dial_ok;
-  /** The mesh's reach record holds this peer down (it could not be reached lately): not a hop now. */
+  /**
+   * The mesh's reach record holds this peer down (it could not be reached lately): not a hop now, or the last to try when
+   * it advertises a media relay.
+   */
   std::function<bool(const std::string& peer_id)> reach_held_down;
   /** What this peer said of its own group-call load: its residual capacity in the ranking. */
   std::function<mesh::ServiceLoad(const std::string& peer_id)> hop_load;

@@ -6,6 +6,7 @@
 
 #include "live/hub/LiveRelayCaps.h"
 
+#include <algorithm>
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
@@ -112,7 +113,14 @@ std::vector<mesh::MeshHopCandidate> LiveHopRanking::Ranked() const {
   const mesh::RelaySetContext context =
       mesh::MakeRelaySetContext(friendly, directory_nodes, org_seeds, deps_->preferred_min_node_version,
                                 reputation.get(), mesh::MeshNodeReputation::NowMs());
-  return mesh::ApplyRelaySetRules(std::move(ranked), context);
+  ranked = mesh::ApplyRelaySetRules(std::move(ranked), context);
+  if (deps_->reach_held_down) {
+    // The merge above also brings back a relay the mesh holds down: each costs a walk its whole quote timeout, so it is
+    // tried after the rest. Not dropped: it may be back, and it may be the only one there is.
+    std::stable_partition(ranked.begin(), ranked.end(),
+                          [this](const mesh::MeshHopCandidate& hop) { return !deps_->reach_held_down(hop.peer_id); });
+  }
+  return ranked;
 }
 
 bool LiveHopRanking::HasCandidates() const {
