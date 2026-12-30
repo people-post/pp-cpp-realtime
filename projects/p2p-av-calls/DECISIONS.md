@@ -1621,19 +1621,20 @@ person's own node holding the link, plus the VoIP push). Keeping B30's PeerId co
 has not learned yet would not count, which is the common case for a first call).
 
 
-## V071 — A person's nodes can carry their group calls; a guest takes no relay it does not trust
+## V071 — A person's nodes can carry their group calls
 
 **Date:** 2026-12-30  
-**Status:** Proposed (nothing built). Amends V054 § 3 (the order) and V029 (what a guest reports)  
+**Status:** Proposed (nothing built); the order (3) and the trust rule (5) are Hongwei's (2026-12-30). Amends V054 § 3  
 **Context:** A person can own a node, or be registered at one. Such a node may serve its members' group calls and still
 be in no directory and in no DHT: then no source of the ranking names it, and a group call cannot choose it. In a room
 with no internet it may be the only relay there is. A relay sees each participant's address, who is in the call and for
-how long, never the content, so whose relay it is matters to each participant and not only to the one who picks.
+how long, never the content.
 
 **Decision:**
 
 1. **The candidates' source.** The app hands calls the nodes this person owns or is registered at: PeerId, addresses,
-   and which of the two (`LiveMeshNetwork::Deps`, beside the directory and DHT lists). They come from the app's own
+   which of the two, and for a registered one its owner's account (`LiveMeshNetwork::Deps`, beside the directory and DHT
+   lists). They come from the app's own
    records of the claim and the registration, never from a call message, an advertisement or another peer's word. A node
    whose registration has ended is out at the next read. So is one whose own status, where the app reads it, says that
    it takes no new sessions. The list is as long as the records; a pick tries at most 4 of them (`kMaxOwnNodesTried`),
@@ -1650,38 +1651,24 @@ how long, never the content, so whose relay it is matters to each participant an
    32 kbit/s of sound, 4 participants outside the node's network take about 3.4 Mbit/s of it, and 8 about 16.
 4. **It is quoted like any relay** (V050's probe, then the attach). A node that refuses the caller (its list of members
    may lag), is full, draining, unreachable, or asks what the caller does not take, is passed over, and the pick goes on.
-5. **A guest with *Trusted relays only* takes no relay it does not trust**, whoever picked it and whatever kind of relay
-   it is. Trusted is what the ranking keeps under that setting (the seeds marked trusted, Friendly contacts' devices),
-   and the nodes this person owns or is registered at. It uses the reports there are:
-   - **At the invite:** a planned relay it does not trust is reported as not reachable in its `CallAccept`, without a
-     quote, so that relay never learns of it. The owner's one adjustment (V050) then goes to a relay all can use.
-   - **At an attach notice:** it does not dial. It answers `call_sfu_attach_failed` with the relays it can use, as for a
-     private address off its network. The owner re-picks, or sends the same relay again (V069, twice at most; each is
-     answered the same way at once), or refuses.
-   - **If it is refused**, its own screen gives the reason it knows: the relay is not one it trusts, and which setting
-     says so. The report's text says "not usable here" and not the setting: what a person has set is theirs.
+5. **Trusted relays only** governs the calls this person starts, that is, the relay this device picks. Under it, a node
+   the person owns counts as trusted, and one they are registered at counts when its owner is a Friendly contact. A call
+   they join uses the relay its owner chose, as today; the setting's text in the app says so.
 6. **What people are told.** The call's details can say that the relay was chosen by the call's owner, from what the
    device knows already. Whose node it is would need a wire field and is left out.
 
-**What changes for a call of today's relays:** point 5 alone. A call with a guest who trusts fewer relays goes to one
-that all of them trust, if the owner can use one; else that guest is not in it. The release notes say so.
-
-**Older participants:** an older guest follows the notice, as for any relay. An older owner takes a guest's report as it
-takes one for a relay out of reach.
+**Older participants:** an older guest follows the notice, as for any relay.
 
 **To check before this is accepted (read in the code so far, not run):**
 - A guest sees the node as confirmed on its own network in a room with no internet: only then does it dial a private
   address. The node has to announce itself there.
-- The report at the invite reaches the owner before the third member joins; if it comes later, the attach notice's
-  answer does the same work one step later.
 
-**Tests:** the order per case (one network, wide, an owner who trusts fewer relays, a guest who does); each number a
-node states (load, quote) at 0 and at its type's largest; a node that refuses, that has private addresses alone, and
-whose registration ended; the retries of V069 against a guest that answers the same each time. **Lab:** three devices and
-such a node on one network with no internet; the same with a seed in reach from different networks; both with an older
-guest and with an older owner; a guest who trusts fewer relays, with and without another relay in reach.
+**Tests:** the order per case (one network, wide, an owner with *Trusted relays only*: owned, registered at a Friendly
+contact's, registered at another's); each number a node states (load, quote) at 0 and at its type's largest; a node that
+refuses, that has private addresses alone, and whose registration ended. **Lab:** three devices and such a node on one
+network with no internet; the same with a seed in reach from different networks; both with an older guest.
 
 **Alternatives rejected:** the person's nodes as directory rows (the ranking and the trust filter treat those as public
 relays); the person's node first everywhere (the upload above; a setting could choose it later, in the one function);
-taking a node from what a participant says (anyone in a call could then steer it onto their own relay); a guest's
-silent refusal (the owner would retry and the guest would wait, with no reason to show).
+taking a node from what a participant says (anyone in a call could then steer it onto their own relay); a guest that
+refuses a relay it does not trust (it would be out of calls it was asked to; the setting's text says whose choice it is).
