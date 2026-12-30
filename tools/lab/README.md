@@ -74,7 +74,7 @@ simulator and its golden traces cannot show. Why and how it was decided: [comms-
   | `{"cmd":"state"}` | `{"event":"state",…}`: `session`, `seated`, `taken`, `refused` (in-band signals), `signals` (`from`, `kind`), `data` (`from`, `text`) |
 
   Flags: `--port N`, `--seed <multiaddr>` (repeatable), `--own-node <multiaddr>` (repeatable: a serving node this
-  device's person owns, V071; the device links to it at its start), `--inbox <dir>`, `--serve`, `--live`, `--tone N` (0–7),
+  device's person owns, V071; the device parks at it at its start), `--inbox <dir>`, `--serve`, `--live`, `--tone N` (0–7),
   `--phone ios|android` (needs `--tone`), `--rules <variants>` (needs `--phone ios`). Its `ready` line carries
   `identity_key` (hex) in the live mode. It prints
   `{"event":"ready","peer_id":…,"account":…,"listen":[…]}` first; its log (stderr) names each command and teardown step.

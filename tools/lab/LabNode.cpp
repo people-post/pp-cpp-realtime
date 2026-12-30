@@ -12,7 +12,7 @@
 //                     [--inbox <dir>] [--tone N [--phone ios|android [--rules <variants>]]]
 //
 // With --own-node a calling node's person owns the serving node at that address (V071): it is in no list of seeds or
-// directory nodes, and the device links to it at its start, as an open app does to its person's node.
+// directory nodes, and the device parks at it at its start, as an open app does at its person's node.
 //
 // With --tone N a calling node has devices instead (LabAudio.h): its mic sends the hearing check's tone N, and
 // `state` says whose tone it hears; with --phone an emulated phone moves them and the OS's events are commands.
@@ -525,10 +525,10 @@ private:
     }
   }
 
-  /** The links an open app holds to its person's nodes (`snapshot`'s links say when they are up). */
-  void LinkToOwnNodes() {
+  /** An open app is parked at its person's node (`snapshot`'s own_nodes_up says how many it has a link to). */
+  void ParkAtOwnNodes() {
     for (const auto& node : options_.own_nodes) {
-      connectivity_->TryEnsurePeerReachableAsync(PeerIdOf(node), [](auto) {});
+      connectivity_->Rendezvous().PreferLateReserve(PeerIdOf(node));
     }
   }
 
@@ -617,7 +617,7 @@ private:
     media_relay_->Wire();
     stack_->OnMeshServicesStarted();
     RegisterSeeds();
-    LinkToOwnNodes();
+    ParkAtOwnNodes();
     return true;
   }
 
@@ -1204,6 +1204,11 @@ private:
     o.set("links", static_cast<int64_t>(snap.links));
     o.set("circuit_relay", snap.serving.circuit_relay);
     o.set("media_relay", snap.serving.media_relay);
+    if (!options_.own_nodes.empty()) {
+      o.set("own_nodes_up", static_cast<int64_t>(std::ranges::count_if(options_.own_nodes, [this](const auto& node) {
+              return connectivity_->PeerLanConfirmed(PeerIdOf(node));
+            })));
+    }
     if (snap.media_relay) {
       o.set("relay_sessions", static_cast<int64_t>(snap.media_relay->active_sessions));
       o.set("relay_participants", static_cast<int64_t>(snap.media_relay->active_participants));

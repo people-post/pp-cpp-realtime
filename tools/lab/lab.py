@@ -903,11 +903,13 @@ def linked_to_their_node(s, nodes):
     """Each of `nodes` holds the link to its person's node that it makes at its start."""
     deadline = time.monotonic() + 20
     for node in nodes:
-        links = 0
-        while links < 1 and time.monotonic() < deadline:
-            links = node.command("snapshot", 10, cmd="snapshot").get("links", 0)
+        if s.versions.get(node.name) == "old":
+            continue  # it knows the node as a seed, and links to it when it needs one
+        up = 0
+        while up < 1 and time.monotonic() < deadline:
+            up = node.command("snapshot", 10, cmd="snapshot").get("own_nodes_up", 0)
             time.sleep(0.1)
-        s.expect(f"{node.name}: linked to its node", links >= 1, links)
+        s.expect(f"{node.name}: linked to its node", up >= 1, up)
 
 
 def room_without_internet(s, without=(), own=False):
