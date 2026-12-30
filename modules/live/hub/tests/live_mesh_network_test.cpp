@@ -326,9 +326,11 @@ TEST_F(LiveMeshNetworkTest, ARelayIsWhoSaidSoOrWhoTheDirectoryLists) {
     return std::vector<mesh::MeshDirectoryNode>{row("listed", true), row("no", false)};
   };
   deps.list_dht_nodes = [row] { return std::vector<mesh::MeshDirectoryNode>{row("found", true)}; };
-  deps.mesh_config = [] {
+  std::vector<std::string> set = {"/ip4/10.1.0.10/udp/4001/adp/2/p2p/set"};
+  deps.mesh_config = [&set] {
     MeshConfig config;
     config.trusted_relays_only = true;
+    config.bootstrap_peers = set;
     return std::make_shared<const MeshConfig>(config);
   };
   auto network = LiveMeshNetwork::Make(std::move(deps));
@@ -336,6 +338,9 @@ TEST_F(LiveMeshNetworkTest, ARelayIsWhoSaidSoOrWhoTheDirectoryLists) {
   LiveDevice device;
   const LiveHopRelayDeps hops = (*network)->HopRelay(device);
   EXPECT_TRUE(hops.trusted_relays_only);
+  EXPECT_EQ(hops.own_relays(), set) << "the settings' alone, no directory's row";
+  set.push_back("/ip4/10.1.0.11/udp/4001/adp/2/p2p/later");
+  EXPECT_EQ(hops.own_relays(), set) << "as the settings say now";
   EXPECT_TRUE(hops.peer_has_media_relay("listed"));
   EXPECT_TRUE(hops.peer_has_media_relay("found"));
   EXPECT_FALSE(hops.peer_has_media_relay("no"));
@@ -343,6 +348,8 @@ TEST_F(LiveMeshNetworkTest, ARelayIsWhoSaidSoOrWhoTheDirectoryLists) {
   (void)device.NotePeerCaps("said", LivePeerCaps{true}); // an invite or an answer said so
   EXPECT_TRUE(hops.peer_has_media_relay("said"));
   EXPECT_EQ(hops.list_media_relay_peers().size(), 3u);
+  (*network)->Close();
+  EXPECT_TRUE(hops.own_relays().empty()) << "closed: the settings are not asked";
 }
 
 /** A running mesh of one device, on a network in memory. */

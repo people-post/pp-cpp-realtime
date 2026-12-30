@@ -124,8 +124,6 @@ public:
   }
 
 private:
-  /** `hop` has a private address, and it is not confirmed that this device is on its LAN. */
-  bool OffOurLan(const LivePlannedHop& hop) const;
   void QuoteProbe(const std::string& call_id, const std::string& hop_peer_id, const std::string& hop_multiaddr);
   void OnProbeAnswered(const live_hop_planning_event::ProbeAnswered& answer);
 
@@ -135,7 +133,7 @@ private:
   /** Invitee: hop PeerId → quote ok (nullopt while in flight), per call. */
   std::unordered_map<std::string, std::map<std::string, std::optional<bool>>> probes_;
   std::unordered_map<std::string, std::string> probe_planned_hop_;
-  /** Invitee: the planned hop that was off our LAN when the invite came, per call. */
+  /** Invitee: the planned hop this device might not dial (`LiveHopRanking::GuestHopMa`) when the invite came, per call. */
   std::unordered_map<std::string, LivePlannedHop> not_asked_;
   /** Initiator: joiner identity → its accept report, per call. */
   std::unordered_map<std::string, std::map<std::string, LiveHopReport>> accept_reports_;

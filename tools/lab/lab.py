@@ -952,7 +952,7 @@ def room_with_a_guest_who_does_not_know_the_node(s):
 
 
 def room_and_relays_that_are_gone(s, without=()):
-    """C38's room for C41 and C42: three devices and the node, each device knowing first three public relays that no
+    """C38's room for C40 to C42: three devices and the node, each device knowing first three public relays that no
     longer answer (a router that leads nowhere), then the node (not those in `without`)."""
     n = s.net
     n.bridge("lan1")
@@ -994,6 +994,38 @@ def room_with_relays_that_are_gone(s):
     s.expect("c: told within 25 s that it cannot be in the call", time.monotonic() - began < 25, left)
 
 
+def group_in_the_room(s, a, b, c, within):
+    """The group call of C40 and C42: all three are on the node's relay `within` seconds of the third's answer."""
+    placed = a.call(b, c, group_id="g1")
+    s.expect("the group call is placed", placed.get("ok"), placed)
+    until([b, c], lambda st: all(x.get("ringing") for x in st.values()), 20)
+    b.accept()
+    until([a, b], lambda st: all(in_call(x) for x in st.values()), 45)
+    c.accept()
+    began = time.monotonic()
+    # The caller's way to the relay: until the node seats someone (its path reads "hop" as soon as the move begins).
+    node = next(n for n in s.nodes if n.name == "relay1")
+    while node.command("snapshot", 10, cmd="snapshot").get("relay_participants", 0) < 1 \
+            and time.monotonic() - began < within + 15:
+        time.sleep(0.1)
+    s.results["first_seat_after_s"] = round(time.monotonic() - began, 1)
+    three = until([a, b, c], lambda st: all(in_call(x) and x.get("media_path") == "hop" and len(publishers(x)) >= 2
+                                            for x in st.values()), within + 15)
+    took = time.monotonic() - began
+    s.results["on_the_relay_after_s"] = round(took, 1)
+    for name, state in three.items():
+        s.expect(f"{name}: on the node's relay, hearing both", in_call(state) and state.get("media_path") == "hop"
+                 and len(publishers(state)) >= 2, state)
+    s.expect(f"within {within} s", took < within, round(took, 1))
+
+
+def room_before_any_relay_was_missed(s):
+    """C40 — every device knows the node, listed after the three relays that are gone, and the call comes before any of
+    them was missed. The caller asks its relays in turn and comes to the node; the two others have no link to it, and
+    dial it where it was set on them (V035)."""
+    group_in_the_room(s, *room_and_relays_that_are_gone(s), within=15)
+
+
 def room_whose_gone_relays_were_missed(s):
     """C42 — every device knows the node, and each has missed the relays that are gone before the group call (the caller
     rang the two others for a moment, which has all three look for a relay). No one outside is heard, so the mesh holds
@@ -1005,21 +1037,7 @@ def room_whose_gone_relays_were_missed(s):
         a.leave()
         until([a, other], lambda st: all(x.get("phase") == "Idle" and not x.get("ringing") for x in st.values()), 20)
     time.sleep(12)  # each dial gives up after 8 s, and the three begin 1.5 s apart
-    placed = a.call(b, c, group_id="g1")
-    s.expect("the group call is placed", placed.get("ok"), placed)
-    until([b, c], lambda st: all(x.get("ringing") for x in st.values()), 20)
-    b.accept()
-    until([a, b], lambda st: all(in_call(x) for x in st.values()), 45)
-    c.accept()
-    began = time.monotonic()
-    three = until([a, b, c], lambda st: all(in_call(x) and x.get("media_path") == "hop" and len(publishers(x)) >= 2
-                                            for x in st.values()), 20)
-    took = time.monotonic() - began
-    s.results["on_the_relay_after_s"] = round(took, 1)
-    for name, state in three.items():
-        s.expect(f"{name}: on the node's relay, hearing both", in_call(state) and state.get("media_path") == "hop"
-                 and len(publishers(state)) >= 2, state)
-    s.expect("within 5 s", took < 5, round(took, 1))
+    group_in_the_room(s, a, b, c, within=5)
 
 
 def roster_overtakes_the_accept(s):
@@ -1553,6 +1571,7 @@ SCENARIOS = {
     "C37": roster_overtakes_the_accept,
     "C38": room_without_internet,
     "C39": room_with_a_guest_who_does_not_know_the_node,
+    "C40": room_before_any_relay_was_missed,
     "C41": room_with_relays_that_are_gone,
     "C42": room_whose_gone_relays_were_missed,
 }

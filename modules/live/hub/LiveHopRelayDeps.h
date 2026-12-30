@@ -40,6 +40,12 @@ struct LiveHopRelayDeps {
    * seeds, the trusted_relay ones what trusted_relays_only keeps. Null = none.
    */
   std::function<std::vector<mesh::MeshSeed>()> effective_seeds;
+  /**
+   * The relays the person set on this device, each at the address set (with /p2p/), as the settings say now. Only their
+   * own word: `effective_seeds` may hold such a relay at a directory's address. A guest dials a private one there (V035).
+   * Null = none.
+   */
+  std::function<std::vector<std::string>()> own_relays;
   bool prefer_contacts = true;
   /** Privacy: only org seeds and Friendly contacts' nodes carry call media. */
   bool trusted_relays_only = false;
