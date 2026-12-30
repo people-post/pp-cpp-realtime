@@ -711,6 +711,22 @@ TEST(OwnNodesTest, PrivateAddressesAloneServeTheNetworkTheyAreOn) {
   EXPECT_EQ(own.ranking.HopMultiaddr("own1"), own.nodes[0].multiaddrs[1]);
 }
 
+TEST(OwnNodesTest, ANodeOnThisComputerIsNamedAtItsNetworksAddress) {
+  OwnNodesRig own;
+  own.rig.deps.effective_seeds = nullptr;
+  own.on_lan = {"own1"};
+  own.nodes = {OwnNodesRig::Node("own1", {"127.0.0.1", "10.1.0.3"})};
+  EXPECT_EQ(own.Order(LiveHopScope::Wide, false), std::vector<std::string>{"own1"});
+  EXPECT_EQ(own.ranking.HopMultiaddr("own1"), own.nodes[0].multiaddrs[1]);
+  own.remotes["account:B"] = {"/ip4/192.168.7.4/udp/4001/adp/2/p2p/b"};
+  EXPECT_TRUE(own.Order(LiveHopScope::Site, false).empty()) << "loopback makes it no public node";
+  own.remotes.clear();
+  own.nodes = {OwnNodesRig::Node("own1", {"127.0.0.1"})};
+  EXPECT_TRUE(own.Order(LiveHopScope::Wide, false).empty()) << "nobody else can dial it";
+  own.nodes[0].multiaddrs = {"/ip6/::1/udp/4001/adp/2/p2p/own1"};
+  EXPECT_TRUE(own.Order(LiveHopScope::Wide, false).empty());
+}
+
 TEST(OwnNodesTest, ANodeThatIsADurableRelayTooKeepsTheBetterPlace) {
   OwnNodesRig own;
   own.nodes = {OwnNodesRig::Node(kPeers[1], {"203.0.113.40"}), OwnNodesRig::Node("own1", {"203.0.113.41"})};

@@ -5,6 +5,7 @@
 #include "mesh/host/MeshPorts.h"
 #include "mesh/reach/relays/CircuitHopList.h"
 #include "mesh/reach/relays/RelaySetRules.h"
+#include "mesh/types/MeshHopDial.h"
 
 #include "live/hub/LiveRelayCaps.h"
 
@@ -149,6 +150,15 @@ bool LiveHopRanking::TrustsOwnNode(const LiveOwnNode& node) const {
   return owner && *owner && (*owner)->trust == TrustLevel::Friendly;
 }
 
+/**
+ * `ma` serves people on any network. Neither a private one nor one of the node's own computer alone (a loopback one, say)
+ * does; a name does, as far as this device knows.
+ */
+static bool ServesAnyNetwork(const std::string& ma) {
+  const bool ip = ma.starts_with("/ip4/") || ma.starts_with("/ip6/");
+  return ip ? mesh::MultiaddrHasPublicDialHost(ma) : !ma.empty();
+}
+
 std::string LiveHopRanking::OwnNodeMa(const LiveOwnNode& node) const {
   std::string on_our_lan;
   const std::vector<std::string> local_mas = LocalAdvertiseMas();
@@ -156,10 +166,10 @@ std::string LiveHopRanking::OwnNodeMa(const LiveOwnNode& node) const {
     if (mesh::PeerIdFromAdpMultiaddr(ma) != node.peer_id) {
       continue;
     }
-    if (!IsPrivateHopMa(ma)) {
+    if (ServesAnyNetwork(ma)) {
       return ma;
     }
-    if (on_our_lan.empty() && OnOurLan(node.peer_id) && GuestMayDialPrivateHopMa(ma, local_mas)) {
+    if (on_our_lan.empty() && IsPrivateHopMa(ma) && OnOurLan(node.peer_id) && GuestMayDialPrivateHopMa(ma, local_mas)) {
       on_our_lan = ma;
     }
   }
@@ -198,11 +208,10 @@ std::vector<mesh::MeshHopCandidate> LiveHopRanking::OwnCandidates(const std::vec
     hop.affinity = mesh::MeshHopAffinity::Contact;
     hop.multiaddr = OwnNodeMa(node);
     // A node with private addresses alone serves the network it is on: only when we are there too, and nobody is known
-    // to be elsewhere (unknown is not another network).
-    const bool private_alone =
-        !node.multiaddrs.empty() &&
-        std::all_of(node.multiaddrs.begin(), node.multiaddrs.end(), [](const auto& ma) { return IsPrivateHopMa(ma); });
-    if (private_alone && (!OnOurLan(node.peer_id) || someone_elsewhere)) {
+    // to be elsewhere (unknown is not another network). One whose every address is its own computer's serves nobody.
+    if (!node.multiaddrs.empty() && std::none_of(node.multiaddrs.begin(), node.multiaddrs.end(), ServesAnyNetwork) &&
+        (std::none_of(node.multiaddrs.begin(), node.multiaddrs.end(), IsPrivateHopMa) || !OnOurLan(node.peer_id) ||
+         someone_elsewhere)) {
       continue;
     }
     // Without an address it is reached by its PeerId, as the mesh can.

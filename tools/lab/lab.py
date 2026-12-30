@@ -1040,6 +1040,39 @@ def own_node_a_guest_does_not_know(s):
     room_without_internet(s, without=("c",), own=True)
 
 
+def own_node_on_the_callers_computer(s):
+    """C55 — C45 on a LAN with a router and no relay outside, but the node runs on the caller's computer, on another
+    port. The caller's records name that computer's LAN address, then the loopback one, where its device is parked; the
+    two others know the node at the LAN address."""
+    names = ["a", "b", "c"]
+    _, ips = lan(s, names, relays=0)
+    node = s.node("own", "a", "--serve", "--port", "4002")
+
+    def at(ip):
+        return s.addr(node, ip).replace("/udp/4001/", "/udp/4002/")
+
+    on_lan = at(ips["a"])
+    on_a = on_lan + "," + at("127.0.0.1")
+    a, b, c = devices(s, names, [], own=[on_a, on_lan], without={"a": [on_lan], "b": [on_a], "c": [on_a]})
+    linked_to_their_node(s, [a, b, c])
+    introduce([(a, ips["a"]), (b, ips["b"]), (c, ips["c"])])
+    for device in (a, b, c):
+        device.group("g1", [a, b, c])
+    placed = a.call(b, c, group_id="g1")
+    s.expect("the group call is placed", placed.get("ok"), placed)
+    until([b, c], lambda st: all(x.get("ringing") for x in st.values()), 20)
+    b.accept()
+    until([a, b], lambda st: all(in_call(x) for x in st.values()), 45)
+    c.accept()
+    began = time.monotonic()
+    three = until([a, b, c], lambda st: all(in_call(x) and x.get("media_path") == "hop" and len(publishers(x)) >= 2
+                                            for x in st.values()), 60)
+    s.results["on_the_relay_after_s"] = round(time.monotonic() - began, 1)
+    for name, state in three.items():
+        s.expect(f"{name}: in the call on the relay", in_call(state) and state.get("media_path") == "hop", state)
+    steady(s, [a, b, c], seconds=5, publishers=2)
+
+
 def room_and_relays_that_are_gone(s, without=(), own=False):
     """C38's room for C40 to C42: three devices and the node, each device knowing first three public relays that no
     longer answer (a router that leads nowhere), then the node (not those in `without`). `own`: as in C45."""
@@ -1799,6 +1832,7 @@ SCENARIOS = {
     "C52": own_node_the_second_does_not_know,
     "C53": own_node_with_two_addresses,
     "C54": own_node_with_two_addresses_not_parked,
+    "C55": own_node_on_the_callers_computer,
 }
 
 # Run again between versions (CL004): which devices take the older build, each way round.
