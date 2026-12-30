@@ -67,6 +67,8 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v1.7.1**: an end that gets a path back from its peer keeps it as the standby only if the peer was heard on it in the
+  1.5 s before the call left it, or since (K018).
 - **v1.7.0**: a 1:1 call that lost its last path asks for the relay together with the direct dial, for every pair, and goes
   on over the first that lands (call-path-resilience K017). The end that came back over a relay releases the path its peer
   left for it, with the `path_release` that earlier releases know. No API change, no new message on the wire.
