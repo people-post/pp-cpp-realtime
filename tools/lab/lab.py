@@ -1003,8 +1003,12 @@ def group_in_the_room(s, a, b, c, within):
     until([a, b], lambda st: all(in_call(x) for x in st.values()), 45)
     c.accept()
     began = time.monotonic()
-    until([a], lambda st: all(x.get("media_path") == "hop" for x in st.values()), within + 15)
-    s.results["caller_on_the_relay_after_s"] = round(time.monotonic() - began, 1)
+    # The caller's way to the relay: until the node seats someone (its path reads "hop" as soon as the move begins).
+    node = next(n for n in s.nodes if n.name == "relay1")
+    while node.command("snapshot", 10, cmd="snapshot").get("relay_participants", 0) < 1 \
+            and time.monotonic() - began < within + 15:
+        time.sleep(0.1)
+    s.results["first_seat_after_s"] = round(time.monotonic() - began, 1)
     three = until([a, b, c], lambda st: all(in_call(x) and x.get("media_path") == "hop" and len(publishers(x)) >= 2
                                             for x in st.values()), within + 15)
     took = time.monotonic() - began

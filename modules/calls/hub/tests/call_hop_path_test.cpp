@@ -1672,7 +1672,7 @@ TEST_F(CallHopPathTest, InboundSfuAttachDialsARelaySetOnThisDeviceWhereItWasSet)
   deps.relay = relay_.get();
   deps.dial = dial_.get();
   deps.local_advertise_multiaddrs = {"/ip4/192.168.1.20/udp/4001/adp/2/p2p/12D3KooWGuest"};
-  deps.own_relays = {set};
+  deps.own_relays = [set] { return std::vector<std::string>{set}; };
   SetRelayDeps(std::move(deps));
   CallSfuAttachDetail attach;
   attach.call_id = call_id;

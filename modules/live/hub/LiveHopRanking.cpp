@@ -190,10 +190,10 @@ std::optional<std::string> LiveHopRanking::GuestHopMa(const std::string& hop_pee
   if (OnOurLan(hop_peer_id) && GuestMayDialPrivateHopMa(named_ma, local_mas)) {
     return named_ma;
   }
-  if (!deps_ || hop_peer_id.empty()) {
+  if (!deps_ || !deps_->own_relays || hop_peer_id.empty()) {
     return std::nullopt;
   }
-  for (const std::string& own : deps_->own_relays) {
+  for (const std::string& own : deps_->own_relays()) {
     if (IsPrivateHopMa(own) && mesh::PeerIdFromAdpMultiaddr(own) == hop_peer_id &&
         GuestMayDialPrivateHopMa(own, local_mas)) {
       return own;
