@@ -1621,3 +1621,126 @@ transport and load a relay we want to depend on less.
 the answer's path). A push path for the accept through the organisation's relay (the accepted direction is the
 person's own node holding the link, plus the VoIP push). Keeping B30's PeerId condition (a callee's device the caller
 has not learned yet would not count, which is the common case for a first call).
+
+
+## V071 — A person's nodes can carry their group calls
+
+**Date:** 2026-12-30  
+**Status:** Accepted (Hongwei, 2026-12-30), nothing built. His words: the order (3) "First in the room only"; the trust rule
+(5) "Say it in the setting"; asking while it rings belongs here (4), a relay whose question failed is "Tried last", and
+the person's nodes are among those asked, "Add them". Amends V054 § 3 and one sentence of V050's third join, "SoftMigrate
+onto the planned hop": now not first when the owner's own question to that hop failed (4)  
+**Context:** A person can own a node, or be registered at one. Such a node may serve its members' group calls and still
+be in no directory and in no DHT: then no source of the ranking names it, and a group call cannot choose it. In a room
+with no internet it may be the only relay there is. A relay sees each participant's address, who is in the call and for
+how long, never the content.
+
+**Decision:**
+
+1. **The candidates' source.** The app hands calls the nodes this person owns or is registered at: PeerId, addresses,
+   which of the two, and for a registered one its owner's account (`LiveMeshNetwork::Deps`, beside the directory and DHT
+   lists). They come from the app's own records of the claim and the registration, never from a call message, an
+   advertisement or another peer's word. The owner's account is given only when it is proved from both sides (core's
+   `OwnsRelayBothWays`): the relay's certificate names the owner, and the owner's signed card lists the relay. With one
+   side alone the app gives no owner. A node whose registration has ended is out at the next read. The node on this
+   computer is also out while its status says that it takes no new sessions; of a node elsewhere the app reads no
+   status, and its quote (4) says so. The list is as long as the records; a call asks at most 4 of them
+   (`kMaxOwnNodesTried`), owned before registered.
+2. **Who uses them.** The call's owner, the one picker (V054). The others get the relay in the notice they get today.
+   Nothing new on the wire.
+3. **The order**, in one function, the only place that knows it (`PlaceOwnNodes`):
+   - the call on one confirmed local network (V035 `Link`): this device's own hosting first if it serves now, then
+     the person's nodes, then as below;
+   - otherwise: the durable relays, then the person's nodes, then contacts' devices.
+
+   In both, a relay the mesh holds down (a dial to it failed a short while ago) goes last, whichever kind it is: the
+   person's node too, until its hold ends, a connect to it succeeds or this device's network changes. The relay the call
+   was planned on at the invite keeps its first turn (V050) unless the owner's question to it failed (4).
+
+   The caller often does not know every participant's addresses, at the invite and at the pick too: unknown is not
+   another network. So a node with private addresses alone is a candidate when this device has a link to it there and no
+   participant is known to be on another network. While one is unknown, the second order holds, with the node in its
+   place in it.
+
+   A guest dials a private address in its own subnet when it has a link to that relay, as today, or when the relay is one
+   it holds itself: set on the device (V035, amended 2026-12-30), or in its own list (1). Then it dials the address of
+   its own record, not the one in the notice. A guest with neither cannot
+   use the node. For such a guest the call moves only to a durable relay or to one that a participant has reached; with
+   none, that guest alone is refused, and the others stay on the node. This narrows V050's one adjustment ("else one
+   still unknown to them") for this case only. The refused guest is told why, that the call is on a relay their device
+   cannot reach here: the refusal of today carries a reason and words (`CallHopRefuse`, `no_shared_hop`), and these are
+   the words for it.
+
+   A relay sends each participant's stream to every other one, so its upload grows with the square of the members: at a
+   call's 250 kbit/s of video and about 32 kbit/s of sound, 4 participants outside the node's network take about 3.4
+   Mbit/s of it, and 8 about 16.
+4. **The owner asks while it rings.** One rule for every relay the owner may use, its own nodes too:
+   - **What is asked.** When it places a group call, the owner asks its planned relay, the next two of its order and its
+     own nodes (at most 4) for a quote: all at once, at most 7 questions, through the code by which an invitee asks. It
+     attaches to none. It asks only relays its pick may use: under *Trusted relays only*, trusted ones (5). Each
+     question has a quote's usual 5 s, so all have ended 5 s after the ring began.
+   - **What an answer does.** One thing, whenever it comes, before the third join or during the pick: a relay whose
+     question failed goes after all the rest, the planned one too. It is not ruled out: the pick still tries it when the
+     rest is used up, and nobody is refused for the owner's failure alone. The pick looks at the answers again before
+     each relay it tries. A question still open changes nothing; one still open at its relay's turn gives that relay the
+     rest of its time, not a second question. What a guest reports keeps V050's meaning: such a relay is no target.
+   - **The turn of its own nodes.** The pick waits for those whose question is still open, until the 5 s are over or the
+     first in order has answered well; then it attaches to the first in order that did, within a relay's usual 8 s. If
+     that fails, their turn is over. A node that refuses the caller (its list of members may lag), is full, draining,
+     unreachable or silent, or asks what the caller does not take, is passed over. Own nodes that were not asked while it
+     rang (the call has another owner since) are asked at their turn, together, with the same 5 s.
+
+   So its own nodes delay a pick by nothing when it rang for 5 s or longer, by at most 5 s when the third answered at
+   once and none of them answers, and by at most 13 s in all when one answers and its attach fails. A far node keeps its
+   turn: over a link of 300 ms each way the first answer took 1.9 s in the lab.
+
+   The price: up to 3 relays and 4 of the owner's nodes learn from its device that a group call is being placed, also
+   when nobody answers it. They learn the call's id, and no invitee.
+5. **Trusted relays only** governs the calls this person starts, that is, the relay this device picks. Under it, a node
+   the person owns counts as trusted, and one they are registered at counts when its owner, proved as in 1, is a
+   Friendly contact. A node whose owner is only claimed counts as not trusted. A call they join uses the relay its owner
+   chose, as today; the setting's text in the app says so.
+6. **What people are told.** The call's details can say that the relay was chosen by the call's owner, from what the
+   device knows already. Whose node it is would need a wire field and is left out.
+
+**Older participants:** an older guest follows the notice, as for any relay.
+
+**Run in the lab (v1.7.4, no change to the code):** three devices and a serving node on one network with no internet,
+each device with the node as its configured relay and a link to it.
+- The group call goes over the node within 0.3 s of the third's answer, and each hears the others. So the link is enough
+  for a guest, and the node has nothing to announce for the people registered at it. The caller did not know the others'
+  addresses at the pick, which is why 3 names that case.
+- The same when the devices also know three public relays that no longer answer, listed before the node: 0.3 s too. The
+  dials to those had failed before the call, so they ranked last and the call was planned on the node from the invite.
+- With a third device that knows nothing of the node: it alone is refused, and the two others keep their call.
+
+**What asking while it rings gains (v1.8.0 with V035's amendment):** in a room without internet, with three public
+relays that do not answer listed before the node and none of them missed before, all three are on the node 0.3 s after
+the third's answer when it rang for 6.5 s, and that without a question of the owner's: the accepts report the three.
+When the third answers at once it takes 9.3 to 9.6 s, about 9 of them the owner's walk past the three. With 4 the walk
+should pass the second and third as soon as their questions end, about 5 s after the ring began (not run). The rule's
+main gain is the owner's own nodes, which no guest can report on.
+
+**The wait that stays:** when the third answers at once, a relay that does not answer and is not held down keeps its turn
+until its question ends, at most 5 s after the ring began for those asked.
+
+**Tests:** the order per case (one network, wide, a node held down, an owner with *Trusted relays only*: owned,
+registered at a Friendly contact's, registered at another's, registered at a node that names a Friendly contact without
+the proof); under that setting, no question to a relay that is not trusted; a node with private addresses alone when a
+participant's address is unknown (a candidate) and when it is on another network (not one); four nodes that never answer
+(the pick goes on 5 s after the ring began, and at once when it rang longer), one that answers after 1.9 s (it keeps its
+turn), and one that answers and then fails the attach (within 13 s); a question of the owner's that fails before the
+join, and one that fails during the walk (the same: that relay is tried last, and the joiner is not refused for it); a
+guest with the node in its list and no link, and one with neither (refused alone, and told why); each number a node
+states (load, quote) at 0 and at its type's largest; a node that refuses, that has private addresses alone, and whose
+registration ended.
+**Lab:** three devices and such a node on one network with no internet; the same with a guest that does not know the
+node; the same with public relays that no longer answer, held down and not yet, the third answering at once and after 6
+s; the same with a seed in reach from different networks; both with an older guest.
+
+**Alternatives rejected:** a shorter wait for the person's own nodes (2 s passes over a far one); a timer at the join
+that tries the next relay beside one still open (two seats, and the slower honest relay loses); the person's nodes as
+directory rows (the ranking and the trust filter treat those as public relays); the person's node first everywhere (the
+upload above; a setting could choose it later, in the one function); taking a node from what a participant says (anyone
+in a call could then steer it onto their own relay); a guest that refuses a relay it does not trust (it would be out of
+calls it was asked to; the setting's text says whose choice it is).
