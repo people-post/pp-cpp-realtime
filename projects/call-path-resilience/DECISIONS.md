@@ -230,7 +230,7 @@ Without a standby, primary-path loss goes to k4 re-anchor (`Reconnecting…`, re
 
 **Older peers:** the race itself changes nothing on the wire, and the release is a message they know. The end that reconnects races, whatever the other runs; an older end that reconnects dials first, as today. With the release, an older peer that never noticed the loss goes onto a direct link as soon as the first punch lands, whether it is the one that punches (C32) or the one asked (C30): without it, one that punches would keep the call on the relay after the race, and one that is asked answers `busy` until its path's abandon time, and goes direct at the second try, 20 s later.
 
-**Limit: the peer may hold a dead path as its standby.** It keeps the released path when it has no other standby and the path's link still counts as up:
+**Limit: the peer may hold a dead path as its standby** (one that runs K018 mostly does not). It keeps the released path when it has no other standby and the path's link still counts as up:
 - A direct path, until the first punch lands and the relayed path takes its place (seconds: C30, C32).
 - A direct path with no punch to come (a pair with a Mobile end, C23), or a relayed one over another relay (read in the code, not run): until its link is found lost, 2.5 keepalive intervals after its last word, which is 25 s at a call's 10 s interval.
 
@@ -251,3 +251,23 @@ A failover onto it in that time finds nobody, and the call reconnects from there
 
 About 3 s of each are the old links' loss and the wait for the new network to settle (K012). Then to a direct link: 2.4 to 2.7 s after the call is back, with an older peer on either end too (C30, C32).  
 **Alternatives rejected:** race only at the end that moved (the other end cannot tell a lost network from a moved peer, and is as silent); a shorter dial budget for a reconnect (a slow direct path would be given up too soon, and the wait, though shorter, stays); the pair's standby priority on the raced circuit (above); a release onto a direct path too (the peer would keep the released path as its standby, and refuse the relayed one this end adds next).
+
+---
+
+## K018 — A released path that was silent is not kept as the standby
+
+**Date:** 2026-12-30  
+**Status:** Proposed. Narrows the limit K017 states  
+**Decision:** An end that gets a path back by a release (`path_release`, or its ack) keeps it as the standby only if the path was alive when the end left it: the peer had been heard on it within the 1.5 s after which a silent path fails over (`kLivePathActiveSilenceFailoverMs`), or is heard on it after the switch. Else the path is let go at once, and the place is free for a relayed standby.
+- **Measured at the switch, not at the release.** A release comes 1 to 5 s after the switch (`kLivePathRetireAfterSwitchMs`, `kLivePathRetireAtMostMs`), and both ends send on the new path from the switch on, so a good path is as silent as a dead one by then.
+- **Heard means heard.** A failover onto a path starts its silence over, so that the path gets its time to answer. That does not count here: an end may fail over to its relay and back onto the dead path before its peer returns (C23).
+- **Only with a peer that heartbeats**, as a failover for silence.
+
+**Older peers:** nothing on the wire changes. The rule is the holding end's own, so it helps an end that runs it, whatever its peer runs; an older end keeps the path as K017 says.
+
+**What it costs:** a live path whose words were all lost for 1.5 s before the switch, or a standby that was made active and left again before its peer was heard on it (a standby speaks every 10 s), is let go too. The call then has no standby until the next one is added.
+
+**Limit:** a peer back within 1.5 s of its last word leaves a path that does not count as silent: it is kept, as before, until its link is found lost.
+
+**Lab** (two runs each of C22, C23, C24, C30, C32): the dead path is let go at the release in all ten, the call is back 4.0 to 4.1 s after the change, and direct again 2.5 to 2.7 s later where a direct link lands, as without this rule. The live relayed paths released in the same runs stay as standbys. Beside v1.5.0 on either end (C22, C30, C32) the call comes back as before, and the older end keeps the path.  
+**Alternatives rejected:** drop what is silent for 3 s at the release (drops live paths, above); drop any path not heard since the switch (the same); a probe on the released path before it is kept (a wait and a message, for a path that has already said nothing).
