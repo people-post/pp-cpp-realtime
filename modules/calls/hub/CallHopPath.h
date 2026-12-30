@@ -233,6 +233,8 @@ public:
   /** Hop health when SFU attached (V032). */
   LiveRelayHealth HopHealth() const;
   void OnParticipantGone(const std::string& call_id, const std::string& identity);
+  /** Fewer are joined than were, however they left (the session's participants are told already). */
+  void OnSomeoneLeft();
 
   /**
    * One step of the session's path for the relay seat (LS009 machine 2: the relay's take, seat and loss), reported
@@ -301,6 +303,16 @@ private:
   HopFacts HopFactsFor(const std::string& call_id) const;
   /** The attach wait's time is over (its manager's current arm): left, or looked at again (PollSfuAttachWait). */
   void OnAttachWaitTimerFire();
+  /** What becomes of the attach wait, were its time over now. */
+  SfuAttachWaitPollResult JudgeAttachWait() const;
+  /** The pair goes on without a relay: the wait for one is over. */
+  void EndWaitAsPair();
+  /**
+   * Someone left while this device waited for the group's relay: the two that are left, still on their pair, wait for none.
+   * Looked at as the next event, once no take is under way (each take's end looks again). Only a departure asks: a device
+   * whose own count says two before the roster comes goes on waiting for the relay the owner names.
+   */
+  void EndWaitOfAPairNext();
   /** Learn publisher_stream_id from CallSfuAttach even when roster lacks that peer (dogfood). */
   void NoteRemotePublisherFromAttach(const CallSfuAttachDetail& attach);
   /** A migrate flight runs for `call_id` (this path's call). */
@@ -534,6 +546,8 @@ private:
   std::map<std::string, int> missed_moves_;
   /** The take of the last move to a relay that a guest named. */
   uint64_t named_move_gen_ = 0;
+  /** Someone left during the attach wait that runs (EndWaitOfAPairNext). */
+  bool left_while_waiting_ = false;
   /** V050: a joined remote this device invited whose CallAccept has not arrived yet. */
   bool AwaitsOwnInviteeAccept(const std::string& call_id, const std::string& local_identity) const;
   /** The group forms on its planned hop from the CallAccept of someone this device, the owner, invited: not here yet. */

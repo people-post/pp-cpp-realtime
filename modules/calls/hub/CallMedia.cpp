@@ -300,16 +300,21 @@ void CallMedia::OnParticipantGone(const std::string& identity) {
 
 void CallMedia::SetParticipants(const CallMediaPeople& people) {
   session_.SetSelf(people.self);
+  bool someone_left = false;
   for (const LiveParticipant* participant : session_.Participants().InSession()) {
     const bool still_in = std::any_of(people.others.begin(), people.others.end(),
                                       [&](const CallMediaPeople::Other& o) { return o.identity == participant->Id(); });
     if (!still_in) {
       session_.Remove(participant->Id());
+      someone_left = true;
     }
   }
   for (const CallMediaPeople::Other& other : people.others) {
     session_.Admit(other.identity);
     session_.SetSenderState(other.identity, other.sender); // V060: what their roster row says
+  }
+  if (someone_left && hop_) {
+    hop_->OnSomeoneLeft();
   }
 }
 

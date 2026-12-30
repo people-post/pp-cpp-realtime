@@ -185,9 +185,10 @@ void CallHopPath::BeginSfuAttachWait(const std::string& call_id) {
 
 void CallHopPath::ClearSfuAttachWait() {
   path_.ClearAttachWait();
+  left_while_waiting_ = false;
 }
 
-void CallHopPath::OnAttachWaitTimerFire() {
+SfuAttachWaitPollResult CallHopPath::JudgeAttachWait() const {
   SfuAttachWaitPollInput in;
   in.wait_active = path_.AttachWaiting();
   in.soft_migrate_in_flight = path_.InFlight();
@@ -197,8 +198,37 @@ void CallHopPath::OnAttachWaitTimerFire() {
     in.joined_count = *joined;
   }
   in.media_active_mesh_for_call = engine_->RunsOn(LivePathKind::Pair); // the 1:1 still carries this call
+  return PollSfuAttachWait(in);
+}
 
-  switch (PollSfuAttachWait(in)) {
+void CallHopPath::EndWaitAsPair() {
+  StepPath(LivePathEvent::RelayGaveUp, call_id_);
+  ClearSfuAttachWait();
+}
+
+void CallHopPath::EndWaitOfAPairNext() {
+  if (!left_while_waiting_) {
+    return;
+  }
+  // As the next event: a take that ends settles first, and may start the one that waited (its end comes here too).
+  Defer([this]() {
+    if (!left_while_waiting_ || path_.InFlight() || !path_.DialingRelay().empty()) {
+      return;
+    }
+    left_while_waiting_ = false;
+    if (JudgeAttachWait() != SfuAttachWaitPollResult::ClearAsP2p) {
+      return; // still a group, or on its relay
+    }
+    log().info << "two are left and their pair carries the call: no relay to wait for call_id="
+               << pp::logging::LogId(call_id_);
+    EndWaitAsPair();
+    reports_.Emit(hop_report::Activity{call_id_, {}});
+    reports_.Emit(hop_report::Changed{call_id_});
+  });
+}
+
+void CallHopPath::OnAttachWaitTimerFire() {
+  switch (JudgeAttachWait()) {
     case SfuAttachWaitPollResult::Idle:
       return;
     case SfuAttachWaitPollResult::Waiting:
@@ -208,8 +238,7 @@ void CallHopPath::OnAttachWaitTimerFire() {
       ClearSfuAttachWait();
       return;
     case SfuAttachWaitPollResult::ClearAsP2p:
-      StepPath(LivePathEvent::RelayGaveUp, call_id_);
-      ClearSfuAttachWait();
+      EndWaitAsPair();
       return;
     case SfuAttachWaitPollResult::TimeoutLeave:
       StepPath(LivePathEvent::RelayGaveUp, call_id_);
@@ -375,6 +404,11 @@ void CallHopPath::OnParticipantGone(const std::string& call_id, const std::strin
     return; // never our own publisher
   }
   reports_.Emit(hop_report::Changed{call_id_});
+}
+
+void CallHopPath::OnSomeoneLeft() {
+  left_while_waiting_ = left_while_waiting_ || path_.AttachWaiting();
+  EndWaitOfAPairNext();
 }
 
 void CallHopPath::HandleLiveEvent(const LiveEvent& event) {
@@ -555,6 +589,7 @@ void CallHopPath::FanOutSfuAttachForHop(const std::string& call_id, const std::s
 bool CallHopPath::EndTake(const LiveRelayPath::Take& take) {
   const bool ours = path_.EndTake(take);
   AnswerWaitingReportsNext(); // a stale one too: what fenced it off may have ended before it
+  EndWaitOfAPairNext();
   return ours;
 }
 
