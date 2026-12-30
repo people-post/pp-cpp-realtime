@@ -540,7 +540,7 @@ TEST(LiveHopRankingTest, AGuestDialsAPrivateRelayWhereItWasSetHereAndNowhereElse
   };
   EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], named), std::nullopt) << "a seed's address may be a directory's";
 
-  rig.deps.own_relays = {"/ip4/10.1.0.11/udp/4001/adp/2/p2p/" + kPeers[2], set};
+  rig.deps.own_relays = [&] { return std::vector<std::string>{"/ip4/10.1.0.11/udp/4001/adp/2/p2p/" + kPeers[2], set}; };
   EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], named), Ma(set)) << "not where the notice says";
   EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], other_lan), Ma(set));
   EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], open), Ma(open));
@@ -549,11 +549,11 @@ TEST(LiveHopRankingTest, AGuestDialsAPrivateRelayWhereItWasSetHereAndNowhereElse
   EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], named), Ma(named)) << "confirmed on our LAN, as before";
   rig.deps.peer_lan_confirmed = nullptr;
 
-  rig.deps.own_relays = {other_lan};
+  rig.deps.own_relays = [&] { return std::vector<std::string>{other_lan}; };
   EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], named), std::nullopt) << "set, but not in our subnet";
-  rig.deps.own_relays = {open};
+  rig.deps.own_relays = [&] { return std::vector<std::string>{open}; };
   EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], named), std::nullopt) << "set at a public address: not what was named";
-  rig.deps.own_relays = {set};
+  rig.deps.own_relays = [&] { return std::vector<std::string>{set}; };
   rig.deps.local_advertise_multiaddrs.push_back("/ip4/203.0.113.9/udp/4001/adp/2/p2p/" + kPeers[1]);
   EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], named), std::nullopt) << "a device out on the internet dials no LAN";
 }
@@ -565,7 +565,7 @@ TEST(LiveHopPlanningTest, APrivatePlannedHopSetOnThisDeviceIsAskedWhereItWasSet)
   rig.deps.relay = &relay;
   rig.deps.local_advertise_multiaddrs = {"/ip4/10.1.0.3/udp/4001/adp/2/p2p/" + relay.local_peer_id};
   const std::string set = "/ip4/10.1.0.10/udp/4001/adp/2/p2p/" + kPeers[0];
-  rig.deps.own_relays = {set};
+  rig.deps.own_relays = [&] { return std::vector<std::string>{set}; };
   rig.dial.dialable = {kPeers[0]};
   const LivePlannedHop planned{kPeers[0], "/ip4/10.1.0.77/udp/4001/adp/2/p2p/" + kPeers[0]};
   LiveHopPlanning planning([&](const LiveSessionId&) { return planned; }, rig.ranking);
