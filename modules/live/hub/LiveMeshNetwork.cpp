@@ -335,10 +335,14 @@ LiveHopRelayDeps LiveMeshNetwork::HopRelay(const LiveDevice& device) const {
   deps.preferred_min_node_version = config->preferred_min_node_version;
   deps.prefer_local_as_hop = MeshRoleOf(*config) == MeshRole::Node && config->capabilities.media_relay &&
                              deps_.media_relay->AmpRelayAvailable();
+  deps.serves_media_relay = [connectivity]() { return connectivity->LocalView()->media_relay_serving; };
 
   // What the mesh saw of its peers.
   deps.reach_held_down = [connectivity](const std::string& peer_id) {
     return mesh::ReachHeldDown(connectivity->ReachFacts(peer_id), mesh::PeerReachRecord::NowMs());
+  };
+  deps.reach_unanswered = [connectivity](const std::string& peer_id) {
+    return mesh::ReachUnansweredLately(connectivity->ReachFacts(peer_id), mesh::PeerReachRecord::NowMs());
   };
   deps.hop_load = [host_of = deps_.host](const std::string& peer_id) {
     mesh::MeshHost* host = host_of ? host_of() : nullptr;
@@ -470,7 +474,7 @@ bool LiveMeshNetwork::ServesMediaRelay() const {
   const auto view = connectivity->LocalView();
   const auto config = Config();
   return MeshRoleOf(*config) == MeshRole::Node && config->capabilities.media_relay && view->amp_up &&
-         view->media_relay_started;
+         view->media_relay_serving;
 }
 
 std::shared_ptr<const MeshConfig> LiveMeshNetwork::Config() const {

@@ -118,8 +118,7 @@ struct Rig {
   /** The device's relays as a wide-scope pick orders them, with nothing named or planned. */
   std::vector<std::string> Base() const {
     std::vector<std::string> out;
-    for (const mesh::MeshHopCandidate& hop :
-         SelectMediaHop(ranking.Ranked(), LiveHopScope::Wide, "", false, "", false)) {
+    for (const mesh::MeshHopCandidate& hop : ranking.RankedFor(LiveHopScope::Wide, false, "", false)) {
       out.push_back(hop.peer_id);
     }
     return out;
@@ -381,6 +380,69 @@ TEST(LiveHopRankingTest, ListedRelaysHeldDownGoAfterAContactsDevice) {
     return std::find(kPeers.begin(), kPeers.end(), peer) != kPeers.end();
   };
   EXPECT_EQ(ids(), (std::vector<std::string>{device, kPeers[0], kPeers[1], kPeers[2]}));
+}
+
+// A relay that did not answer lately, while the mesh heard nobody outside, goes after those without that mark and before
+// those held down. Each group keeps the ranking's order, and none is left out.
+TEST(LiveHopRankingTest, ARelayThatDidNotAnswerGoesBetweenTheRestAndThoseHeldDown) {
+  const std::string device = "12D3KooWContactsDevice";
+  const std::string other = "12D3KooWAnotherDevice";
+  Rig rig(std::vector<std::string>{kPeers[0]});
+  rig.deps.list_media_relay_peers = [&] { return std::vector<std::string>{kPeers[1], kPeers[2], device, other}; };
+  const auto ids = [&rig] {
+    std::vector<std::string> out;
+    for (const mesh::MeshHopCandidate& hop : rig.ranking.Ranked()) {
+      out.push_back(hop.peer_id);
+    }
+    return out;
+  };
+  const std::vector<std::string> order = ids();
+  ASSERT_EQ(order, (std::vector<std::string>{kPeers[0], kPeers[1], kPeers[2], device, other})) << "no marks";
+
+  std::set<std::string> unanswered;
+  std::set<std::string> down;
+  rig.deps.reach_unanswered = [&](const std::string& peer) { return unanswered.contains(peer); };
+  EXPECT_EQ(ids(), order) << "asked, and nobody has the mark";
+  unanswered = {kPeers[0], kPeers[1], kPeers[2]};
+  EXPECT_EQ(ids(), (std::vector<std::string>{device, other, kPeers[0], kPeers[1], kPeers[2]}))
+      << "a configured seed too: it is moved, not dropped";
+  EXPECT_EQ(rig.ranking.DialableHopIds().size(), order.size()) << "all of them are still tried";
+
+  rig.deps.reach_held_down = [&](const std::string& peer) { return down.contains(peer); };
+  EXPECT_EQ(ids(), (std::vector<std::string>{device, other, kPeers[0], kPeers[1], kPeers[2]})) << "none held down";
+  down = {kPeers[1], device}; // kPeers[1] has both marks: held down says more
+  EXPECT_EQ(ids(), (std::vector<std::string>{other, kPeers[0], kPeers[2], kPeers[1], device}));
+  unanswered = std::set<std::string>(order.begin(), order.end());
+  EXPECT_EQ(ids(), (std::vector<std::string>{kPeers[0], kPeers[2], other, kPeers[1], device}))
+      << "every one unanswered: the ranking's order among those not held down";
+}
+
+// The scope of a call off one LAN asks public relays first. In a room without internet that must not bring back the ones
+// that did not answer: the plan, and the walk without one, start at the room's relay.
+TEST(LiveHopRankingTest, TheScopeKeepsARelayThatDidNotAnswerBehindTheRoomsOwn) {
+  const std::string gone = kPeers[0];
+  const std::string room = kPeers[1];
+  Rig rig;
+  rig.deps.effective_seeds = [&] {
+    return std::vector<mesh::MeshSeed>{
+        {room, "/ip4/10.1.0.10/udp/4001/adp/2/p2p/" + room, mesh::MeshSeedOrigin::Configured, true},
+        {gone, SeedAddr(gone), mesh::MeshSeedOrigin::Configured, true}};
+  };
+  EXPECT_EQ(rig.Base(), (std::vector<std::string>{gone, room})) << "public first";
+  rig.deps.reach_unanswered = [&](const std::string& peer) { return peer == gone; };
+  EXPECT_EQ(rig.Base(), (std::vector<std::string>{room, gone}));
+
+  live_testing::FakeMediaRelayClient relay;
+  rig.deps.relay = &relay;
+  LiveHopPlanning planning([](const LiveSessionId&) { return std::optional<LivePlannedHop>{}; }, rig.ranking);
+  planning.SetMediaRelayDeps(&rig.deps);
+  const std::optional<LivePlannedHop> plan = planning.Plan({"account:B", "account:C"}, "account:A");
+  ASSERT_TRUE(plan);
+  EXPECT_EQ(plan->peer_id, room);
+
+  LiveHopAsk ask;
+  ask.session_id = "session:1";
+  EXPECT_EQ(rig.Order(ask), (std::vector<std::string>{room, gone}));
 }
 
 // V050 at the third join: a relay this device cannot dial is no adjustment, whoever else reached it. The pick would skip

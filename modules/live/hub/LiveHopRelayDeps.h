@@ -63,6 +63,12 @@ struct LiveHopRelayDeps {
    * it advertises a media relay.
    */
   std::function<bool(const std::string& peer_id)> reach_held_down;
+  /**
+   * The mesh lately dialled this peer with no answer, while it heard nobody outside its own networks: it cannot tell
+   * whether the peer is gone or this device's way out is. Asked after the hops without this mark, before those held
+   * down; never a reason to leave it out.
+   */
+  std::function<bool(const std::string& peer_id)> reach_unanswered;
   /** What this peer said of its own group-call load: its residual capacity in the ranking. */
   std::function<mesh::ServiceLoad(const std::string& peer_id)> hop_load;
   /**
@@ -71,6 +77,15 @@ struct LiveHopRelayDeps {
    * themselves into the SFU host role (dogfood crash + Connection reset for peers).
    */
   bool prefer_local_as_hop = false;
+  /**
+   * The mesh's word that this device's own relay takes work now, read at each pick (its owner turns it on and off while
+   * calls run). Null = it does (tests).
+   */
+  std::function<bool()> serves_media_relay;
+
+  /** This device may host a session's hop now: it is one that hosts, and its relay takes work. */
+  bool MayHostHop() const { return prefer_local_as_hop && (!serves_media_relay || serves_media_relay()); }
+
   /** For same-/24 hop ranking only (wildcard bind cleared). */
   std::string local_listen_multiaddr;
   /**
