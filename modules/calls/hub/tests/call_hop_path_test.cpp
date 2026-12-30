@@ -931,6 +931,54 @@ TEST_F(NamedRelayTest, AfterAMissTheNextRelayNamedIsTried) {
   EXPECT_EQ(Refusals("account:B") + Refusals("account:C"), 0);
 }
 
+TEST_F(NamedRelayTest, AReportThatWaitedIsAnsweredWhenAnotherTakeReplacesTheMove) {
+  relay_->refusing_hops = {kNamed.begin(), kNamed.end()};
+  Start({"account:B", "account:C"});
+  Report("account:B", {kNamed[0]});
+  Report("account:C", {}); // the move for B may serve C too: it waits
+  ASSERT_TRUE(OnCallsOwner([&] { return topo_->IsSoftMigrateInFlight(); }));
+  // The group's relay is lost and its re-takes are spent, before the move dialed: the owner's own pick replaces it.
+  OnCallsOwner([&] { ((ILiveRelayPathHost&)*topo_).OnReattachSlow(); }); // the path's word to its host (a private base)
+  EXPECT_EQ(Refusals("account:C"), 0);
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(Refusals("account:C"), 1) << "answered at the end of the take that replaced it";
+}
+
+TEST_F(NamedRelayTest, ARelayThatLeftTheGroupWithNoneIsTriedOnceForAllWhoNameIt) {
+  Start({"account:B", "account:C", "account:D"});
+  relay_->refusing_hops = {kNamed.begin(), kNamed.end()};
+  relay_->local_hop_ok = false; // our own is gone too, so there is nowhere to go back to: the move fails altogether
+  Report("account:B", {kNamed[0]});
+  Report("account:C", {kNamed[0]}); // it waits
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_FALSE(topo_->IsSfuAttached());
+  EXPECT_EQ(Refusals("account:B"), 1);
+  EXPECT_EQ(Refusals("account:C"), 1);
+  Report("account:D", {kNamed[0]});
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(Refusals("account:D"), 1);
+  EXPECT_EQ(relay_->quotes_by_hop[kNamed[0]], 1);
+}
+
+TEST_F(NamedRelayTest, WhoLeftDuringTheMoveIsNotAnsweredAndWhoseAcceptIsLateIs) {
+  relay_->refusing_hops = {kNamed.begin(), kNamed.end()};
+  Start({"account:B", "account:C", "account:D"});
+  const auto set_state = [this](const std::string& who, const CallParticipantState state) {
+    auto row = sessions_->FindParticipant(kCallId, who);
+    ASSERT_TRUE(row && row->has_value());
+    (*row)->state = state;
+    ASSERT_TRUE(sessions_->UpsertParticipant(**row));
+  };
+  Report("account:B", {kNamed[0]});
+  Report("account:C", {kNamed[0]});
+  Report("account:D", {kNamed[0]});
+  set_state("account:C", CallParticipantState::Invited);
+  set_state("account:D", CallParticipantState::Left);
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(Refusals("account:C"), 1);
+  EXPECT_EQ(Refusals("account:D"), 0);
+}
+
 TEST_F(NamedRelayTest, TheMovesThatMissAreBoundedPerJoinerAndPerCall) {
   relay_->refusing_hops = {kNamed.begin(), kNamed.end()};
   Start({"account:B", "account:C", "account:D"});

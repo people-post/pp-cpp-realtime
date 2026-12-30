@@ -316,7 +316,7 @@ void CallHopPath::OnMediaStopped(const std::string& call_id) {
   same_hop_retries_.clear();
   waiting_reports_.clear();
   missed_moves_.clear();
-  named_move_in_flight_ = false;
+  named_move_gen_ = 0;
   planning_.Forget(call_id);
   if (path_.AttachWaiting() && call_id == call_id_) {
     ClearSfuAttachWait();
@@ -459,6 +459,7 @@ void CallHopPath::OnLiveEvent(const live_event::GaveUp& gave_up) {
 
 bool CallHopPath::SettleFinishedMigrate(const std::string& call_id) {
   path_.ReleaseFlight();
+  AnswerWaitingReportsNext();
   if (!(path_.Seated() && engine_->Runs())) {
     return false;
   }
@@ -549,6 +550,24 @@ void CallHopPath::FanOutSfuAttachForHop(const std::string& call_id, const std::s
   if (hop_peer_id == group_relay_.relay) {
     TellGroupRelay(call_id, {}); // the group's relay again, by its number (no move)
   }
+}
+
+bool CallHopPath::EndTake(const LiveRelayPath::Take& take) {
+  const bool ours = path_.EndTake(take);
+  AnswerWaitingReportsNext(); // a stale one too: what fenced it off may have ended before it
+  return ours;
+}
+
+void CallHopPath::AnswerWaitingReportsNext() {
+  if (waiting_reports_.empty()) {
+    return;
+  }
+  // As the next event: whoever ended the take settles first, and may start the one that waited (its end comes here too).
+  Defer([this]() {
+    if (!path_.InFlight()) {
+      AnswerWaitingReports();
+    }
+  });
 }
 
 void CallHopPath::RunHeldMove(const std::string& call_id, const std::string& prefer) {
@@ -648,7 +667,7 @@ void CallHopPath::AttachFromInviteHint(const std::string& call_id, const std::st
 
 void CallHopPath::FinishInviteHintAttach(const std::string& call_id, const LiveRelayPath::Take& take,
                                          const Roe<void>& ok) {
-  if (!path_.EndTake(take)) {
+  if (!EndTake(take)) {
     return; // superseded
   }
   if (!ok) {
@@ -808,7 +827,7 @@ void CallHopPath::RefanOutHopForJoiner(const std::string& call_id, const std::st
 
 void CallHopPath::FinishRemoteAcceptMigrate(const std::string& call_id, const std::string& joiner_identity,
                                             const LiveRelayPath::Take& take, const Roe<void>& mig) {
-  if (!path_.EndTake(take)) {
+  if (!EndTake(take)) {
     return; // superseded
   }
   if (SettleFinishedMigrate(call_id)) {
@@ -868,7 +887,7 @@ void CallHopPath::OnPeerMediaRelayCapLearned(const std::string& call_id, const s
                                  log().warning << "SoftMigrate (relay-cap nudge) failed: " << mig.error().message;
                                }
                                Defer([this, call_id, take]() {
-                                 if (!path_.EndTake(take)) {
+                                 if (!EndTake(take)) {
                                    return; // superseded
                                  }
                                  if (!SettleFinishedMigrate(call_id)) {
@@ -935,7 +954,7 @@ void CallHopPath::OnJoinedCountObserved(const std::string& call_id, size_t n_joi
   MaybeSoftMigrateToSfuAsync(
       call_id, SoftMigrateTrigger::JoinedCountObserved, {}, take.gen, [this, call_id, take](Roe<void> mig) {
         Defer([this, call_id, mig, take]() {
-          if (!path_.EndTake(take)) {
+          if (!EndTake(take)) {
             return; // superseded
           }
           if (SettleFinishedMigrate(call_id)) {
@@ -1293,7 +1312,7 @@ void CallHopPath::StartInboundSfuAttach(const std::string& call_id, const CallSf
 
 void CallHopPath::FinishInboundSfuAttach(const std::string& call_id, const CallSfuAttachDetail& attach,
                                          const LiveRelayPath::Take& take, const Roe<void>& ok) {
-  if (!path_.EndTake(take)) {
+  if (!EndTake(take)) {
     return; // superseded
   }
   if (ok) {
@@ -1322,6 +1341,7 @@ void CallHopPath::FinishSupersededInboundSfuAttach(const std::string& call_id, c
   const bool owns_flight = path_.OwnsFlight(take.gen); // fenced off, yet nothing else claimed the flight since
   if (owns_flight || duplex) {
     path_.ReleaseFlight();
+    AnswerWaitingReportsNext();
   }
   if (duplex) {
     // Attach finished (StartDuplex may still be settling on another worker).
@@ -1518,12 +1538,14 @@ void CallHopPath::OnInboundSfuAttachFailed(const CallSfuAttachFailedDetail& deta
 }
 
 void CallHopPath::AnswerWaitingReports() {
-  auto local = host_.local_account_identity();
-  const std::vector<std::string> joined = JoinedRemoteIdentities(call_id_, local ? *local : std::string());
   auto reports = std::exchange(waiting_reports_, {});
-  std::erase_if(reports, [&joined](const auto& entry) {
-    return std::find(joined.begin(), joined.end(), entry.first) == joined.end();
+  std::erase_if(reports, [this](const auto& entry) { // who left meanwhile; not who joined and whose accept is late
+    return !call_queries::SenderIsInCall(sessions_, call_id_, entry.first);
   });
+  auto local = host_.local_account_identity();
+  if (reports.empty() || !local || !IsStickyInitiator(call_id_, *local)) {
+    return; // the call has another owner by now: they are that one's to answer
+  }
   // Who names a relay that is still to be tried goes first: the others wait for that move too.
   const auto first = std::find_if(reports.begin(), reports.end(),
                                   [this](const auto& entry) { return !UsableNamedHops(entry.second).empty(); });
@@ -1584,11 +1606,11 @@ void CallHopPath::AnswerAttachFailure(const CallSfuAttachFailedDetail& detail, c
   in.same_hop_retry_left = same_hop_retries_[guest] < kMaxSameHopRetries;
   const std::string& prefer = in.owner.preferred_hop_peer_id;
   const HopFailureAction action = DecideHopFailure(in);
-  if (waited && detail.failed_hop_peer_id != path_.AttachedRelay() &&
+  if (waited && path_.Seated() && detail.failed_hop_peer_id != path_.AttachedRelay() &&
       (action == HopFailureAction::RefuseGuest || action == HopFailureAction::RetrySameHop)) {
     return; // the group moved off the relay they failed on: they were told where it is, and say if that fails too
   }
-  if (action == HopFailureAction::RefuseGuest && named_move_in_flight_) {
+  if (action == HopFailureAction::RefuseGuest && path_.InFlight() && path_.OwnsFlight(named_move_gen_)) {
     waiting_reports_.insert_or_assign(guest, detail); // the move may serve them too
     return;
   }
@@ -1671,10 +1693,10 @@ void CallHopPath::StartHopHintRepick(const CallSfuAttachFailedDetail& detail, co
   reports_.Emit(hop_report::Activity{call_id_, Localized("call.status.switching_media_path")});
   reports_.Emit(hop_report::Changed{call_id_});
   BeginSfuAttachWait(call_id);
-  named_move_in_flight_ = true;
   // A fresh take (LS009, S5e 5b): hints during a flight wait as the next take, so this bump fences only stale
   // continuations (V035's "never bump on a hop hint" predates that).
   const LiveRelayPath::Take take = path_.BeginTake();
+  named_move_gen_ = take.gen;
   MaybeSoftMigrateToSfuAsync(
       call_id, SoftMigrateTrigger::IceRecover, prefer, take.gen, [this, detail, prefer, take](Roe<void> mig) {
         Defer([this, detail, prefer, mig, take]() { FinishHopHintRepick(detail, prefer, take, mig); });
@@ -1684,14 +1706,15 @@ void CallHopPath::StartHopHintRepick(const CallSfuAttachFailedDetail& detail, co
 void CallHopPath::FinishHopHintRepick(const CallSfuAttachFailedDetail& detail, const std::string& prefer,
                                       const LiveRelayPath::Take& take, const Roe<void>& mig) {
   const std::string& call_id = detail.call_id;
-  named_move_in_flight_ = false;
-  if (!path_.EndTake(take)) {
+  if (!EndTake(take)) {
     return; // another take owns the flight
   }
   if (!mig) {
     // keep_prefer_local: SoftMigrate chose to stay on our own hop — the guest cannot reach it.
     if (mig.error().message != "keep_prefer_local") {
       log().warning << "Hop hint re-pick failed: " << mig.error().message;
+      ++missed_moves_[detail.identity];
+      planning_.NoteMissedByUs(call_id, prefer);
     }
     RefuseGuestNoSharedHop(call_id, detail.identity, detail.report_id);
     return;
@@ -1704,12 +1727,10 @@ void CallHopPath::FinishHopHintRepick(const CallSfuAttachFailedDetail& detail, c
     const int missed = ++missed_moves_[detail.identity];
     log().info << "Hop hint missed prefer=" << pp::logging::LogId(prefer)
                << " guest=" << pp::logging::LogId(detail.identity) << " missed=" << missed;
-    waiting_reports_.try_emplace(detail.identity, detail);
+    waiting_reports_.try_emplace(detail.identity, detail); // a later report of theirs stands
+    AnswerWaitingReportsNext();
   }
   FlushNextTake();
-  if (!path_.InFlight()) {
-    AnswerWaitingReports();
-  }
 }
 
 void CallHopPath::OnInboundHopRefuse(const CallHopRefuseDetail& detail) {
@@ -2453,7 +2474,7 @@ void CallHopPath::RepickAfterRelayLost(const std::string& call_id) {
 
 void CallHopPath::FinishRelayLostRepick(const std::string& call_id, const LiveRelayPath::Take& take,
                                         const Roe<void>& mig) {
-  if (!path_.EndTake(take)) {
+  if (!EndTake(take)) {
     return; // superseded, or stopped
   }
   if (!mig) {

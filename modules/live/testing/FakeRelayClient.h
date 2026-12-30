@@ -29,6 +29,7 @@ public:
                                                           int /*timeout_ms*/) override {
     ++quote_calls;
     last_quote_hop = hop_peer_key;
+    ++quotes_by_hop[hop_peer_key];
     last_quote_session = request.session_id;
     last_quote = request;
     if (!quote_ok || refusing_hops.contains(hop_peer_key)) {
@@ -140,6 +141,7 @@ public:
   int detach_calls = 0;
   int reader_starts = 0;
   std::string last_quote_hop;
+  std::map<std::string, int> quotes_by_hop;
   std::string last_quote_session;
   mesh::MediaRelayQuoteRequest last_quote;
   std::string last_attach_hop;

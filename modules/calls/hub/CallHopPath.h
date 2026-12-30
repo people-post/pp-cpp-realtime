@@ -275,6 +275,10 @@ private:
   void FanOutSfuAttachForHop(const std::string& call_id, const std::string& hop_peer_id);
   /** What the owner does about a joiner's report (`waited`: it waited for a move of ours; the group may be elsewhere). */
   void AnswerAttachFailure(const CallSfuAttachFailedDetail& detail, bool waited);
+  /** `take` finished, or is stale (LiveRelayPath::EndTake). Either way the reports that waited are looked at next. */
+  bool EndTake(const LiveRelayPath::Take& take);
+  /** The waiting reports are answered as the next event, unless a take runs then (its end looks again). */
+  void AnswerWaitingReportsNext();
   /** Reports that waited for a move of ours are answered from where the group is now. */
   void AnswerWaitingReports();
   /** The relays a report names that the group may move to (V050), or is on. */
@@ -528,8 +532,8 @@ private:
   std::map<std::string, CallSfuAttachFailedDetail> waiting_reports_;
   /** Guest → how many moves to a relay it named missed that relay (this call). */
   std::map<std::string, int> missed_moves_;
-  /** A move to a relay that a guest named runs now. */
-  bool named_move_in_flight_ = false;
+  /** The take of the last move to a relay that a guest named. */
+  uint64_t named_move_gen_ = 0;
   /** V050: a joined remote this device invited whose CallAccept has not arrived yet. */
   bool AwaitsOwnInviteeAccept(const std::string& call_id, const std::string& local_identity) const;
   /** The group forms on its planned hop from the CallAccept of someone this device, the owner, invited: not here yet. */
