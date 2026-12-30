@@ -214,7 +214,7 @@ Without a standby, primary-path loss goes to k4 re-anchor (`Reconnecting…`, re
 ## K017 — Every reconnect races the relay beside the direct dial
 
 **Date:** 2026-12-29  
-**Status:** Proposed (normative once accepted: [CALLS.md § Call media paths](../../docs/architecture/CALLS.md#call-media-paths-11--call-path-resilience))  
+**Status:** Accepted (Hongwei, 2026-12-30; normative: [CALLS.md § Call media paths](../../docs/architecture/CALLS.md#call-media-paths-11--call-path-resilience))  
 **Decision:**
 - **A re-anchor asks for the circuit together with its direct dial, for every pair** (`MeshReachRequest`, `LivePairReachCase::Reanchor`). K015 did so for a pair with a Mobile end alone. The first connect stays as K015 has it: a pair without one dials first.
 - **The first link up carries the call.** A direct link that lands later takes the call over: the dial that is still out, then K016's punches.
