@@ -159,17 +159,19 @@ public:
   void OnMediaStopped(const std::string& call_id);
 
   /**
-   * `identity` shares no relay with the call: told so (CallHopRefuse), and out here. `user`: calls' own sentence for the reason (shown as is), empty when `reason` is raw text.
+   * `identity` cannot be on the call's relay: told so and why (CallHopRefuse), and out here. `user`: calls' own
+   * sentence for the reason (shown as is), empty when `reason` is raw text.
    */
   void EjectParticipantAfterMigrateFailure(const std::string& call_id, const std::string& identity,
-                                           const std::string& reason, const std::string& user);
+                                           const std::string& reason, const std::string& user,
+                                           LiveSeatRefusal why = LiveSeatRefusal::NoSharedRelay);
 
   /** SoftMigrate with quote / attach as completions (no thread parks on them). */
   void MaybeSoftMigrateToSfuAsync(const std::string& call_id, SoftMigrateTrigger trigger,
                                   const std::string& prefer_hop_peer_id, uint64_t expected_gen,
                                   std::function<void(Roe<void>)> on_done);
   void AttachLocalToSfuAsync(const std::string& call_id, const CallSfuAttachDetail& attach,
-                             std::function<void(Roe<void>)> on_done);
+                             std::function<void(Roe<void>)> on_done, std::chrono::milliseconds within = {});
 
   /**
    * After local AcceptInvite: attach via hint, soft-migrate, or clear wait for 1:1.
@@ -256,7 +258,10 @@ private:
                                         const std::string& error);
   /** `in_reply_to`: the guest's report this answers (empty: a refusal at join). */
   void RefuseGuestNoSharedHop(const std::string& call_id, const std::string& guest_identity,
-                              const std::string& in_reply_to = {});
+                              const std::string& in_reply_to = {},
+                              LiveSeatRefusal why = LiveSeatRefusal::NoSharedRelay);
+  /** Why a guest that failed on `hop` is refused: a node of our person's is a reason of its own (V071 § 3). */
+  LiveSeatRefusal RefusalAfter(const std::string& hop) const;
   /**
    * A new attach of ours begins (or we are seated): an open failure report is moved past (its answer, if it comes, is
    * stale), and a failure of the new attempt is reported again, even on the same hop.

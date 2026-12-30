@@ -128,6 +128,7 @@ struct RefuseGuest {
   std::string guest_identity;
   /** The guest's report (CallSfuAttachFailed's `report_id`) the refusal answers; empty for a refusal at join. */
   std::string in_reply_to;
+  LiveSeatRefusal why = LiveSeatRefusal::NoSharedRelay;
 };
 /** A stored step's turn (a hop flow finished: its finish step runs as the next event). */
 struct Continue {

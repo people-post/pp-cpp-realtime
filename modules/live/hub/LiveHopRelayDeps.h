@@ -3,6 +3,7 @@
 #include "mesh/reach/MeshReachPorts.h"
 #include "mesh/reach/relays/MeshNodeReputation.h"
 #include "live/types/ILiveTransport.h"
+#include "live/LiveOwnNode.h"
 #include "mesh/host/MeshBootstrap.h"
 #include "mesh/l4/media_relay/client/IMediaRelayClient.h"
 #include "live/transport/MediaRelayAttach.h"
@@ -46,6 +47,11 @@ struct LiveHopRelayDeps {
    * Null = none.
    */
   std::function<std::vector<std::string>()> own_relays;
+  /**
+   * The nodes the person owns or is registered at, as the app's records say now (V071). A session's owner may pick one;
+   * for everyone else the list only says at which address to dial such a relay (V035). Null = none.
+   */
+  std::function<std::vector<LiveOwnNode>()> own_nodes;
   bool prefer_contacts = true;
   /** Privacy: only org seeds and Friendly contacts' nodes carry call media. */
   bool trusted_relays_only = false;

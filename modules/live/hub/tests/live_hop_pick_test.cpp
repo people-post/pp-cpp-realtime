@@ -20,10 +20,15 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
+#include <functional>
+#include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include "live/types/Names.h"
 
@@ -179,7 +184,8 @@ struct Rig {
   Dial dial;
   Reach reach{dial};
   LiveHopRelayDeps deps;
-  LiveHopPick pick{deps, ranking, path};
+  LiveHopQuestions questions;
+  LiveHopPick pick{deps, ranking, questions, path};
 
   std::vector<LiveHopPickEvent> events;
   std::set<std::string> failing;
@@ -559,6 +565,685 @@ TEST(LiveHopRankingTest, AGuestDialsAPrivateRelayWhereItWasSetHereAndNowhereElse
   rig.deps.own_relays = [&] { return std::vector<std::string>{set}; };
   rig.deps.local_advertise_multiaddrs.push_back("/ip4/203.0.113.9/udp/4001/adp/2/p2p/" + kPeers[1]);
   EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], named), std::nullopt) << "a device out on the internet dials no LAN";
+}
+
+/** The contacts by account; the rest of the book is empty. */
+class Accounts final : public IContactBook {
+public:
+  Roe<std::vector<Contact>> List() const override { return std::vector<Contact>{}; }
+  Roe<std::optional<Contact>> FindByIdentity(const std::string& identity,
+                                             std::optional<core::ContactIdKind> /*kind*/) const override {
+    const auto it = trust.find(identity);
+    if (it == trust.end()) {
+      return std::optional<Contact>{};
+    }
+    Contact contact;
+    contact.trust = it->second;
+    return std::optional<Contact>{contact};
+  }
+  Roe<Contact> Upsert(const Contact& /*contact*/) override { return Error("read only"); }
+
+  std::map<std::string, TrustLevel> trust;
+};
+
+/** V071: a device at 10.1.0.3 whose person has nodes; two seeds beside them. */
+struct OwnNodesRig {
+  OwnNodesRig() {
+    rig.ranking.SetMediaRelayDeps(nullptr);
+    ranking.SetMediaRelayDeps(&rig.deps);
+    rig.deps.local_advertise_multiaddrs = {"/ip4/10.1.0.3/udp/4001/adp/2/p2p/12D3KooWSelf"};
+    rig.deps.own_nodes = [this] { return nodes; };
+    rig.deps.peer_lan_confirmed = [this](const std::string& peer) { return on_lan.contains(peer); };
+    rig.deps.reach_held_down = [this](const std::string& peer) { return held_down.contains(peer); };
+    rig.deps.resolve_remote_listen_by_peer = [this] { return remotes; };
+    rig.dial.no_address = {"own1", "own2", "own3", "own4", "own5"};
+  }
+
+  static LiveOwnNode Node(const std::string& peer, const std::vector<std::string>& hosts, const bool owned = true) {
+    LiveOwnNode node;
+    node.peer_id = peer;
+    node.owned = owned;
+    for (const std::string& host : hosts) {
+      node.multiaddrs.push_back("/ip4/" + host + "/udp/4001/adp/2/p2p/" + peer);
+    }
+    return node;
+  }
+
+  std::vector<std::string> Order(const LiveHopScope scope, const bool lan_confirmed,
+                                 const std::vector<std::string>& peers = {"account:B"}) const {
+    std::vector<std::string> out;
+    for (const mesh::MeshHopCandidate& hop : ranking.RankedFor(scope, false, "", lan_confirmed, peers)) {
+      out.push_back(hop.peer_id);
+    }
+    return out;
+  }
+
+  Rig rig{{kPeers[0], kPeers[1]}};
+  Accounts accounts;
+  LiveHopRanking ranking{accounts};
+  std::vector<LiveOwnNode> nodes;
+  std::set<std::string> on_lan;
+  std::set<std::string> held_down;
+  std::unordered_map<std::string, std::vector<std::string>> remotes;
+};
+
+TEST(OwnNodesTest, FirstOnOneConfirmedNetworkElseAfterTheDurableRelays) {
+  OwnNodesRig own;
+  own.nodes = {OwnNodesRig::Node("own1", {"203.0.113.40"})};
+  const std::vector<std::string> after = {kPeers[0], kPeers[1], "own1"};
+  const std::vector<std::string> before = {"own1", kPeers[0], kPeers[1]};
+  EXPECT_EQ(own.Order(LiveHopScope::Link, true), before);
+  EXPECT_EQ(own.Order(LiveHopScope::Link, false), after) << "one network by its numbers only";
+  EXPECT_EQ(own.Order(LiveHopScope::Site, true), after);
+  EXPECT_EQ(own.Order(LiveHopScope::Wide, true), after);
+
+  own.held_down = {"own1"};
+  EXPECT_EQ(own.Order(LiveHopScope::Link, true), after) << "held down: last, whichever kind it is";
+  own.held_down = {kPeers[0], kPeers[1]};
+  own.rig.deps.list_media_relay_peers = [] { return std::vector<std::string>{kPeers[0], kPeers[1]}; };
+  EXPECT_EQ(own.Order(LiveHopScope::Wide, false), before);
+}
+
+TEST(OwnNodesTest, OnlyTheOwnersOrderHasThem) {
+  OwnNodesRig own;
+  own.nodes = {OwnNodesRig::Node("own1", {"203.0.113.40"})};
+  own.rig.deps.effective_seeds = nullptr;
+  EXPECT_TRUE(own.ranking.Ranked().empty()) << "an invitee asks and names none of its own nodes";
+  EXPECT_TRUE(own.ranking.DialableHopIds().empty());
+  EXPECT_EQ(own.Order(LiveHopScope::Wide, false), std::vector<std::string>{"own1"});
+  EXPECT_TRUE(own.ranking.IsOwnNode("own1"));
+  EXPECT_FALSE(own.ranking.IsOwnNode(kPeers[0]));
+  EXPECT_FALSE(own.ranking.IsOwnNode(""));
+  own.rig.deps.own_nodes = nullptr;
+  EXPECT_FALSE(own.ranking.IsOwnNode("own1"));
+  EXPECT_TRUE(own.Order(LiveHopScope::Wide, false).empty());
+}
+
+TEST(OwnNodesTest, AtMostFourTheOwnedOnesFirstEachOnce) {
+  OwnNodesRig own;
+  own.rig.deps.effective_seeds = nullptr;
+  own.nodes = {OwnNodesRig::Node("own1", {"203.0.113.41"}, false),
+               OwnNodesRig::Node("own2", {"203.0.113.42"}, false),
+               OwnNodesRig::Node("own3", {"203.0.113.43"}),
+               OwnNodesRig::Node("own3", {"203.0.113.44"}),
+               OwnNodesRig::Node("", {"203.0.113.45"}),
+               OwnNodesRig::Node("own4", {"203.0.113.46"}),
+               OwnNodesRig::Node("own5", {"203.0.113.47"}, false)};
+  EXPECT_EQ(own.Order(LiveHopScope::Wide, false), (std::vector<std::string>{"own3", "own4", "own1", "own2"}));
+  own.nodes.erase(own.nodes.begin()); // its registration ended: out at the next read
+  EXPECT_EQ(own.Order(LiveHopScope::Wide, false), (std::vector<std::string>{"own3", "own4", "own2", "own5"}));
+}
+
+TEST(OwnNodesTest, UnderTrustedRelaysOnlyANodeCountsByItsProvedOwner) {
+  OwnNodesRig own;
+  own.rig.deps.effective_seeds = nullptr;
+  own.rig.deps.trusted_relays_only = true;
+  own.accounts.trust = {{"account:friend", TrustLevel::Friendly}, {"account:known", TrustLevel::Unknown}};
+  LiveOwnNode friends = OwnNodesRig::Node("own2", {"203.0.113.42"}, false);
+  friends.owner_account = "account:friend";
+  LiveOwnNode known = OwnNodesRig::Node("own3", {"203.0.113.43"}, false);
+  known.owner_account = "account:known";
+  LiveOwnNode stranger = OwnNodesRig::Node("own4", {"203.0.113.44"}, false);
+  stranger.owner_account = "account:nobody";
+  const LiveOwnNode unproved = OwnNodesRig::Node("own5", {"203.0.113.45"}, false);
+  own.nodes = {unproved, stranger, known, friends, OwnNodesRig::Node("own1", {"203.0.113.41"})};
+  EXPECT_EQ(own.Order(LiveHopScope::Wide, false), (std::vector<std::string>{"own1", "own2"}));
+  own.rig.deps.trusted_relays_only = false;
+  EXPECT_EQ(own.Order(LiveHopScope::Wide, false).size(), 4u) << "any of them otherwise, four at most";
+}
+
+TEST(OwnNodesTest, PrivateAddressesAloneServeTheNetworkTheyAreOn) {
+  OwnNodesRig own;
+  own.rig.deps.effective_seeds = nullptr;
+  own.nodes = {OwnNodesRig::Node("own1", {"10.1.0.10"})};
+  const std::vector<std::string> in = {"own1"};
+  EXPECT_TRUE(own.Order(LiveHopScope::Wide, false).empty()) << "no link to it there";
+  own.on_lan = {"own1"};
+  EXPECT_EQ(own.Order(LiveHopScope::Wide, false), in) << "the other's address is unknown: not another network";
+  EXPECT_EQ(own.ranking.HopMultiaddr("own1"), own.nodes[0].multiaddrs[0]);
+  own.remotes["account:B"] = {"/ip4/10.1.0.44/udp/4001/adp/2/p2p/b"};
+  EXPECT_EQ(own.Order(LiveHopScope::Link, true), in);
+  own.remotes["account:B"] = {"/ip4/192.168.7.4/udp/4001/adp/2/p2p/b"};
+  EXPECT_TRUE(own.Order(LiveHopScope::Site, false).empty()) << "someone is elsewhere";
+  EXPECT_EQ(own.Order(LiveHopScope::Wide, false, {"account:C"}), in) << "who is not in the call counts for nothing";
+  own.nodes = {OwnNodesRig::Node("own1", {"10.1.0.10", "203.0.113.40"})};
+  EXPECT_EQ(own.Order(LiveHopScope::Site, false), in) << "it has a public address too";
+  EXPECT_EQ(own.ranking.HopMultiaddr("own1"), own.nodes[0].multiaddrs[1]);
+}
+
+TEST(OwnNodesTest, ANodeThatIsADurableRelayTooKeepsTheBetterPlace) {
+  OwnNodesRig own;
+  own.nodes = {OwnNodesRig::Node(kPeers[1], {"203.0.113.40"}), OwnNodesRig::Node("own1", {"203.0.113.41"})};
+  EXPECT_EQ(own.Order(LiveHopScope::Wide, false), (std::vector<std::string>{kPeers[0], kPeers[1], "own1"}));
+  EXPECT_EQ(own.Order(LiveHopScope::Link, true), (std::vector<std::string>{kPeers[1], "own1", kPeers[0]}));
+}
+
+TEST(OwnNodesTest, ANodeWhoseLoadRefusesNewCallsIsOut) {
+  OwnNodesRig own;
+  own.rig.deps.effective_seeds = nullptr;
+  own.nodes = {OwnNodesRig::Node("own1", {"203.0.113.40"})};
+  for (const auto load : {mesh::ServiceLoad::Full, mesh::ServiceLoad::Draining}) {
+    own.rig.deps.hop_load = [load](const std::string&) { return load; };
+    EXPECT_TRUE(own.Order(LiveHopScope::Wide, false).empty());
+  }
+  for (const auto load : {mesh::ServiceLoad::Unknown, mesh::ServiceLoad::Open, mesh::ServiceLoad::Busy}) {
+    own.rig.deps.hop_load = [load](const std::string&) { return load; };
+    EXPECT_EQ(own.Order(LiveHopScope::Wide, false).size(), 1u);
+  }
+}
+
+// V071 § 3: a guest that has the node in its own list dials it at its own record's address, not the notice's.
+TEST(OwnNodesTest, AGuestDialsItsOwnRecordsAddress) {
+  OwnNodesRig own;
+  own.nodes = {OwnNodesRig::Node("own1", {"203.0.113.40", "10.1.0.10"}, false)};
+  const std::string named = "/ip4/10.1.0.77/udp/4001/adp/2/p2p/own1";
+  using Ma = std::optional<std::string>;
+  EXPECT_EQ(own.ranking.GuestHopMa("own1", named), Ma(own.nodes[0].multiaddrs[1]));
+  EXPECT_EQ(own.ranking.GuestHopMa("own2", "/ip4/10.1.0.77/udp/4001/adp/2/p2p/own2"), std::nullopt);
+  own.nodes = {OwnNodesRig::Node("own1", {"192.168.7.10"}, false)};
+  EXPECT_EQ(own.ranking.GuestHopMa("own1", named), std::nullopt) << "not in our subnet";
+  own.nodes.clear();
+  EXPECT_EQ(own.ranking.GuestHopMa("own1", named), std::nullopt) << "the registration ended";
+}
+
+/**
+ * V071 § 4: the group's owner from the ring on. The person has nodes; the relays answer a quote when the test says; the
+ * attach of each takes the time the test gives it. The clock is the test's.
+ */
+struct RingRig : OwnNodesRig {
+  RingRig() {
+    rig.deps.relay = &relay;
+    rig.deps.circuit_reach = nullptr;
+    relay.hold_quotes = true;
+    for (const std::string& peer : {kPeers[0], kPeers[1], kPeers[2]}) {
+      rig.dial.dialable.insert(peer);
+    }
+    for (const char* peer : {"own1", "own2", "own3", "own4", "own5"}) {
+      rig.dial.dialable.insert(peer);
+    }
+    planning.SetMediaRelayDeps(&rig.deps);
+    planning.SetOutbox(OutboxTo<LiveHopPlanningEvent>([this](LiveHopPlanningEvent& event) { planning.Handle(event); }));
+    pick.SetOutbox(OutboxTo<LiveHopPickEvent>([this](LiveHopPickEvent& event) { pick.Handle(event); }));
+  }
+
+  template <typename Event>
+  OwnerOutbox<Event> OutboxTo(std::function<void(Event&)> handle) {
+    typename OwnerOutbox<Event>::Sink sink;
+    const auto later = [this, handle](const std::chrono::milliseconds delay, Event event) -> OwnerExecutor::TimerId {
+      due.emplace(now_ms + delay.count(), [handle, event = std::move(event)]() mutable { handle(event); });
+      return 1;
+    };
+    sink.emit = [later](Event event) { (void)later({}, std::move(event)); };
+    sink.after = later;
+    return OwnerOutbox<Event>(std::move(sink));
+  }
+
+  /** The time goes on by `ms`, with all that falls due. */
+  void Run(const int64_t ms = 0) {
+    const int64_t until = now_ms + ms;
+    while (!due.empty() && due.begin()->first <= until) {
+      now_ms = due.begin()->first;
+      auto step = due.extract(due.begin());
+      step.mapped()();
+    }
+    now_ms = until;
+  }
+
+  void Ring() {
+    plan = planning.Plan(invitees, "account:A");
+    ASSERT_TRUE(plan);
+    planning.AskWhileRinging("call:1", invitees, "account:A");
+    Run();
+  }
+  void Answer(const std::string& hop, const bool ok = true) {
+    ok ? (void)relay.refusing_hops.erase(hop) : (void)relay.refusing_hops.insert(hop);
+    EXPECT_TRUE(relay.AnswerQuote(hop)) << hop << " was not asked";
+    Run();
+  }
+  std::vector<std::string> Asked() const {
+    std::vector<std::string> out;
+    for (const auto& [hop, answer] : relay.held_quotes) {
+      out.push_back(hop);
+    }
+    return out;
+  }
+
+  void Pick() {
+    LiveHopAsk ask;
+    ask.session_id = "call:1";
+    ask.peer_identities = invitees;
+    ask.planned_hop = plan;
+    ask.expected_gen = gen;
+    LiveHopPick::Hooks hooks;
+    hooks.attach = [this](const LiveHopTry& hop, std::function<void(Roe<void>)> done) {
+      tries.push_back(hop);
+      tried_at.push_back(now_ms);
+      const bool fails = failing.contains(hop.peer_id);
+      due.emplace(now_ms + attach_ms, [fails, done = std::move(done)]() {
+        done(fails ? Roe<void>(Error("attach refused")) : Roe<void>());
+      });
+    };
+    pick.Walk(ask, std::move(hooks), [this](LiveHopPick::Result r) { result = std::move(r); });
+    Run();
+  }
+  std::vector<std::string> Tried() const {
+    std::vector<std::string> out;
+    for (const LiveHopTry& hop : tries) {
+      out.push_back(hop.peer_id);
+    }
+    return out;
+  }
+
+  std::vector<std::string> invitees = {"account:B", "account:C"};
+  live_testing::FakeMediaRelayClient relay;
+  std::optional<LivePlannedHop> plan;
+  LiveHopPlanning planning{[this](const LiveSessionId&) { return plan; }, ranking};
+  LiveHopPick pick{rig.deps, ranking, planning.Questions(), rig.path};
+  std::multimap<int64_t, std::function<void()>> due;
+  int64_t now_ms = 0;
+  uint64_t gen = 0;
+  int64_t attach_ms = 0;
+  std::set<std::string> failing;
+  std::vector<LiveHopTry> tries;
+  std::vector<int64_t> tried_at;
+  std::optional<LiveHopPick::Result> result;
+};
+
+using Names = std::vector<std::string>;
+
+/** Four nodes in public reach; own4 and own5 are registered, own5 is one too many. */
+std::vector<LiveOwnNode> FiveNodes() {
+  return {OwnNodesRig::Node("own5", {"203.0.113.45"}, false), OwnNodesRig::Node("own1", {"203.0.113.41"}),
+          OwnNodesRig::Node("own2", {"203.0.113.42"}), OwnNodesRig::Node("own3", {"203.0.113.43"}),
+          OwnNodesRig::Node("own4", {"203.0.113.44"})};
+}
+
+TEST(AskWhileRingingTest, ThePlannedOneTheNextTwoAndFourOfTheirOwnAtOnceForAQuoteOnly) {
+  RingRig ring;
+  std::vector<std::string> seeds = kPeers;
+  seeds.push_back("12D3KooWAkMs8sVwGMMFhkRkyFqmXcYnDGJ8mvc1GUoD7hG8TmPc");
+  ring.rig.deps.effective_seeds = [&] {
+    std::vector<mesh::MeshSeed> out;
+    for (const std::string& peer : seeds) {
+      out.push_back({peer, SeedAddr(peer), mesh::MeshSeedOrigin::Configured, true});
+    }
+    return out;
+  };
+  ring.nodes = FiveNodes();
+  const Names order = ring.Order(LiveHopScope::Wide, false, ring.invitees);
+  ASSERT_EQ(order.size(), 8u) << "four seeds, four of the five nodes";
+  ring.Ring();
+  EXPECT_EQ(ring.plan->peer_id, order[0]);
+  Names expected = {order[0], order[1], order[2], "own1", "own2", "own3", "own4"};
+  std::sort(expected.begin(), expected.end());
+  EXPECT_EQ(ring.Asked(), expected);
+  ring.Answer("own1");
+  EXPECT_EQ(ring.relay.last_quote_session, "call:1");
+  EXPECT_EQ(ring.relay.attach_calls, 0) << "no seat is taken";
+}
+
+TEST(AskWhileRingingTest, NobodyIsAskedForAPairAndNoRelayThatIsNotTrusted) {
+  RingRig ring;
+  ring.planning.AskWhileRinging("call:1", {"account:B"}, "account:A"); // no plan: a pair
+  EXPECT_TRUE(ring.Asked().empty());
+
+  ring.rig.deps.trusted_relays_only = true;
+  ring.rig.deps.effective_seeds = [] {
+    return std::vector<mesh::MeshSeed>{{kPeers[0], SeedAddr(kPeers[0]), mesh::MeshSeedOrigin::Configured, false},
+                                       {kPeers[1], SeedAddr(kPeers[1]), mesh::MeshSeedOrigin::Configured, true}};
+  };
+  ring.accounts.trust = {{"account:friend", TrustLevel::Friendly}};
+  LiveOwnNode friends = OwnNodesRig::Node("own2", {"203.0.113.42"}, false);
+  friends.owner_account = "account:friend";
+  ring.nodes = {OwnNodesRig::Node("own1", {"203.0.113.41"}), friends,
+                OwnNodesRig::Node("own3", {"203.0.113.43"}, false)};
+  ring.Ring();
+  Names expected = {kPeers[1], "own1", "own2"};
+  std::sort(expected.begin(), expected.end());
+  EXPECT_EQ(ring.Asked(), expected);
+}
+
+TEST(AskWhileRingingTest, ThisDevicesOwnHostingIsNotAsked) {
+  RingRig ring;
+  ring.rig.deps.prefer_local_as_hop = true;
+  ring.rig.deps.serves_media_relay = [] { return true; };
+  ring.rig.deps.local_advertise_multiaddrs = {"/ip4/10.1.0.3/udp/4001/adp/2/p2p/" + ring.relay.local_peer_id};
+  ring.remotes = {{"account:B", {"/ip4/10.1.0.4/udp/4001/adp/2/p2p/b"}},
+                  {"account:C", {"/ip4/10.1.0.5/udp/4001/adp/2/p2p/c"}}};
+  ring.on_lan = {"account:B", "account:C"};
+  ring.nodes = {OwnNodesRig::Node("own1", {"203.0.113.41"})};
+  ring.Ring();
+  ASSERT_EQ(ring.plan->peer_id, ring.relay.local_peer_id) << "one network: its own hosting first";
+  Names expected = {kPeers[0], kPeers[1], "own1"};
+  std::sort(expected.begin(), expected.end());
+  EXPECT_EQ(ring.Asked(), expected);
+  ring.Pick();
+  EXPECT_EQ(ring.Tried(), Names{ring.relay.local_peer_id}) << "and it waits for nobody's answer";
+}
+
+// A question of the owner's that failed, before the join or during the walk: that relay is tried after all the rest.
+TEST(OwnersQuestionTest, ARelayWhoseQuestionFailedIsTriedLast) {
+  RingRig ring;
+  ring.nodes = {OwnNodesRig::Node("own1", {"203.0.113.41"})};
+  ring.Ring();
+  const std::string planned = ring.plan->peer_id;
+  const std::string second = planned == kPeers[0] ? kPeers[1] : kPeers[0];
+  ring.Answer(planned, false);
+  ring.Answer(second);
+  ring.Answer("own1");
+  ring.failing = {planned, second, "own1"};
+  ring.Pick();
+  EXPECT_EQ(ring.Tried(), (Names{second, "own1", planned})) << "the planned one too, and it is not left out";
+  ASSERT_TRUE(ring.result);
+  EXPECT_FALSE(ring.result->picked);
+  EXPECT_EQ(ring.result->failures.size(), 3u);
+
+  RingRig during;
+  during.nodes = ring.nodes;
+  during.Ring();
+  during.Pick(); // the third answered at once: the planned one's question is open
+  EXPECT_TRUE(during.tries.empty()) << "it gets the rest of its time";
+  during.Run(1'000);
+  during.Answer(planned, false);
+  EXPECT_TRUE(during.tries.empty()) << "then the next one's turn, open too";
+  during.Answer(second);
+  EXPECT_EQ(during.Tried(), Names{second});
+  EXPECT_EQ(during.tried_at, std::vector<int64_t>{1'000});
+}
+
+TEST(OwnersQuestionTest, AnOpenQuestionEndsFiveSecondsAfterTheRingBegan) {
+  RingRig ring;
+  ring.nodes = FiveNodes();
+  ring.Ring();
+  ring.Run(2'000);
+  ring.Pick();
+  ring.Run(2'999);
+  EXPECT_TRUE(ring.tries.empty());
+  const std::string planned = ring.plan->peer_id;
+  ring.failing = {kPeers[0], kPeers[1], "own1", "own2", "own3", "own4"};
+  ring.Run(1); // nobody answered: each is tried, in the order it had
+  ASSERT_EQ(ring.tries.size(), 6u);
+  EXPECT_EQ(ring.tries[0].peer_id, planned);
+  EXPECT_EQ(ring.tried_at.front(), 5'000);
+  EXPECT_TRUE(ring.result);
+}
+
+// Four of the person's nodes that never answer: the pick is past them when the ring is five seconds old.
+TEST(OwnNodesTurnTest, SilentNodesHoldThePickUntilTheirTimeIsOverAndNoLonger) {
+  for (const int64_t rang_ms : {0, 6'000}) {
+    RingRig ring;
+    ring.rig.deps.effective_seeds = nullptr;
+    ring.rig.deps.list_media_relay_peers = [] { return Names{kPeers[2]}; }; // a contact's device, after them
+    ring.nodes = FiveNodes();
+    ring.Ring();
+    ring.Answer(kPeers[2]);
+    ring.Run(rang_ms);
+    ring.Pick();
+    ring.Run(5'000);
+    ASSERT_FALSE(ring.tries.empty());
+    EXPECT_EQ(ring.tries[0].peer_id, kPeers[2]);
+    EXPECT_EQ(ring.tried_at[0], std::max<int64_t>(rang_ms, 5'000));
+  }
+}
+
+TEST(OwnNodesTurnTest, TheFirstInOrderThatAnswersWellKeepsItsTurn) {
+  RingRig ring;
+  ring.rig.deps.effective_seeds = nullptr;
+  ring.nodes = FiveNodes();
+  ring.Ring();
+  ring.Pick();
+  ring.Run(300);
+  ring.Answer("own2"); // nearer, and second in the order
+  EXPECT_TRUE(ring.tries.empty());
+  ring.Run(1'600);
+  ring.Answer("own1");
+  ASSERT_EQ(ring.Tried(), Names{"own1"});
+  EXPECT_EQ(ring.tried_at[0], 1'900);
+  ASSERT_TRUE(ring.result && ring.result->picked);
+
+  RingRig refused;
+  refused.rig.deps.effective_seeds = nullptr;
+  refused.nodes = FiveNodes();
+  refused.Ring();
+  refused.Pick();
+  refused.Answer("own2");
+  refused.Answer("own1", false); // its list of members lags, or it is full
+  EXPECT_EQ(refused.Tried(), Names{"own2"}) << "passed over at once";
+}
+
+TEST(OwnNodesTurnTest, OneAttachIsTheirTurnAndItEndsWithinThirteenSeconds) {
+  RingRig ring;
+  ring.rig.deps.effective_seeds = nullptr;
+  ring.rig.deps.list_media_relay_peers = [] { return Names{kPeers[2]}; };
+  ring.nodes = FiveNodes();
+  ring.Ring();
+  ring.Answer(kPeers[2]);
+  ring.Pick();
+  ring.Answer("own2");
+  ring.attach_ms = 8'000;
+  ring.failing = {"own2"};
+  ring.Run(5'000); // own1 said nothing in its time
+  ASSERT_EQ(ring.Tried(), Names{"own2"});
+  EXPECT_EQ(ring.tries[0].within, std::chrono::milliseconds(8'000)) << "its quote and its attach together";
+  ring.Run(8'000);
+  EXPECT_EQ(ring.Tried(), (Names{"own2", kPeers[2]}));
+  EXPECT_EQ(ring.tried_at[1], 13'000);
+  EXPECT_EQ(ring.tries[1].within.count(), 0) << "the usual times";
+
+  RingRig all;
+  all.nodes = FiveNodes();
+  all.Ring();
+  for (const std::string& hop : all.Asked()) {
+    all.Answer(hop, hop != "own3");
+  }
+  all.failing = {kPeers[0], kPeers[1], "own1", "own2", "own3", "own4"};
+  all.Pick();
+  const std::string planned = all.plan->peer_id;
+  const std::string second = planned == kPeers[0] ? kPeers[1] : kPeers[0];
+  EXPECT_EQ(all.Tried(), (Names{planned, second, "own1", "own2", "own4", "own3"}))
+      << "the ones not tried in their turn come after the rest, and who refused comes last";
+  ASSERT_EQ(all.tries.size(), 6u);
+  EXPECT_GT(all.tries[2].within.count(), 0);
+  EXPECT_EQ(all.tries[3].within.count(), 0) << "their turn is over: the usual times, and a way to it if it has none";
+}
+
+TEST(OwnNodesTurnTest, OnesNotAskedWhileItRangAreAskedTogetherAtTheirTurn) {
+  RingRig ring;
+  ring.nodes = FiveNodes();
+  ring.failing = {kPeers[0], kPeers[1]};
+  ring.Pick(); // the owner now is not who placed the call
+  EXPECT_EQ(ring.Tried().size(), 2u) << "a relay not asked is tried as ever";
+  EXPECT_EQ(ring.Asked(), (Names{"own1", "own2", "own3", "own4"}));
+  ring.Run(4'999);
+  EXPECT_EQ(ring.tries.size(), 2u);
+  ring.failing.insert("own1");
+  ring.Run(1);
+  ASSERT_TRUE(ring.result && ring.result->picked) << "all four are silent: each is tried after the rest";
+  EXPECT_EQ(ring.tries.size(), 4u);
+  EXPECT_EQ(ring.result->picked->peer_id, "own2");
+
+  ring.tries.clear();
+  ring.relay.held_quotes.clear();
+  ring.Pick();
+  EXPECT_EQ(ring.Asked(), (Names{"own1", "own2", "own3", "own4"})) << "a later pick asks anew";
+}
+
+TEST(OwnNodesTurnTest, ANodeThatAsksWhatTheCallerDoesNotTakeOrLostItsLinkIsPassedOver) {
+  RingRig ring;
+  ring.rig.deps.effective_seeds = nullptr;
+  ring.nodes = FiveNodes();
+  ring.rig.policy.quote_gate = [](const LiveRelayQuote& quote) -> Roe<void> {
+    return quote.rate > 0 ? Roe<void>(Error("paid")) : Roe<void>();
+  };
+  ring.Ring();
+  ring.relay.quote_rate = std::numeric_limits<double>::max();
+  ring.Answer("own1");
+  ring.relay.quote_rate = 0;
+  ring.Answer("own2");
+  ring.Answer("own3");
+  ring.rig.dial.dialable.erase("own2");
+  ring.Pick();
+  EXPECT_EQ(ring.Tried(), Names{"own3"}) << "own1 asks for a price, own2's link has gone";
+  ASSERT_FALSE(ring.tries.empty());
+  EXPECT_GT(ring.tries[0].within.count(), 0) << "in their turn";
+}
+
+TEST(OwnNodesTurnTest, TheUploadANodeAllowsNeitherChoosesNorBarsIt) {
+  for (const int64_t up_bps : {int64_t{0}, std::numeric_limits<int64_t>::max()}) {
+    RingRig ring;
+    ring.rig.deps.effective_seeds = nullptr;
+    ring.nodes = FiveNodes();
+    ring.Ring();
+    ring.relay.quote_up_bps = up_bps;
+    ring.Answer("own1");
+    ring.relay.quote_up_bps = 64'000;
+    ring.Answer("own2");
+    ring.Pick();
+    EXPECT_EQ(ring.Tried(), Names{"own1"}) << up_bps;
+  }
+}
+
+TEST(OwnersQuestionTest, AWaitingWalkEndsWhenThePathMovedOnOrTheMediaStopped) {
+  RingRig ring;
+  ring.Ring();
+  ring.gen = ring.rig.path.ClaimFlight();
+  ring.Pick();
+  EXPECT_FALSE(ring.result);
+  (void)ring.rig.path.ClaimFlight();
+  ring.planning.Forget("call:1");
+  ring.Run();
+  ASSERT_TRUE(ring.result);
+  EXPECT_TRUE(ring.result->stale);
+  EXPECT_TRUE(ring.tries.empty());
+  EXPECT_TRUE(ring.relay.AnswerQuote(ring.plan->peer_id));
+  ring.Run();
+  EXPECT_EQ(ring.planning.Questions().Of("call:1", ring.plan->peer_id), LiveHopAnswer::NotAsked)
+      << "an answer to a call that ended is nobody's";
+}
+
+TEST(OwnersQuestionTest, AnAnswerAfterItsTimeDecidesNothing) {
+  RingRig ring;
+  ring.Ring();
+  const std::string planned = ring.plan->peer_id;
+  ring.Run(5'000);
+  EXPECT_EQ(ring.planning.Questions().Of("call:1", planned), LiveHopAnswer::Failed);
+  ring.Answer(planned);
+  EXPECT_EQ(ring.planning.Questions().Of("call:1", planned), LiveHopAnswer::Failed);
+}
+
+TEST(OwnersQuestionTest, WhatCannotBeAnsweredIsNotAskedAndNoPickWaitsForIt) {
+  RingRig ring;
+  ring.rig.deps.effective_seeds = nullptr;
+  ring.nodes = FiveNodes();
+  ring.planning.SetOutbox({}); // nobody hears the answers
+  ring.Ring();
+  EXPECT_TRUE(ring.Asked().empty());
+  ring.Pick();
+  EXPECT_EQ(ring.Tried(), Names{"own1"});
+}
+
+TEST(OwnersQuestionTest, TheCallsKeptAreBoundedTheOldestGoes) {
+  RingRig ring;
+  for (const char* call : {"call:9", "call:5", "call:7", "call:6"}) {
+    ring.planning.Questions().Ask(call, {{kPeers[0], ""}});
+  }
+  ring.planning.Questions().Ask("call:1", {{kPeers[0], ""}});
+  EXPECT_EQ(ring.planning.Questions().Of("call:9", kPeers[0]), LiveHopAnswer::NotAsked);
+  for (const char* call : {"call:5", "call:7", "call:6", "call:1"}) {
+    EXPECT_EQ(ring.planning.Questions().Of(call, kPeers[0]), LiveHopAnswer::Open) << call;
+  }
+}
+
+// V050 at the third join, with the owner's questions and nodes: its own failure refuses nobody, and one of its nodes
+// can be the group's relay when the planned one is out of someone's reach.
+TEST(OwnNodesJoinTest, TheOwnersNodesAreAmongTheAlternativesAndItsOwnFailureRefusesNobody) {
+  using Action = LiveHopPlanning::JoinOutcome::Action;
+  RingRig ring;
+  ring.nodes = FiveNodes();
+  ring.Ring();
+  const std::string planned = ring.plan->peer_id;
+  const std::string second = planned == kPeers[0] ? kPeers[1] : kPeers[0];
+  ring.Answer(planned, false);
+  auto outcome = ring.planning.ResolveAtJoin("call:1", "account:C", ring.invitees);
+  EXPECT_EQ(outcome.action, Action::Proceed);
+  EXPECT_FALSE(outcome.adjusted_plan) << "nobody else refused it: the pick tries it last";
+
+  ring.planning.Forget("call:1");
+  ring.Ring();
+  ring.Answer("own1", false);
+  LiveHopReport report;
+  report.planned_hop_ok = false;
+  report.unreachable_hops = {planned, second};
+  ring.planning.NoteAcceptReport("call:1", "account:C", report);
+  outcome = ring.planning.ResolveAtJoin("call:1", "account:C", ring.invitees);
+  EXPECT_EQ(outcome.action, Action::Proceed);
+  ASSERT_TRUE(outcome.adjusted_plan);
+  EXPECT_EQ(outcome.adjusted_plan->peer_id, "own2") << "own1 did not answer us: it is the last of them";
+}
+
+// V071 § 3: the call is planned on a node of the owner's that a guest cannot use.
+TEST(OwnNodesJoinTest, AGuestWhoCannotUseTheOwnersNodeMovesTheCallOnlyToAKnownRelay) {
+  using Action = LiveHopPlanning::JoinOutcome::Action;
+  const std::string device = kPeers[2]; // a contact's, which nobody has reached
+  RingRig ring;
+  ring.rig.deps.effective_seeds = nullptr;
+  ring.rig.deps.list_media_relay_peers = [device] { return Names{device}; };
+  ring.nodes = {OwnNodesRig::Node("own1", {"203.0.113.41"}), OwnNodesRig::Node("own2", {"203.0.113.42"})};
+  ring.Ring();
+  ASSERT_EQ(ring.plan->peer_id, "own1");
+  LiveHopReport cannot;
+  cannot.planned_hop_ok = false;
+  cannot.unreachable_hops = {"own1"};
+  LiveHopReport can;
+  can.planned_hop_ok = true;
+  can.reachable_hops = {"own1"};
+  ring.planning.NoteAcceptReport("call:1", "account:B", can);
+  ring.planning.NoteAcceptReport("call:1", "account:C", cannot);
+  auto outcome = ring.planning.ResolveAtJoin("call:1", "account:C", ring.invitees);
+  EXPECT_EQ(outcome.action, Action::RefuseJoiner) << "neither the other node nor a device nobody has reached";
+  EXPECT_TRUE(outcome.joiner_cannot_use_own_node);
+
+  ring.planning.NoteAcceptReport("call:1", "account:B", cannot);
+  ring.planning.NoteAcceptReport("call:1", "account:C", can);
+  outcome = ring.planning.ResolveAtJoin("call:1", "account:C", ring.invitees);
+  EXPECT_EQ(outcome.action, Action::RefuseJoiner);
+  EXPECT_FALSE(outcome.joiner_cannot_use_own_node) << "it is not the joiner who cannot";
+
+  can.reachable_hops = {"own1", device};
+  ring.planning.NoteAcceptReport("call:1", "account:C", can);
+  outcome = ring.planning.ResolveAtJoin("call:1", "account:C", ring.invitees);
+  ASSERT_TRUE(outcome.adjusted_plan) << "a participant has reached it";
+  EXPECT_EQ(outcome.adjusted_plan->peer_id, device);
+
+  RingRig seeded; // with a durable relay, unknown to the guest
+  seeded.on_lan = {"account:B", "account:C"};
+  seeded.remotes = {{"account:B", {"/ip4/10.1.0.4/udp/4001/adp/2/p2p/b"}},
+                    {"account:C", {"/ip4/10.1.0.5/udp/4001/adp/2/p2p/c"}}};
+  seeded.nodes = ring.nodes;
+  seeded.Ring();
+  ASSERT_EQ(seeded.plan->peer_id, "own1");
+  seeded.planning.NoteAcceptReport("call:1", "account:C", cannot);
+  outcome = seeded.planning.ResolveAtJoin("call:1", "account:C", seeded.invitees);
+  ASSERT_TRUE(outcome.adjusted_plan);
+  EXPECT_TRUE(outcome.adjusted_plan->peer_id == kPeers[0] || outcome.adjusted_plan->peer_id == kPeers[1]);
+}
+
+TEST(OwnNodesJoinTest, AGuestWhoFailedOnTheOwnersNodeMovesTheGroupOnlyToAKnownRelay) {
+  const std::string device = kPeers[2];
+  RingRig ring;
+  ring.rig.deps.list_media_relay_peers = [device] { return Names{device}; };
+  ring.nodes = {OwnNodesRig::Node("own1", {"203.0.113.41"})};
+  const auto usable = [&](const std::string& failed_hop) {
+    return ring.planning.UsableForMove(
+        "call:1", "account:C", {"account:B"}, {device, kPeers[0]}, [](const std::string&) { return false; },
+        failed_hop);
+  };
+  EXPECT_EQ(usable("own1"), Names{kPeers[0]});
+  EXPECT_EQ(usable(kPeers[1]), (Names{device, kPeers[0]})) << "off any other relay, as ever";
+  LiveHopReport report;
+  report.reachable_hops = {device};
+  ring.planning.NoteAcceptReport("call:1", "account:B", report);
+  EXPECT_EQ(usable("own1"), (Names{device, kPeers[0]}));
 }
 
 // The invitee asks such a relay at that address, so its accept says what it found.

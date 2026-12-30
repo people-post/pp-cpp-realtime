@@ -353,13 +353,14 @@ void CallHopPath::OnMediaStopped(const std::string& call_id) {
 }
 
 void CallHopPath::EjectParticipantAfterMigrateFailure(const std::string& call_id, const std::string& identity,
-                                                      const std::string& reason, const std::string& user) {
+                                                      const std::string& reason, const std::string& user,
+                                                      const LiveSeatRefusal why) {
   if (identity.empty()) {
     return;
   }
   // They are told, and leave on their own word: a leave is only ever about its sender (MC008). It answers no one report:
   // they are out here from now, so one they sent since would be answered by nobody.
-  signals_.Send(call_id, {identity}, LiveSeatRefused{identity, LiveSeatRefusal::NoSharedRelay, {}});
+  signals_.Send(call_id, {identity}, LiveSeatRefused{identity, why, {}});
   reports_.Emit(hop_report::MediaError{call_id_, reason, user});
   log().warning << "Ejecting " << pp::logging::LogId(identity) << " after soft-migrate failure: " << reason;
 
@@ -534,7 +535,9 @@ bool CallHopPath::ResolveGroupHopForJoin(const std::string& call_id, const std::
     notes_.NotePlannedHop(call_id, *outcome.adjusted_plan);
   }
   if (outcome.action == LiveHopPlanning::JoinOutcome::Action::RefuseJoiner) {
-    RefuseGuestNoSharedHop(call_id, joiner_identity);
+    RefuseGuestNoSharedHop(
+        call_id, joiner_identity, {},
+        outcome.joiner_cannot_use_own_node ? LiveSeatRefusal::OwnersNodeOutOfReach : LiveSeatRefusal::NoSharedRelay);
     return false;
   }
   return true;
@@ -1475,10 +1478,14 @@ void CallHopPath::CloseOpenReport(const char* why) {
 }
 
 void CallHopPath::RefuseGuestNoSharedHop(const std::string& call_id, const std::string& guest_identity,
-                                         const std::string& in_reply_to) {
+                                         const std::string& in_reply_to, const LiveSeatRefusal why) {
   // As the next event, never on the path that found it (call-control once arrived on the IO worker —
   // SoftMigrate dogfood: malloc corruption / abort when refusing Samsung mid PreferLocal).
-  outbox_.Emit(hop_path_event::RefuseGuest{call_id, guest_identity, in_reply_to});
+  outbox_.Emit(hop_path_event::RefuseGuest{call_id, guest_identity, in_reply_to, why});
+}
+
+LiveSeatRefusal CallHopPath::RefusalAfter(const std::string& hop) const {
+  return ranking_.IsOwnNode(hop) ? LiveSeatRefusal::OwnersNodeOutOfReach : LiveSeatRefusal::NoSharedRelay;
 }
 
 void CallHopPath::RefuseGuest(const hop_path_event::RefuseGuest& refuse_event) {
@@ -1494,7 +1501,7 @@ void CallHopPath::RefuseGuest(const hop_path_event::RefuseGuest& refuse_event) {
     }
   }
   const std::string owner_toast = Localized("call.error.hop_unreachable_owner", {{"name", display}});
-  EjectParticipantAfterMigrateFailure(call_id, guest_identity, owner_toast, owner_toast);
+  EjectParticipantAfterMigrateFailure(call_id, guest_identity, owner_toast, owner_toast, refuse_event.why);
 }
 
 bool CallHopPath::ForThisCall(const std::string& call_id, const char* what) const {
@@ -1623,7 +1630,7 @@ std::vector<std::string> CallHopPath::UsableNamedHops(const CallSfuAttachFailedD
   const auto group_is_on = [this, &detail](const std::string& hop) { return IsOnOrHintedHop(detail.call_id, hop); };
   std::vector<std::string> hops =
       planning_.UsableForMove(detail.call_id, detail.identity, JoinedMembersOtherThan(detail.call_id, detail.identity),
-                              detail.preferred_hop_peer_ids, group_is_on);
+                              detail.preferred_hop_peer_ids, group_is_on, detail.failed_hop_peer_id);
   if (!MayTryNamedHop(detail.identity)) {
     std::erase_if(hops, [&](const std::string& hop) { return !group_is_on(hop); });
   }
@@ -1674,7 +1681,7 @@ void CallHopPath::AnswerAttachFailure(const CallSfuAttachFailedDetail& detail, c
                     << " prefer=" << pp::logging::LogId(prefer)
                     << " moved_before=" << (in.already_moved_guest_to_failed_hop ? 1 : 0)
                     << " keep_prefer_local=" << (in.may_leave_prefer_local ? 0 : 1);
-      RefuseGuestNoSharedHop(detail.call_id, guest, detail.report_id);
+      RefuseGuestNoSharedHop(detail.call_id, guest, detail.report_id, RefusalAfter(detail.failed_hop_peer_id));
       return;
     case HopFailureAction::RetrySameHop: {
       // The hop works for the group: the joiner's network may have been away for a moment (a handover). Send the
@@ -1766,7 +1773,7 @@ void CallHopPath::FinishHopHintRepick(const CallSfuAttachFailedDetail& detail, c
       ++missed_moves_[detail.identity];
       planning_.NoteMissedByUs(call_id, prefer);
     }
-    RefuseGuestNoSharedHop(call_id, detail.identity, detail.report_id);
+    RefuseGuestNoSharedHop(call_id, detail.identity, detail.report_id, RefusalAfter(detail.failed_hop_peer_id));
     return;
   }
   SyncSfuSubscriptions(call_id);
@@ -2011,12 +2018,15 @@ void CallHopPath::WalkHops(std::shared_ptr<HopPick> pick, const LiveHopAsk& ask,
     attach.hop_peer_id = hop.peer_id;
     attach.hop_multiaddr = hop.multiaddr;
     attach.publisher_stream_id = PublisherStreamIdForLocal();
-    AttachLocalToSfuAsync(call_id, attach, [pick, relay = hop.peer_id, done = std::move(done)](Roe<void> attached) {
-      if (!attached) {
-        pick->missed.push_back(relay);
-      }
-      done(std::move(attached));
-    });
+    AttachLocalToSfuAsync(
+        call_id, attach,
+        [pick, relay = hop.peer_id, done = std::move(done)](Roe<void> attached) {
+          if (!attached) {
+            pick->missed.push_back(relay);
+          }
+          done(std::move(attached));
+        },
+        hop.within);
   };
   pick_.Walk(ask, std::move(hooks),
              [this, pick](LiveHopPick::Result result) { OnHopPicked(*pick, std::move(result)); });
@@ -2158,7 +2168,8 @@ void CallHopPath::RecordPickedHop(HopPick& pick, const std::string& hop_peer_id)
 // --- attach (start) -------------------------------------------------------------------------------
 
 void CallHopPath::AttachLocalToSfuAsync(const std::string& call_id, const CallSfuAttachDetail& attach_in,
-                                        std::function<void(Roe<void>)> on_done) {
+                                        std::function<void(Roe<void>)> on_done,
+                                        const std::chrono::milliseconds within) {
   const auto arming_ports = arming_.Get();
   if (!on_done) {
     return;
@@ -2166,6 +2177,7 @@ void CallHopPath::AttachLocalToSfuAsync(const std::string& call_id, const CallSf
   LiveSeatAttach at;
   at.target = LiveSeatNotice{attach_in.hop_peer_id, attach_in.hop_multiaddr, attach_in.publisher_stream_id};
   at.gen_at_start = path_.Generation();
+  at.within = within;
   if (!hops_.CanTakeHops()) {
     on_done(Error("media_relay not available"));
     return;

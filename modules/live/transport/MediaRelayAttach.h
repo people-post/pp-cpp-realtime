@@ -9,6 +9,7 @@
 
 #include "common/Error.h"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -24,6 +25,8 @@ struct MediaRelayAttachRequest {
   std::string auth;
   /** Built by the caller (participants, bandwidth wants) — policy, not mechanism. */
   mesh::MediaRelayQuoteRequest quote;
+  /** The time the quote and the attach have together (0: each its own usual time). */
+  std::chrono::milliseconds within{0};
 };
 
 struct MediaRelayAttachHooks {

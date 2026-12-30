@@ -6,6 +6,7 @@
 #include "live/hub/LiveHopRelayDeps.h"
 
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 #include "live/types/Names.h"
@@ -24,21 +25,32 @@ public:
 
   void SetMediaRelayDeps(const LiveHopRelayDeps* deps) { deps_ = deps; }
 
+  /** Without the person's own nodes (V071): a member that does not own the session neither asks nor names those. */
   std::vector<mesh::MeshHopCandidate> Ranked() const;
-  /** Ranked() in the order a session of this scope asks them (SelectMediaHop, V035), this device first when it may be. */
+  /**
+   * What a session's owner may use, in the order a session of this scope asks them (SelectMediaHop, V035), this device
+   * first when it may be; the person's own nodes in their place (PlaceOwnNodes, V071). `peers`: the session's others.
+   */
   std::vector<mesh::MeshHopCandidate> RankedFor(LiveHopScope scope, bool prefer_local_as_hop,
-                                                const std::string& local_advertise_ma, bool lan_confirmed) const;
+                                                const std::string& local_advertise_ma, bool lan_confirmed,
+                                                const std::vector<std::string>& peers = {}) const;
+  /** `peer_id` is in the list of the nodes the person owns or is registered at (V071). */
+  bool IsOwnNode(const std::string& peer_id) const;
   /** A hop we could move to now (or we host one). */
   bool HasCandidates() const;
   /** The ranked hops this device can dial now, best first, by peer id. */
   std::vector<std::string> DialableHopIds() const;
+  bool IsDialable(const mesh::MeshHopCandidate& hop) const;
+  /** The durable relays (seed, directory, DHT) it ranks now. */
+  std::set<std::string> DurableHopIds() const;
   /** `hop_peer_id` can be dialled, or has an address to dial. */
   bool CanReach(const std::string& hop_peer_id) const;
   /** `peer_id` is on this device's LAN (V035: seen there, not only by its address). */
   bool OnOurLan(const std::string& peer_id) const;
   /**
    * Where a guest dials a relay named to it at `named_ma` (V035): there, unless it is a private address nothing
-   * confirms is on our LAN; then where the person set that relay on this device, if that is in our own subnet. nullopt:
+   * confirms is on our LAN; then where the person set that relay on this device, or where their own records have it when
+   * it is a node of theirs (V071), if that is in our own subnet. nullopt:
    * nowhere. Named without an address, the one this device knows (HopMultiaddr) is under the same rule; empty: it knows
    * none, and the relay is reached by its PeerId, as the mesh can.
    */
@@ -50,6 +62,14 @@ public:
   std::vector<std::string> LocalAdvertiseMas() const;
   /** The first of them, with `/p2p/<local_peer_id>` when it lacks one. */
   std::string LocalAdvertiseMa(const std::string& local_peer_id) const;
+  /** The relays for a group with `peers`, in the order its owner uses (V035, V054, V071), and what the order went by. */
+  struct GroupOrder {
+    LiveHopScope scope = LiveHopScope::Wide;
+    bool lan_confirmed = false;
+    bool prefer_local = false;
+    std::vector<mesh::MeshHopCandidate> hops;
+  };
+  GroupOrder OrderForGroup(const std::vector<std::string>& peers) const;
   /** The hop scope these remotes' listen addrs imply (unknown → Wide). */
   LiveHopScope ScopeForPeers(const std::vector<std::string>& remote_identities) const;
   /** One of these remotes (or a PeerId in its listen addrs) is LAN-confirmed. */
@@ -58,6 +78,15 @@ public:
   std::string LocalPeerId() const;
 
 private:
+  /** The ranked hops before what was missed goes last. */
+  std::vector<mesh::MeshHopCandidate> RankedByKind() const;
+  std::vector<LiveOwnNode> OwnNodes() const;
+  /** Under `trusted_relays_only`: the person's own, or one whose proved owner is a Friendly contact (V071). */
+  bool TrustsOwnNode(const LiveOwnNode& node) const;
+  /** Where this device dials a node of the person's: public, or private on a LAN that a link confirms; else empty. */
+  std::string OwnNodeMa(const LiveOwnNode& node) const;
+  /** The person's nodes a session's owner may use with `peers`, at most kMaxOwnNodesTried, owned ones first. */
+  std::vector<mesh::MeshHopCandidate> OwnCandidates(const std::vector<std::string>& peers) const;
   /** What did not answer lately after the rest, what the mesh holds down after that; the order otherwise kept. */
   std::vector<mesh::MeshHopCandidate> MissedLast(std::vector<mesh::MeshHopCandidate> ranked) const;
   void FillDialInfo(std::vector<mesh::MeshHopCandidate>& ranked, bool published_ma_is_dialable) const;

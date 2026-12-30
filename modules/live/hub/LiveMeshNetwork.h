@@ -102,6 +102,12 @@ public:
     /** The org directory's nodes, and those the DHT found. */
     std::function<std::vector<mesh::MeshDirectoryNode>()> list_directory_nodes;
     std::function<std::vector<mesh::MeshDirectoryNode>()> list_dht_nodes;
+    /**
+     * The nodes this person owns or is registered at, read at each use from the app's own records (`LiveOwnNode`): out at
+     * the next read once a registration ended, and the node on this device while its status says that it takes no new
+     * sessions. Null: none.
+     */
+    std::function<std::vector<LiveOwnNode>()> list_own_nodes;
     /** This profile's verdicts on mesh nodes. */
     std::function<std::shared_ptr<mesh::MeshNodeReputation>()> node_reputation;
     /** The effective seeds; null: the host's. */

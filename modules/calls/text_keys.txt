@@ -3,6 +3,7 @@
 call.error.away_too_long
 call.error.cut_off
 call.error.dial_failed
+call.error.hop_out_of_reach_here
 call.error.hop_unreachable_guest
 call.error.hop_unreachable_owner
 call.error.local_media_relay_unavailable

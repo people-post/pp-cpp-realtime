@@ -8,6 +8,7 @@
 #include "common/runtime/OwnerOutbox.h"
 #include "common/runtime/OwnerSteps.h"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -19,6 +20,7 @@
 namespace pp::live {
 
 struct LiveHopRelayDeps;
+class LiveHopQuestions;
 class LiveHopRanking;
 class LiveRelayPath;
 
@@ -27,6 +29,8 @@ struct LiveHopTry {
   std::string peer_id;
   std::string multiaddr;
   bool self_hop = false;
+  /** The time its attach has in all (0: each step's usual time). */
+  std::chrono::milliseconds within{0};
 };
 
 /**
@@ -44,7 +48,7 @@ struct LiveHopAsk {
   uint64_t expected_gen = 0;
 };
 
-/** The pick's own events: a stored step's turn (the circuit reach answered, or the next hop after a failed one). */
+/** The pick's own events: a stored step's turn (the circuit reach or a question ended, or the next hop is due). */
 namespace live_hop_pick_event {
 struct Continue {
   uint64_t id = 0;
@@ -58,6 +62,10 @@ using LiveHopPickEvent = std::variant<live_hop_pick_event::Continue>;
  * its peers and walks them in order — registers a hop's address, reaches it by circuit when it is not dialable yet,
  * skips one another dial holds, and asks the product to attach to each until one holds. The product says who picks
  * and when, its words while a pick runs, and what an attached hop means to its members; live says which hop.
+ *
+ * Before each hop it looks at what the session's relays answered (V071 § 4, LiveHopQuestions): one that failed goes
+ * after all the rest; one whose question is open gets the rest of its time at its turn; the person's own nodes have
+ * one turn, for the first in order that answered well.
  *
  * Passive (live-sessions LS006): what answers on another thread comes back as a `LiveHopPickEvent` through the outbox
  * its owner lends, and the owner hands it to `Handle`. One per relay path; owner only (`kMediaSessionsOwner`).
@@ -86,7 +94,8 @@ public:
   };
   using Done = std::function<void(Result)>;
 
-  LiveHopPick(const LiveHopRelayDeps& deps, const LiveHopRanking& ranking, LiveRelayPath& path);
+  LiveHopPick(const LiveHopRelayDeps& deps, const LiveHopRanking& ranking, LiveHopQuestions& questions,
+              LiveRelayPath& path);
 
   void SetOutbox(OwnerOutbox<LiveHopPickEvent> outbox) { outbox_ = std::move(outbox); }
 
@@ -102,17 +111,25 @@ public:
   void Handle(LiveHopPickEvent& event);
 
 private:
+  struct Candidate;
   struct Walking;
-  struct Ranked;
-  Ranked Rank(const LiveHopAsk& ask) const;
-  void Try(std::shared_ptr<Walking> walk, size_t index);
-  void Attach(std::shared_ptr<Walking> walk, size_t index);
-  void OnAttached(const std::shared_ptr<Walking>& walk, size_t index, const LiveHopTry& hop, Roe<void> attached);
+  std::vector<Candidate> Rank(const LiveHopAsk& ask) const;
+  /** The hop to try now goes to `walk.trying`; false: the one whose turn it is has not answered yet. */
+  bool TakeNext(Walking& walk);
+  /** The same for the turn of the person's own nodes, which are at the front. */
+  bool TakeOwnNode(Walking& walk);
+  void Try(const std::shared_ptr<Walking>& walk);
+  void Attach(const std::shared_ptr<Walking>& walk);
+  void OnAttached(const std::shared_ptr<Walking>& walk, const LiveHopTry& hop, Roe<void> attached);
+  /** `walk.trying` came to nothing, for `detail`. */
+  void Failed(Walking& walk, std::string detail);
+  void End(Walking& walk);
   /** `step` as the pick's next event, never inside the flow that reported it. */
   void Next(std::function<void()> step);
 
   const LiveHopRelayDeps& deps_;
   const LiveHopRanking& ranking_;
+  LiveHopQuestions& questions_;
   LiveRelayPath& path_;
   OwnerOutbox<LiveHopPickEvent> outbox_;
   OwnerSteps steps_;

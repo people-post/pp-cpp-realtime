@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -11,6 +12,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 #include "live/types/Names.h"
@@ -28,6 +30,7 @@ public:
                                                           const mesh::MediaRelayQuoteRequest& request,
                                                           int /*timeout_ms*/) override {
     ++quote_calls;
+    std::this_thread::sleep_for(quote_takes);
     last_quote_hop = hop_peer_key;
     ++quotes_by_hop[hop_peer_key];
     last_quote_session = request.session_id;
@@ -38,16 +41,45 @@ public:
     mesh::MediaRelayQuote q;
     q.ok = true;
     q.quote_id = "quote-" + std::to_string(quote_calls);
-    q.a_up_bps = 64000;
+    q.a_up_bps = quote_up_bps;
     q.rate = quote_rate;
     q.pricing_mode = quote_rate > 0 ? "paid" : "volunteer";
     return q;
   }
 
+  void RequestQuoteAsync(const std::string& hop_peer_key, const mesh::MediaRelayQuoteRequest& request,
+                         std::function<void(mesh::MediaRelayRoe<mesh::MediaRelayQuote>)> on_done,
+                         int timeout_ms) override {
+    if (!hold_quotes) {
+      on_done(RequestQuote(hop_peer_key, request, timeout_ms));
+      return;
+    }
+    held_quotes[hop_peer_key] = [this, hop_peer_key, request, timeout_ms, on_done = std::move(on_done)]() {
+      on_done(RequestQuote(hop_peer_key, request, timeout_ms));
+    };
+  }
+  /** `hop` answers the quote it holds, as `RequestQuote` would now; false: it was not asked. */
+  bool AnswerQuote(const std::string& hop) {
+    auto held = held_quotes.extract(hop);
+    if (held.empty()) {
+      return false;
+    }
+    held.mapped()();
+    return true;
+  }
+  /** The upload each quote allows. */
+  int64_t quote_up_bps = 64'000;
+  /** At least this long passes in each quote. */
+  std::chrono::milliseconds quote_takes{0};
+  /** Keep each quote asked for until the test answers it. */
+  bool hold_quotes = false;
+  std::map<std::string, std::function<void()>> held_quotes;
+
   mesh::MediaRelayRoe<mesh::MediaRelayAttachResult> AcceptAndAttach(
       const std::string& hop_peer_key, const std::string& /*quote_id*/, const std::string& session_id,
-      const std::string& auth, std::function<void(mesh::MediaDataFrame)> /*on_frame*/, int /*timeout_ms*/) override {
+      const std::string& auth, std::function<void(mesh::MediaDataFrame)> /*on_frame*/, int timeout_ms) override {
     ++attach_calls;
+    last_attach_timeout_ms = timeout_ms;
     last_attach_hop = hop_peer_key;
     last_attach_session = session_id;
     last_attach_auth = auth;
@@ -145,6 +177,7 @@ public:
   std::string last_quote_session;
   mesh::MediaRelayQuoteRequest last_quote;
   std::string last_attach_hop;
+  int last_attach_timeout_ms = 0;
   std::string last_attach_session;
   std::string last_attach_auth;
   bool local_hop_attached_ = false;

@@ -3,17 +3,47 @@
 #include "mesh/types/MeshHopDial.h"
 
 #include <algorithm>
+#include <iterator>
 #include "live/types/Names.h"
 
 namespace pp::live {
 
 std::vector<mesh::MeshHopCandidate> DurableRelaysFirst(std::vector<mesh::MeshHopCandidate> hops) {
-  std::stable_partition(hops.begin(), hops.end(), [](const mesh::MeshHopCandidate& hop) {
-    return hop.affinity == mesh::MeshHopAffinity::OrgSeed || hop.affinity == mesh::MeshHopAffinity::DirectoryNode ||
-           hop.affinity == mesh::MeshHopAffinity::DhtDiscovered;
-  });
+  std::stable_partition(hops.begin(), hops.end(), IsDurableRelay);
   return hops;
 }
+
+bool IsDurableRelay(const mesh::MeshHopCandidate& hop) {
+  return hop.affinity == mesh::MeshHopAffinity::OrgSeed || hop.affinity == mesh::MeshHopAffinity::DirectoryNode ||
+         hop.affinity == mesh::MeshHopAffinity::DhtDiscovered;
+}
+
+std::vector<mesh::MeshHopCandidate> PlaceOwnNodes(std::vector<mesh::MeshHopCandidate> ranked,
+                                                  std::vector<mesh::MeshHopCandidate> own, const bool one_lan,
+                                                  const std::string& local_peer_id) {
+  const auto listed = [](const std::vector<mesh::MeshHopCandidate>& hops, const std::string& peer_id) {
+    return std::find_if(hops.begin(), hops.end(),
+                        [&](const mesh::MeshHopCandidate& hop) { return hop.peer_id == peer_id; });
+  };
+  if (!one_lan) {
+    std::erase_if(own, [&](const mesh::MeshHopCandidate& node) {
+      const auto it = listed(ranked, node.peer_id);
+      return it != ranked.end() && IsDurableRelay(*it);
+    });
+  }
+  std::erase_if(ranked, [&](const mesh::MeshHopCandidate& hop) { return listed(own, hop.peer_id) != own.end(); });
+  auto at = ranked.begin();
+  if (at != ranked.end() && !local_peer_id.empty() && at->peer_id == local_peer_id) {
+    ++at; // this device's own hosting, where the scope put it first
+  }
+  if (!one_lan) {
+    const auto last_durable = std::find_if(ranked.rbegin(), ranked.rend(), IsDurableRelay);
+    at = std::max(at, last_durable.base());
+  }
+  ranked.insert(at, std::make_move_iterator(own.begin()), std::make_move_iterator(own.end()));
+  return ranked;
+}
+
 namespace {
 
 bool AnySameSubnet24(const std::vector<std::string>& local_mas, const std::string& remote_ma) {
@@ -66,16 +96,17 @@ bool PeerIsPrivateSite(const std::vector<std::string>& remote_mas) {
   return saw;
 }
 
-bool IsOrgOrDirectoryAffinity(mesh::MeshHopAffinity affinity) {
-  return affinity == mesh::MeshHopAffinity::OrgSeed || affinity == mesh::MeshHopAffinity::DirectoryNode ||
-         affinity == mesh::MeshHopAffinity::DhtDiscovered;
-}
-
 bool HopHasPublicMa(const mesh::MeshHopCandidate& hop) {
   return mesh::MultiaddrHasPublicDialHost(hop.multiaddr);
 }
 
 } // namespace
+
+bool KnownOnAnotherNetwork(const std::vector<std::string>& local_mas, const std::vector<std::string>& remote_mas) {
+  const bool known =
+      std::any_of(remote_mas.begin(), remote_mas.end(), [](const std::string& ma) { return !ma.empty(); });
+  return known && !PeerSharesLink(local_mas, remote_mas);
+}
 
 LiveHopScope InferHopScope(const std::vector<std::string>& local_mas,
                            const std::unordered_map<std::string, std::vector<std::string>>& remote_mas_by_peer) {
@@ -174,7 +205,7 @@ std::vector<mesh::MeshHopCandidate> SelectMediaHop(std::vector<mesh::MeshHopCand
         continue;
       }
     }
-    if (IsOrgOrDirectoryAffinity(hop.affinity) && hop.dialable && HopHasPublicMa(hop)) {
+    if (IsDurableRelay(hop) && hop.dialable && HopHasPublicMa(hop)) {
       public_org.push_back(std::move(hop));
     } else {
       rest.push_back(std::move(hop));
@@ -234,6 +265,9 @@ GroupHopJoinDecision DecideGroupHopAtJoin(const GroupHopJoinInput& in) {
         static_cast<size_t>(std::count_if(in.reports.begin(), in.reports.end(), [&hop](const auto& entry) {
           return Listed(entry.second.reachable_hops, hop);
         }));
+    if (in.planned_is_own_node && reached_by == 0 && !in.durable_hops.contains(hop)) {
+      continue;
+    }
     if (unknown.empty() || reached_by > unknown_reached_by) {
       unknown = hop;
       unknown_reached_by = reached_by;

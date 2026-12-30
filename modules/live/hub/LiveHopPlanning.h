@@ -2,6 +2,7 @@
 
 #include "common/Module.h"
 #include "live/hub/LiveHopPlan.h"
+#include "live/hub/LiveHopQuestions.h"
 #include "live/LiveHopTypes.h"
 #include "live/LiveIds.h"
 #include "live/hub/LiveHopRanking.h"
@@ -36,7 +37,7 @@ struct ProbeAnswered {
 
 } // namespace live_hop_planning_event
 
-using LiveHopPlanningEvent = std::variant<live_hop_planning_event::ProbeAnswered>;
+using LiveHopPlanningEvent = std::variant<live_hop_planning_event::ProbeAnswered, LiveHopQuestionEvent>;
 
 /**
  * V050 group hop planning: the initiator plans one hop for everyone it invites; each invitee probes
@@ -57,6 +58,8 @@ public:
     Action action = Action::Proceed;
     /** The one adjustment: the group's new planned hop, for the caller to record on the session. */
     std::optional<LivePlannedHop> adjusted_plan;
+    /** The joiner is refused because it cannot use a node of our person's, on which the call is (V071 § 3). */
+    bool joiner_cannot_use_own_node = false;
   };
 
   /** The hop a session was planned on, as its product recorded it (none: no plan). */
@@ -64,9 +67,12 @@ public:
 
   LiveHopPlanning(PlannedHopOf planned_hop, const LiveHopRanking& ranking);
 
-  void SetMediaRelayDeps(const LiveHopRelayDeps* deps) { deps_ = deps; }
-  /** Where planning reports its probe answers (its parent binds it). */
-  void SetOutbox(OwnerOutbox<LiveHopPlanningEvent> outbox) { outbox_ = std::move(outbox); }
+  void SetMediaRelayDeps(const LiveHopRelayDeps* deps) {
+    deps_ = deps;
+    questions_.SetMediaRelayDeps(deps);
+  }
+  /** Where planning reports what relays answered (its parent binds it). */
+  void SetOutbox(OwnerOutbox<LiveHopPlanningEvent> outbox);
   /** An answer it reported, back from the calls owner's queue. */
   void Handle(LiveHopPlanningEvent& event);
 
@@ -76,6 +82,14 @@ public:
    * attach. nullopt when no candidate.
    */
   std::optional<LivePlannedHop> Plan(const std::vector<std::string>& invitees, const std::string& local_identity) const;
+  /**
+   * Initiator, just after it planned and placed the call (V071 § 4): ask the planned hop, the next two of its order and
+   * its person's own nodes whether they would carry the group. What they say moves their place in the pick.
+   */
+  void AskWhileRinging(const std::string& call_id, const std::vector<std::string>& invitees,
+                       const std::string& local_identity);
+  /** The initiator's questions and their answers: each session's pick reads them. */
+  LiveHopQuestions& Questions() { return questions_; }
   /**
    * Invitee, ringing: quote the planned hop and up to two other ranked hops; the results feed
    * `ReportForAccept`. A private planned-hop MA off our LAN is not asked (the same rule a guest applies
@@ -111,16 +125,20 @@ public:
    * and those one of `others` reported unreachable or failed to attach to. An unknown one stays, and so does one the
    * group is on already (`group_is_on`), whatever the others said: that is no move. Nor does the group move to one that
    * this device cannot take itself: the mesh holds it down, or a move of ours missed it (NoteMissedByUs). Each failure
-   * takes a hop away, so the moves end; who left or was refused is not in `others` and limits nobody.
+   * takes a hop away, so the moves end; who left or was refused is not in `others` and limits nobody. When `guest`
+   * failed on a node of our person's (`failed_hop`), the group moves only to a durable relay or to one that somebody in
+   * the call has reached (V071 § 3).
    */
   std::vector<std::string> UsableForMove(const std::string& call_id, const std::string& guest,
                                          const std::vector<std::string>& others, const std::vector<std::string>& hops,
-                                         const std::function<bool(const std::string& hop)>& group_is_on) const;
+                                         const std::function<bool(const std::string& hop)>& group_is_on,
+                                         const std::string& failed_hop = {}) const;
   /** The call's group hop is no longer settled (its media stopped). */
   void Forget(const std::string& call_id) {
     resolved_.erase(call_id);
     attach_failures_.erase(call_id);
     missed_by_us_.erase(call_id);
+    questions_.Forget(call_id);
   }
 
 private:
@@ -145,6 +163,7 @@ private:
   std::unordered_set<std::string> resolved_;
   /** Per call: the invite's probe round (an answer from an earlier round is stale). */
   std::unordered_map<std::string, uint64_t> probe_round_;
+  LiveHopQuestions questions_;
   OwnerOutbox<LiveHopPlanningEvent> outbox_;
 };
 

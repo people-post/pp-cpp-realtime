@@ -48,8 +48,8 @@ public:
     return [this]() { return relay_deps_.AttachPorts(); };
   }
 
-  /** The hop pick on a session's relay path: it reads this service's ranking and relay client. Both outlive it. */
-  LiveHopPick PickOn(LiveRelayPath& path) const { return LiveHopPick(relay_deps_, ranking_, path); }
+  /** The hop pick on a session's relay path: it reads this service's ranking, questions and relay client, which outlive it. */
+  LiveHopPick PickOn(LiveRelayPath& path) { return LiveHopPick(relay_deps_, ranking_, planning_.Questions(), path); }
 
   // --- What this device's relay client says -----------------------------------------------------
   bool HasRelay() const { return relay_deps_.relay != nullptr; }

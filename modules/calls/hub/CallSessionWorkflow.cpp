@@ -363,6 +363,9 @@ Roe<void> CallSessionWorkflow::PlaceCall(CallSession& session, const std::vector
     }
   }
   live_calls_.AdmitPlaced(session.call_id, peers);
+  if (session.planned_hop) {
+    hops_.Planning().AskWhileRinging(session.call_id, invitee_identities, local_identity);
+  }
   live_calls_.NoteOutboundStarted(session.call_id); // Deciding: no path planner armed yet
   // V070 1: the park started above (beside the invites) is kept while a 1:1 call rings.
   if (peers.size() == 1 && CallSessionLogic::VoiceAnswerNarrowsCall(session)) {
