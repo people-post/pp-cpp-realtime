@@ -137,9 +137,9 @@ counters and fails on hearing is a finding.
 Versions (`VERSIONS` in `lab.py`): C1 with either device older, C7 with the joiner older or the two others older, C9
 with the rejoiner or the one who stayed older, C10 with an answerer or the owner older, C16 with the device that missed
 the add or the one it missed older. C21 with either device older, C22 with the one that moves or the other one
-older, C25 and C26 with the one that moves or the two others older. C30 and C32 with either older: an older caller
-tries only after a failover of its own, so its call may stay on the relay (C30: it does); an older called one has 40 s
-(the second punch). C11–C15 have no older runs: no released build has the
+older, C25 and C26 with the one that moves or the two others older. C30 and C32 with either older: with
+the one that stayed older as with none; an older caller that moves makes no new try, so its call stays on the relay
+(C30); an older called one that moves has 40 s (the second punch). C11–C15 have no older runs: no released build has the
 live mode, and calls do not use the signal channel. C17 has none either: an older lab node holds no copy of a group's
 list (`epoch`), so its invites carry none and the device behind would not ring. C18–C20 have none: an older node has no
 devices and no emulated phone.

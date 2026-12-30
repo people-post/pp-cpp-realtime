@@ -173,6 +173,15 @@ TEST(LiveMeshValues, AReanchorRacesTheCircuitWhenTheFirstConnectDoesNot) {
   }
 }
 
+// A pair whose peer may not learn this device's address: racing the circuit never brings the direct dial back.
+TEST(LiveMeshValues, ARelayOnlyPairsReanchorStillExcludesTheDirectDial) {
+  LivePathPolicy policy = RacingPolicy();
+  policy.relay_only = true;
+  for (const bool offerer : {true, false}) {
+    EXPECT_TRUE(MeshReachRequest(LivePairReachCase::Reanchor, IntentFor(offerer), policy).exclude_direct);
+  }
+}
+
 TEST(LiveMeshValues, AStandbyIsACircuitAtThePolicysPriority) {
   const mesh::PeerReachRequest dialled = MeshReachRequest(LivePairReachCase::Standby, IntentFor(false), RacingPolicy());
   EXPECT_EQ(dialled.mode, mesh::PeerReachMode::Reach);

@@ -233,6 +233,11 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
     PathTime switched_at;
     bool rx_since_switch = false;
     bool release_sent = false;
+    /**
+     * This set came back onto a relayed path and drove the switch, with no path of its own to let go of: the number of
+     * the one its peer left for it (K017), released at the peer's first heartbeat on the new path.
+     */
+    std::optional<uint32_t> peer_left;
     /** The direct link this set left for the relay; never auto-upgraded back onto. */
     pp::amp::LinkHandle left_direct{};
     bool auto_upgrade = false;
@@ -320,6 +325,7 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
   std::atomic<bool> ignore_path_requests_for_test{false};
   std::atomic<bool> takes_only_next_number_for_test{false};
   std::atomic<bool> busy_for_test{false};
+  std::atomic<bool> releases_nothing_after_reconnect_for_test{false};
   std::atomic<mesh::PeerLinkKind> silenced_kind_for_test{mesh::PeerLinkKind::Unknown};
   std::atomic<uint64_t> next_id{1};
   pp::amp::AmpGuest::IoTickId tick_id = 0;
@@ -633,6 +639,9 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
     switch (message->type) {
       case LivePathMessageType::Heartbeat:
         set.peer_heartbeats = true;
+        if (message->active && owner.path == &set.active) {
+          ReleaseWhatThePeerLeft(set); // the peer is on the path this set came back on
+        }
         // The peer's active-path heartbeat on our standby: it moved there — follow.
         if (message->active && set.standby && owner.path == &*set.standby && set.phase == Phase::Ready &&
             !set.candidate && !set.retiring) {
@@ -1335,8 +1344,15 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
       set.migration.reset();
     }
     const uint32_t left = set.active.gen;
+    set.peer_left.reset();
     if (set.Reconnecting()) {
-      // The active path is the lost one's empty placeholder: nothing to drain or release.
+      // The peer took this number as the one after its own path's: that path waits there for a release. Onto a direct
+      // path nothing hangs on it, and released it could take the place of the relayed standby this end adds next.
+      if (drove && set.candidate->gen > 0 && set.candidate->kind == mesh::PeerLinkKind::Relayed &&
+          !releases_nothing_after_reconnect_for_test.load(std::memory_order_relaxed)) {
+        set.peer_left = set.candidate->gen - 1;
+      }
+      // The active path is the lost one's empty placeholder: nothing to drain or release here.
       Log().info << "live paths: reconnected set=" << set.id << (set.path_lost_notify_at ? " (quiet rebind)" : "");
       set.reconnect_deadline = {};
       set.path_lost_notify_at = {};
@@ -1503,6 +1519,17 @@ struct LivePathsImpl : std::enable_shared_from_this<LivePathsImpl> {
     }
     set->candidate->media = Channel{token, std::move(opened.value().channel.session), true};
     CompleteCandidate(*set);
+  }
+
+  /** The peer is on the path this set came back on: the one it left for it need not wait for a release any longer. */
+  void ReleaseWhatThePeerLeft(Set& set) {
+    if (!set.peer_left) {
+      return;
+    }
+    const uint32_t gen = *std::exchange(set.peer_left, std::nullopt);
+    if (set.active.gen == gen + 1) {
+      (void)SendOn(set.active.control, EncodeLivePathRelease(/*ack=*/false, gen));
+    }
   }
 
   /** Responder: the driver releases the old path. */
@@ -2248,6 +2275,10 @@ void LivePaths::SetTakesOnlyNextNumberForTest(const bool only_next) {
 
 void LivePaths::SetBusyForTest(const bool busy) {
   impl_->busy_for_test.store(busy, std::memory_order_relaxed);
+}
+
+void LivePaths::SetReleasesNothingAfterReconnectForTest(const bool nothing) {
+  impl_->releases_nothing_after_reconnect_for_test.store(nothing, std::memory_order_relaxed);
 }
 
 void LivePaths::SetSilencedKindForTest(const mesh::PeerLinkKind kind) {
