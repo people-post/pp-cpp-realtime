@@ -8,8 +8,11 @@
 // one session that signals inside the session (live-products LP002); with --serve too, its mesh serves (a host whose
 // link names its own relay as the seat).
 //
-//   pp-realtime-lab-node [--port N] [--serve] [--live] [--seed <multiaddr>]... [--inbox <dir>]
-//                     [--tone N [--phone ios|android [--rules <variants>]]]
+//   pp-realtime-lab-node [--port N] [--serve] [--live] [--seed <multiaddr>]... [--own-node <multiaddr>]...
+//                     [--inbox <dir>] [--tone N [--phone ios|android [--rules <variants>]]]
+//
+// With --own-node a calling node's person owns the serving node at that address (V071): it is in no list of seeds or
+// directory nodes, and the device links to it at its start, as an open app does to its person's node.
 //
 // With --tone N a calling node has devices instead (LabAudio.h): its mic sends the hearing check's tone N, and
 // `state` says whose tone it hears; with --phone an emulated phone moves them and the OS's events are commands.
@@ -68,6 +71,7 @@
 #include "core/types/NetworkChange.h"
 #include "core/types/ProtocolIds.h"
 #include "live/LiveHearing.h"
+#include "live/LiveOwnNode.h"
 #include "live/LiveSessionPath.h"
 #include "live/hub/LiveMeshNetwork.h"
 #include "live/types/MediaSessionsOwner.h"
@@ -192,6 +196,8 @@ struct Options {
   bool serve = false;
   bool live = false;
   std::vector<std::string> seeds;
+  /** --own-node: serving nodes this device's person owns. */
+  std::vector<std::string> own_nodes;
   std::filesystem::path inbox;
   /** --tone, --phone, --rules (LabAudio.h). */
   LabAudioOptions audio;
@@ -208,6 +214,8 @@ bool ParseArgs(int argc, char** argv, Options& out) {
       out.live = true;
     } else if (arg == "--seed" && i + 1 < argc) {
       out.seeds.emplace_back(argv[++i]);
+    } else if (arg == "--own-node" && i + 1 < argc) {
+      out.own_nodes.emplace_back(argv[++i]);
     } else if (arg == "--inbox" && i + 1 < argc) {
       out.inbox = argv[++i];
     } else if (arg == "--tone" && i + 1 < argc) {
@@ -217,8 +225,9 @@ bool ParseArgs(int argc, char** argv, Options& out) {
     } else if (arg == "--rules" && i + 1 < argc) {
       out.audio.rules = argv[++i];
     } else {
-      std::cerr << "usage: pp-realtime-lab-node [--port N] [--serve] [--live] [--seed <multiaddr>]... [--inbox <dir>]"
-                   " [--tone N [--phone ios|android [--rules <variants>]]]\n";
+      std::cerr
+          << "usage: pp-realtime-lab-node [--port N] [--serve] [--live] [--seed <multiaddr>]..."
+             " [--own-node <multiaddr>]... [--inbox <dir>] [--tone N [--phone ios|android [--rules <variants>]]]\n";
       return false;
     }
   }
@@ -502,7 +511,7 @@ private:
                                                       [this](const std::string& key, const std::string& multiaddr) {
                                                         (void)host_->RegisterEndpoint(key, multiaddr);
                                                       }});
-    connectivity_->SetHopPolicy(SeedPolicy());
+    connectivity_->SetHopPolicy(HopPolicy());
   }
 
   void RegisterSeeds() {
@@ -510,6 +519,16 @@ private:
       for (const auto& seed : options_.seeds) {
         (void)dial->RegisterEndpoint(PeerIdOf(seed), seed);
       }
+      for (const auto& node : options_.own_nodes) {
+        (void)dial->RegisterEndpoint(PeerIdOf(node), node);
+      }
+    }
+  }
+
+  /** The links an open app holds to its person's nodes (`snapshot`'s links say when they are up). */
+  void LinkToOwnNodes() {
+    for (const auto& node : options_.own_nodes) {
+      connectivity_->TryEnsurePeerReachableAsync(PeerIdOf(node), [](auto) {});
     }
   }
 
@@ -572,6 +591,7 @@ private:
     mesh_deps.mesh_config = [mesh_config]() { return mesh_config; };
     mesh_deps.list_directory_nodes = [this]() { return SeedNodes(); };
     mesh_deps.list_dht_nodes = []() { return std::vector<mesh::MeshDirectoryNode>{}; };
+    mesh_deps.list_own_nodes = [this]() { return OwnNodes(); };
     mesh_deps.seed_dial_ok = []() { return true; };
     auto network = live::LiveMeshNetwork::Make(std::move(mesh_deps));
     if (!network) {
@@ -597,6 +617,7 @@ private:
     media_relay_->Wire();
     stack_->OnMeshServicesStarted();
     RegisterSeeds();
+    LinkToOwnNodes();
     return true;
   }
 
@@ -646,19 +667,34 @@ private:
     inbound_ = std::move(calls);
   }
 
-  /** The seeds as every role a reach asks of one (park, seed, introducer), as a product's org seeds. */
-  mesh::MeshHopPolicy SeedPolicy() const {
+  /** The seeds and the person's own nodes as every role a reach asks of one (park, seed, introducer). */
+  mesh::MeshHopPolicy HopPolicy() const {
     mesh::MeshHopPolicy policy;
-    for (const auto& seed : options_.seeds) {
+    const auto add = [&policy](const std::string& multiaddr, const mesh::MeshHopAffinity affinity) {
       mesh::MeshHopCandidate hop;
-      hop.peer_id = PeerIdOf(seed);
-      hop.multiaddr = seed;
-      hop.affinity = mesh::MeshHopAffinity::OrgSeed;
+      hop.peer_id = PeerIdOf(multiaddr);
+      hop.multiaddr = multiaddr;
+      hop.affinity = affinity;
       hop.advertises_circuit_relay = true;
       hop.roles = mesh::kReachRoleRendezvous | mesh::kReachRoleSeed | mesh::kReachRoleIntroducer;
       policy.candidates.push_back(std::move(hop));
+    };
+    for (const auto& seed : options_.seeds) {
+      add(seed, mesh::MeshHopAffinity::OrgSeed);
+    }
+    for (const auto& node : options_.own_nodes) {
+      add(node, mesh::MeshHopAffinity::Contact);
     }
     return policy;
+  }
+
+  /** The person's own nodes, as a product's records of its claims give them (V071). */
+  std::vector<live::LiveOwnNode> OwnNodes() const {
+    std::vector<live::LiveOwnNode> nodes;
+    for (const auto& node : options_.own_nodes) {
+      nodes.push_back(live::LiveOwnNode{.peer_id = PeerIdOf(node), .multiaddrs = {node}, .owned = true});
+    }
+    return nodes;
   }
 
   /** The seeds as a directory lists serving nodes: each relays circuits and media. */
