@@ -34,6 +34,8 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <set>
+#include <string>
 #include "calls/hub/tests/calls_on_owner.h"
 
 #include <gtest/gtest.h>
@@ -1657,6 +1659,46 @@ TEST_F(CallHopPathTest, InboundSfuAttachSkipsAPrivateHopThatNothingConfirmed) {
   ASSERT_TRUE(topo_->OnInboundSfuAttach(call_id, attach));
   AppRuntime::RunUIAndOwnerTasks();
   EXPECT_EQ(relay_->last_quote_hop, hop) << "confirmed on our LAN: taken";
+}
+
+// V069: each attach the owner sends is an attempt of its own. A guest that may not dial its address says so each time, so
+// the owner's retries run out and it is refused, with the reason, instead of waiting out its attach wait. The others'
+// attaches announce their streams: no attempt, no report.
+TEST_F(CallHopPathTest, AGuestThatMayNotDialTheAddressSaysSoToEachAttachOfTheOwner) {
+  const std::string call_id = "call:private-hop-again";
+  SeedJoinedCall(call_id, {"account:A", "account:B", "account:C"}, 1000);
+  host_->local_identity = "account:B";
+  CallHopPath::MediaRelayDeps deps;
+  deps.relay = relay_.get();
+  deps.dial = dial_.get();
+  deps.local_advertise_multiaddrs = {"/ip4/192.168.1.20/udp/4001/adp/2/p2p/12D3KooWGuest"};
+  SetRelayDeps(std::move(deps));
+  CallSfuAttachDetail attach;
+  attach.call_id = call_id;
+  attach.hop_peer_id = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
+  attach.hop_multiaddr = "/ip4/192.168.1.132/udp/59286/adp/2/p2p/" + attach.hop_peer_id;
+  const auto reports = [this] {
+    std::vector<std::string> ids;
+    for (const auto& d : host_->directs) {
+      if (d.type == CallControlType::CallSfuAttachFailed && d.peer_identity == "account:A") {
+        ids.push_back(CallControlCodec::DecodeSfuAttachFailed(d.detail_json).value().report_id);
+      }
+    }
+    return ids;
+  };
+
+  ASSERT_TRUE(topo_->OnInboundSfuAttach(call_id, attach, "account:A"));
+  ASSERT_EQ(reports().size(), 1u);
+  ASSERT_TRUE(topo_->OnInboundSfuAttach(call_id, attach, "account:C"));
+  EXPECT_EQ(reports().size(), 1u) << "another member's: the open report stands";
+
+  for (int retry = 1; retry <= kMaxSameHopRetries; ++retry) {
+    ASSERT_TRUE(topo_->OnInboundSfuAttach(call_id, attach, "account:A"));
+    EXPECT_EQ(reports().size(), 1u + retry);
+  }
+  EXPECT_EQ(relay_->quote_calls + relay_->attach_calls, 0) << "never dialed";
+  const std::vector<std::string> ids = reports();
+  EXPECT_EQ(std::set<std::string>(ids.begin(), ids.end()).size(), ids.size()) << "each its own id";
 }
 
 TEST_F(CallHopPathTest, InboundSfuAttachDeferredWhileSoftMigrateInFlight) {

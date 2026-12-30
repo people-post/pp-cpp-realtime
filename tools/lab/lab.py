@@ -223,18 +223,20 @@ def expect_media(s, name, state, seconds, publishers=1, max_gap_ms=STEADY_MAX_GA
 # --- Shapes -----------------------------------------------------------------------------------------------------------
 
 
-def devices(s, names, seeds, phone=None, rules=None, without=()):
+def devices(s, names, seeds, phone=None, rules=None, without=None):
     """Start a device in each namespace of `names`, its seeds `seeds`, all on this scenario's inbox. A current device
     sends the tone at its place (--tone) and says whose it hears; `phone` ("ios", "android") gives each current device
-    an emulated phone (--phone), under `rules` (the iPhone's variants, --rules). An older build takes none of these."""
+    an emulated phone (--phone), under `rules` (the iPhone's variants, --rules). An older build takes none of these.
+    `without`: a device's name to the seeds it does not know."""
     inbox = os.path.join(s.out, f"{s.name}-inbox")
     shutil.rmtree(inbox, ignore_errors=True)
     os.makedirs(inbox)
     nodes = []
     for i, name in enumerate(names):
         args = ["--inbox", inbox]
-        for seed in seeds if name not in without else []:
-            args += ["--seed", seed]
+        for seed in seeds:
+            if seed not in (without or {}).get(name, ()):
+                args += ["--seed", seed]
         audio = []
         if s.versions.get(name) != "old":
             audio = ["--tone", str(i % len(TONES_HZ))]
@@ -904,7 +906,7 @@ def room_without_internet(s, without=()):
     ips = {name: f"10.1.0.{i + 2}" for i, name in enumerate(names)}
     for name in names:
         n.host(name, "lan1", f"{ips[name]}/24")
-    a, b, c = devices(s, names, seeds, without=without)
+    a, b, c = devices(s, names, seeds, without={name: seeds for name in without})
     introduce([(a, ips["a"]), (b, ips["b"]), (c, ips["c"])])
     for node in (a, b, c):
         node.group("g1", [a, b, c])
@@ -947,6 +949,43 @@ def room_with_a_guest_who_does_not_know_the_node(s):
     """C39 — C38, but the third device has no link to the node: it alone is refused, and the two others go on
     as they were."""
     room_without_internet(s, without=("c",))
+
+
+def room_with_relays_that_are_gone(s):
+    """C41 — C38's room, but each device first knows three public relays that no longer answer (a router that leads
+    nowhere), the group call comes before any of them was missed, and the third device knows nothing of the node. The
+    caller asks its relays in turn and comes to the node; the third may not dial it, says so to each of the caller's
+    attaches, and is refused with the reason, long before its own wait for the relay (45 s) runs out."""
+    n = s.net
+    n.bridge("lan1")
+    n.host("r", "lan1", "10.1.0.1/24")
+    gone = []
+    for i in range(3):
+        n.bridge(f"far{i}")
+        n.host(f"far{i}", f"far{i}", f"11.0.{i + 1}.2/24")
+        gone.append(s.addr(s.node(f"far{i}", f"far{i}", "--serve"), f"11.0.{i + 1}.2"))
+    n.host("relay1", "lan1", "10.1.0.10/24", gateway="10.1.0.1")
+    room = s.addr(s.node("relay1", "relay1", "--serve"), "10.1.0.10")
+    names = ["a", "b", "c"]
+    ips = {name: f"10.1.0.{i + 2}" for i, name in enumerate(names)}
+    for name in names:
+        n.host(name, "lan1", f"{ips[name]}/24", gateway="10.1.0.1")
+    a, b, c = devices(s, names, gone + [room], without={"c": [room]})
+    introduce([(a, ips["a"]), (b, ips["b"]), (c, ips["c"])])
+    for node in (a, b, c):
+        node.group("g1", [a, b, c])
+    placed = a.call(b, c, group_id="g1")
+    s.expect("the group call is placed", placed.get("ok"), placed)
+    until([b, c], lambda st: all(x.get("ringing") for x in st.values()), 20)
+    b.accept()
+    until([a, b], lambda st: all(in_call(x) for x in st.values()), 45)
+    c.accept()
+    began = time.monotonic()
+    until([c], lambda st: all(in_call(x) for x in st.values()), 10)
+    left = until([c], lambda st: all(x.get("phase") == "Idle" for x in st.values()), 60)["c"]
+    s.results["told_after_s"] = round(time.monotonic() - began, 1)
+    s.results["end_reason"] = [call.get("end_reason") for call in left.get("calls", [])]
+    s.expect("c: told within 25 s that it cannot be in the call", time.monotonic() - began < 25, left)
 
 
 def roster_overtakes_the_accept(s):
@@ -1480,6 +1519,7 @@ SCENARIOS = {
     "C37": roster_overtakes_the_accept,
     "C38": room_without_internet,
     "C39": room_with_a_guest_who_does_not_know_the_node,
+    "C41": room_with_relays_that_are_gone,
 }
 
 # Run again between versions (CL004): which devices take the older build, each way round.
