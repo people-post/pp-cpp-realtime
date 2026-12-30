@@ -118,6 +118,8 @@ struct GroupHopJoinInput {
    */
   bool planned_is_own_node = false;
   std::set<std::string> durable_hops;
+  /** Who joins now. */
+  std::string joiner;
 };
 
 struct GroupHopJoinDecision {
@@ -143,7 +145,9 @@ bool ReachedByWhoRefusedThePlan(const std::string& hop, const std::map<std::stri
 /**
  * Pure (V050): keep the planned hop unless a report says it is unreachable; then, of the hops nobody ruled out, the
  * first ranked that whoever refused the plan has reached. None: one still unknown to them, which the most others
- * reached (`planned_is_own_node` narrows it). None left: refuse the joiner.
+ * reached (`planned_is_own_node` narrows it). None left: refuse the joiner. On a node of the initiator's person it is
+ * refused only when its own report refused the plan: else the plan stays, and who cannot use the node finds so at its
+ * attach and is refused there, whoever answered first.
  */
 GroupHopJoinDecision DecideGroupHopAtJoin(const GroupHopJoinInput& in);
 

@@ -8,11 +8,12 @@
 // one session that signals inside the session (live-products LP002); with --serve too, its mesh serves (a host whose
 // link names its own relay as the seat).
 //
-//   pp-realtime-lab-node [--port N] [--serve] [--live] [--seed <multiaddr>]... [--own-node <multiaddr>]...
-//                     [--inbox <dir>] [--tone N [--phone ios|android [--rules <variants>]]]
+//   pp-realtime-lab-node [--port N] [--serve] [--live] [--seed <multiaddr>]... [--own-node <multiaddr>[,...]]...
+//                     [--own-nodes-cold] [--inbox <dir>] [--tone N [--phone ios|android [--rules <variants>]]]
 //
 // With --own-node a calling node's person owns the serving node at that address (V071): it is in no list of seeds or
-// directory nodes, and the device parks at it at its start, as an open app does at its person's node.
+// directory nodes, and the device parks at it at its start, as an open app does at its person's node; not with
+// --own-nodes-cold. Several addresses of one node are given with commas between, best first: it parks at the last.
 //
 // With --tone N a calling node has devices instead (LabAudio.h): its mic sends the hearing check's tone N, and
 // `state` says whose tone it hears; with --phone an emulated phone moves them and the OS's events are commands.
@@ -196,8 +197,9 @@ struct Options {
   bool serve = false;
   bool live = false;
   std::vector<std::string> seeds;
-  /** --own-node: serving nodes this device's person owns. */
-  std::vector<std::string> own_nodes;
+  /** --own-node: serving nodes this device's person owns, the addresses of each. */
+  std::vector<std::vector<std::string>> own_nodes;
+  bool own_nodes_cold = false;
   std::filesystem::path inbox;
   /** --tone, --phone, --rules (LabAudio.h). */
   LabAudioOptions audio;
@@ -215,7 +217,13 @@ bool ParseArgs(int argc, char** argv, Options& out) {
     } else if (arg == "--seed" && i + 1 < argc) {
       out.seeds.emplace_back(argv[++i]);
     } else if (arg == "--own-node" && i + 1 < argc) {
-      out.own_nodes.emplace_back(argv[++i]);
+      std::istringstream list(argv[++i]);
+      std::vector<std::string>& addresses = out.own_nodes.emplace_back();
+      for (std::string address; std::getline(list, address, ',');) {
+        addresses.push_back(address);
+      }
+    } else if (arg == "--own-nodes-cold") {
+      out.own_nodes_cold = true;
     } else if (arg == "--inbox" && i + 1 < argc) {
       out.inbox = argv[++i];
     } else if (arg == "--tone" && i + 1 < argc) {
@@ -225,9 +233,9 @@ bool ParseArgs(int argc, char** argv, Options& out) {
     } else if (arg == "--rules" && i + 1 < argc) {
       out.audio.rules = argv[++i];
     } else {
-      std::cerr
-          << "usage: pp-realtime-lab-node [--port N] [--serve] [--live] [--seed <multiaddr>]..."
-             " [--own-node <multiaddr>]... [--inbox <dir>] [--tone N [--phone ios|android [--rules <variants>]]]\n";
+      std::cerr << "usage: pp-realtime-lab-node [--port N] [--serve] [--live] [--seed <multiaddr>]..."
+                   " [--own-node <multiaddr>[,...]]... [--own-nodes-cold] [--inbox <dir>] [--tone N [--phone "
+                   "ios|android [--rules <variants>]]]\n";
       return false;
     }
   }
@@ -520,7 +528,7 @@ private:
         (void)dial->RegisterEndpoint(PeerIdOf(seed), seed);
       }
       for (const auto& node : options_.own_nodes) {
-        (void)dial->RegisterEndpoint(PeerIdOf(node), node);
+        (void)dial->RegisterEndpoint(PeerIdOf(node.back()), node.back());
       }
     }
   }
@@ -528,7 +536,7 @@ private:
   /** An open app is parked at its person's node (`snapshot`'s own_nodes_up says how many it has a link to). */
   void ParkAtOwnNodes() {
     for (const auto& node : options_.own_nodes) {
-      connectivity_->Rendezvous().PreferLateReserve(PeerIdOf(node));
+      connectivity_->Rendezvous().PreferLateReserve(PeerIdOf(node.back()));
     }
   }
 
@@ -617,7 +625,9 @@ private:
     media_relay_->Wire();
     stack_->OnMeshServicesStarted();
     RegisterSeeds();
-    ParkAtOwnNodes();
+    if (!options_.own_nodes_cold) {
+      ParkAtOwnNodes();
+    }
     return true;
   }
 
@@ -683,7 +693,7 @@ private:
       add(seed, mesh::MeshHopAffinity::OrgSeed);
     }
     for (const auto& node : options_.own_nodes) {
-      add(node, mesh::MeshHopAffinity::Contact);
+      add(node.back(), mesh::MeshHopAffinity::Contact);
     }
     return policy;
   }
@@ -692,7 +702,7 @@ private:
   std::vector<live::LiveOwnNode> OwnNodes() const {
     std::vector<live::LiveOwnNode> nodes;
     for (const auto& node : options_.own_nodes) {
-      nodes.push_back(live::LiveOwnNode{.peer_id = PeerIdOf(node), .multiaddrs = {node}, .owned = true});
+      nodes.push_back(live::LiveOwnNode{.peer_id = PeerIdOf(node.back()), .multiaddrs = node, .owned = true});
     }
     return nodes;
   }
@@ -1206,7 +1216,7 @@ private:
     o.set("media_relay", snap.serving.media_relay);
     if (!options_.own_nodes.empty()) {
       o.set("own_nodes_up", static_cast<int64_t>(std::ranges::count_if(options_.own_nodes, [this](const auto& node) {
-              return connectivity_->PeerLanConfirmed(PeerIdOf(node));
+              return connectivity_->PeerLanConfirmed(PeerIdOf(node.back()));
             })));
     }
     if (snap.media_relay) {

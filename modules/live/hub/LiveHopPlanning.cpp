@@ -250,6 +250,7 @@ LiveHopPlanning::JoinOutcome LiveHopPlanning::ResolveAtJoin(const std::string& c
   if (in.planned_is_own_node) {
     in.durable_hops = ranking_.DurableHopIds();
   }
+  in.joiner = joiner_identity;
   if (auto reports = accept_reports_.find(call_id); reports != accept_reports_.end()) {
     for (const std::string& identity : joined_remotes) {
       if (auto it = reports->second.find(identity); it != reports->second.end()) {
@@ -273,14 +274,11 @@ LiveHopPlanning::JoinOutcome LiveHopPlanning::ResolveAtJoin(const std::string& c
                          LivePlannedHop{decision.hop, ranking_.HopMultiaddr(decision.hop)}};
     }
     case GroupHopAtJoin::RefuseJoiner: {
-      const auto joiner = in.reports.find(joiner_identity);
-      const bool cannot_use_own_node =
-          in.planned_is_own_node && joiner != in.reports.end() && !joiner->second.planned_hop_ok.value_or(true);
       log().warning << "group hop: no hop every participant reaches — refuse joiner="
                     << pp::logging::LogId(joiner_identity) << " call_id=" << pp::logging::LogId(call_id)
                     << " planned=" << in.planned_hop << " ranked=" << in.ranked_hops.size()
                     << " reports=" << in.reports.size();
-      return JoinOutcome{JoinOutcome::Action::RefuseJoiner, std::nullopt, cannot_use_own_node};
+      return JoinOutcome{JoinOutcome::Action::RefuseJoiner, std::nullopt, in.planned_is_own_node};
     }
   }
   return {};

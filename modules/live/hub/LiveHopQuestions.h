@@ -75,7 +75,7 @@ public:
   void Ask(const LiveSessionId& session, const std::vector<LivePlannedHop>& hops);
   /** What `hop` said; with `gate`, terms it refuses count as Failed. */
   LiveHopAnswer Of(const LiveSessionId& session, const std::string& hop_peer_id, const QuoteGate& gate = {}) const;
-  /** `wake` once, when a question of `session` has ended or its questions are forgotten. */
+  /** `wake` once, when a question of `session` has ended or its questions are forgotten; now, when it asked none. */
   void WhenOneEnds(const LiveSessionId& session, std::function<void()> wake);
   /** What was asked for `session` counts no more: its pick is over, or its media stopped. */
   void Forget(const LiveSessionId& session);

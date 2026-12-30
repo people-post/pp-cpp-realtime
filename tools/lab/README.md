@@ -74,7 +74,8 @@ simulator and its golden traces cannot show. Why and how it was decided: [comms-
   | `{"cmd":"state"}` | `{"event":"state",…}`: `session`, `seated`, `taken`, `refused` (in-band signals), `signals` (`from`, `kind`), `data` (`from`, `text`) |
 
   Flags: `--port N`, `--seed <multiaddr>` (repeatable), `--own-node <multiaddr>` (repeatable: a serving node this
-  device's person owns, V071; the device parks at it at its start), `--inbox <dir>`, `--serve`, `--live`, `--tone N` (0–7),
+  device's person owns, V071, its addresses with commas between; the device parks at it at its start, at the last
+  address, unless `--own-nodes-cold`), `--inbox <dir>`, `--serve`, `--live`, `--tone N` (0–7),
   `--phone ios|android` (needs `--tone`), `--rules <variants>` (needs `--phone ios`). Its `ready` line carries
   `identity_key` (hex) in the live mode. It prints
   `{"event":"ready","peer_id":…,"account":…,"listen":[…]}` first; its log (stderr) names each command and teardown step.
@@ -148,12 +149,15 @@ counters and fails on hearing is a finding.
 | C49 | C47, each device having missed the relays that are gone before (C42) | Within 7 s |
 | C50 | Three devices, each behind its own cone NAT; a seed outside, and each person's node on a public address | The group call goes over the seed; the node carries nobody |
 | C51 | C50 without a seed | The node carries the three |
+| C52 | C46, but the device that does not know the node is the one that answered first | The caller and the third are on the node; the first alone is told, within a second |
+| C53 | C1's LAN with no serving node outside; the node of C45 is on it, and its record names the router's public address before the LAN one; the router does not lead the LAN to that address | All three on the node, at which they are parked |
+| C54 | C53, but the third device is not parked at the node | As C53 |
 
 Versions (`VERSIONS` in `lab.py`): C1 with either device older, C7 with the joiner older or the two others older, C9
 with the rejoiner or the one who stayed older, C10 with an answerer or the owner older, C16 with the device that missed
 the add or the one it missed older. C21 with either device older, C22 with the one that moves or the other one
 older, C25 and C26 with the one that moves or the two others older. C38 with the caller older or the two
-others older. C45, C47 and C50 with the two others older, C46 with the third older: an older lab node knows no own
+others older. C45, C47 and C50 with the two others older, C46 with the third older, C52 with the first older: an older lab node knows no own
 nodes, so it has the node as a seed. C30 and C32 with either older: with the one that stayed older as with none; an older caller that moves
 makes no new try, so its call stays on the relay (C30); an older called one that moves has 40 s (the second punch).
 C11–C15 have no older runs: no released build has the live mode, and calls do not use the signal channel. C17 has none

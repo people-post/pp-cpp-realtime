@@ -223,12 +223,13 @@ def expect_media(s, name, state, seconds, publishers=1, max_gap_ms=STEADY_MAX_GA
 # --- Shapes -----------------------------------------------------------------------------------------------------------
 
 
-def devices(s, names, seeds, phone=None, rules=None, without=None, own=()):
+def devices(s, names, seeds, phone=None, rules=None, without=None, own=(), cold=()):
     """Start a device in each namespace of `names`, its seeds `seeds`, all on this scenario's inbox. A current device
     sends the tone at its place (--tone) and says whose it hears; `phone` ("ios", "android") gives each current device
     an emulated phone (--phone), under `rules` (the iPhone's variants, --rules). An older build takes none of these.
     `without`: a device's name to the nodes it does not know. `own`: serving nodes each device's person owns
-    (--own-node); an older build has no such list, so there the node is a seed."""
+    (--own-node: one node's addresses with commas between); an older build has no such list, so there the node is a seed,
+    at its last address. `cold`: devices that do not park at it at their start."""
     inbox = os.path.join(s.out, f"{s.name}-inbox")
     shutil.rmtree(inbox, ignore_errors=True)
     os.makedirs(inbox)
@@ -240,7 +241,9 @@ def devices(s, names, seeds, phone=None, rules=None, without=None, own=()):
                 args += ["--seed", seed]
         for node in own:
             if node not in (without or {}).get(name, ()):
-                args += ["--seed" if s.versions.get(name) == "old" else "--own-node", node]
+                args += ["--seed", node.split(",")[-1]] if s.versions.get(name) == "old" else ["--own-node", node]
+        if name in cold and s.versions.get(name) != "old":
+            args += ["--own-nodes-cold"]
         audio = []
         if s.versions.get(name) != "old":
             audio = ["--tone", str(i % len(TONES_HZ))]
@@ -951,6 +954,9 @@ def room_without_internet(s, without=(), own=False):
             s.expect(f"{name}: in the call on the relay", in_call(state) and state.get("media_path") == "hop", state)
         steady(s, [a, b, c], seconds=5, publishers=2)
         return
+    if "b" in without:
+        second_leaves_for_the_node(s, a, b, c, began)
+        return
     left = until([c], lambda st: all(x.get("phase") == "Idle" for x in st.values()), 10)["c"]
     s.expect("c: told it cannot be in the call", left.get("phase") == "Idle", left)
     # The two others wait for no relay: their call reads Live again at once, on the link they had.
@@ -973,6 +979,60 @@ def room_with_a_guest_who_does_not_know_the_node(s):
 def own_node_in_the_room(s):
     """C45 — C38, the node being one each device's person owns (V071): no seed, no directory lists it."""
     room_without_internet(s, own=True)
+
+
+def second_leaves_for_the_node(s, a, b, c, began):
+    """C52's end: the first who answered cannot use the node, the one who answers now can. The caller and the third take
+    the node, and the first alone is told."""
+    until([a, c], lambda st: all(in_call(x) and x.get("media_path") == "hop" and x.get("media_status") == "Live"
+                                 and publishers(x) for x in st.values()), 30)
+    s.results["on_the_relay_after_s"] = round(time.monotonic() - began, 1)
+    left = until([b], lambda st: all(x.get("phase") == "Idle" for x in st.values()), 45)["b"]
+    s.results["told_after_s"] = round(time.monotonic() - began, 1)
+    s.expect("b: told it cannot be in the call", left.get("phase") == "Idle", left)
+    for node in (a, c):
+        state = node.state()
+        s.expect(f"{node.name}: in the call on the relay", in_call(state) and state.get("media_path") == "hop", state)
+    steady(s, [a, c], seconds=5, publishers=1)
+
+
+def own_node_the_second_does_not_know(s):
+    """C52 — C46, but the device that does not know the node is the one that answered first."""
+    room_without_internet(s, without=("b",), own=True)
+
+
+def own_node_with_two_addresses(s, cold=()):
+    """C53 — three devices at home on the LAN of their person's node, whose record names the router's public address
+    first and the LAN one after it; the router does not lead the LAN to its own public address. There is no other relay.
+    The devices are parked at the node (not those in `cold`), so the call is on it whatever address is named."""
+    names = ["a", "b", "c"]
+    _, ips = lan(s, names, relays=0)
+    s.net.host("own", "lan1", "10.1.0.10/24", "10.1.0.1")
+    node = s.node("own", "own", "--serve")
+    a, b, c = devices(s, names, [], own=[s.addr(node, "11.0.0.2") + "," + s.addr(node, "10.1.0.10")], cold=cold)
+    linked_to_their_node(s, [n for n in (a, b, c) if n.name not in cold])
+    introduce([(a, ips["a"]), (b, ips["b"]), (c, ips["c"])])
+    for device in (a, b, c):
+        device.group("g1", [a, b, c])
+    placed = a.call(b, c, group_id="g1")
+    s.expect("the group call is placed", placed.get("ok"), placed)
+    until([b, c], lambda st: all(x.get("ringing") for x in st.values()), 20)
+    b.accept()
+    until([a, b], lambda st: all(in_call(x) for x in st.values()), 45)
+    c.accept()
+    began = time.monotonic()
+    three = until([a, b, c], lambda st: all(in_call(x) and x.get("media_path") == "hop" and len(publishers(x)) >= 2
+                                            for x in st.values()), 60)
+    s.results["on_the_relay_after_s"] = round(time.monotonic() - began, 1)
+    for name, state in three.items():
+        s.expect(f"{name}: in the call on the relay", in_call(state) and state.get("media_path") == "hop", state)
+    steady(s, [a, b, c], seconds=5, publishers=2)
+
+
+def own_node_with_two_addresses_not_parked(s):
+    """C54 — C53, but the third device is not parked at the node: it is told the public address, and its mesh reaches
+    the node at the LAN one, which it knows too."""
+    own_node_with_two_addresses(s, cold=("c",))
 
 
 def own_node_a_guest_does_not_know(s):
@@ -1736,6 +1796,9 @@ SCENARIOS = {
     "C49": own_node_and_relays_missed_before,
     "C50": own_node_on_the_internet,
     "C51": own_node_alone_on_the_internet,
+    "C52": own_node_the_second_does_not_know,
+    "C53": own_node_with_two_addresses,
+    "C54": own_node_with_two_addresses_not_parked,
 }
 
 # Run again between versions (CL004): which devices take the older build, each way round.
@@ -1754,6 +1817,7 @@ VERSIONS = {
     "C38": [{"a": "old"}, {"b": "old", "c": "old"}],
     "C45": [{"b": "old", "c": "old"}],
     "C46": [{"c": "old"}],
+    "C52": [{"b": "old"}],
     "C47": [{"b": "old", "c": "old"}],
     "C50": [{"b": "old", "c": "old"}],
 }

@@ -278,6 +278,10 @@ GroupHopJoinDecision DecideGroupHopAtJoin(const GroupHopJoinInput& in) {
     out.hop = unknown;
     return out;
   }
+  const auto joiner = in.reports.find(in.joiner);
+  if (in.planned_is_own_node && (joiner == in.reports.end() || !RefusedPlan(joiner->second))) {
+    return out;
+  }
   out.action = GroupHopAtJoin::RefuseJoiner;
   return out;
 }

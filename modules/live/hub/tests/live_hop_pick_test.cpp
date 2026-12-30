@@ -1121,6 +1121,13 @@ TEST(OwnersQuestionTest, AWaitingWalkEndsWhenThePathMovedOnOrTheMediaStopped) {
       << "an answer to a call that ended is nobody's";
 }
 
+TEST(OwnersQuestionTest, WhoWaitsForACallThatAskedNothingIsWokenAtOnce) {
+  RingRig ring;
+  int woken = 0;
+  ring.planning.Questions().WhenOneEnds("call:never", [&woken] { ++woken; });
+  EXPECT_EQ(woken, 1);
+}
+
 TEST(OwnersQuestionTest, AnAnswerAfterItsTimeDecidesNothing) {
   RingRig ring;
   ring.Ring();
@@ -1206,9 +1213,12 @@ TEST(OwnNodesJoinTest, AGuestWhoCannotUseTheOwnersNodeMovesTheCallOnlyToAKnownRe
   ring.planning.NoteAcceptReport("call:1", "account:B", cannot);
   ring.planning.NoteAcceptReport("call:1", "account:C", can);
   outcome = ring.planning.ResolveAtJoin("call:1", "account:C", ring.invitees);
-  EXPECT_EQ(outcome.action, Action::RefuseJoiner);
-  EXPECT_FALSE(outcome.joiner_cannot_use_own_node) << "it is not the joiner who cannot";
+  EXPECT_EQ(outcome.action, Action::Proceed);
+  EXPECT_FALSE(outcome.adjusted_plan) << "it is not the joiner who cannot: B is refused at its attach";
 
+  ring.planning.Forget("call:1");
+  ring.Ring();
+  ring.planning.NoteAcceptReport("call:1", "account:B", cannot);
   can.reachable_hops = {"own1", device};
   ring.planning.NoteAcceptReport("call:1", "account:C", can);
   outcome = ring.planning.ResolveAtJoin("call:1", "account:C", ring.invitees);

@@ -107,7 +107,12 @@ LiveHopAnswer LiveHopQuestions::Of(const LiveSessionId& session, const std::stri
 }
 
 void LiveHopQuestions::WhenOneEnds(const LiveSessionId& session, std::function<void()> wake) {
-  sessions_[session].waiting.push_back(std::move(wake));
+  const auto asked = sessions_.find(session);
+  if (asked == sessions_.end()) {
+    wake(); // nothing asked: nothing to wait for
+    return;
+  }
+  asked->second.waiting.push_back(std::move(wake));
 }
 
 void LiveHopQuestions::Forget(const LiveSessionId& session) {
