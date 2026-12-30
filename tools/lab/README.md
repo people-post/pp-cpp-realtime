@@ -135,6 +135,7 @@ counters and fails on hearing is a finding.
 | C37 | C7's, each device behind its own cone NAT (C25's network); the third's CallAccept reaches the caller 0.3 s late, after the roster that has them in, and again while the caller's attach to the relay is under way | As C7: the caller is on the relay with the others, hears both and is heard by both |
 | C38 | C7's in a room: the serving node on the devices' own LAN, no router, no internet | As C7, on the node in the room (within 1 s of the third's answer) |
 | C39 | C38's; the third device knows nothing of the node | It alone is refused and told; the two others keep the link they had, hearing each other, and their call reads Live again within 5 s |
+| C40 | C41's, but every device knows the node | The caller asks its relays in turn and comes to the node; all three on its relay within 15 s of the third's answer |
 | C41 | C38's room; each device first knows three public relays that no longer answer, the call comes before any was missed, and the third device knows nothing of the node | The caller asks its relays in turn; the third is told within 25 s of its answer that it cannot be in the call |
 | C42 | C41's, but every device knows the node, and each has already missed the three relays | All three on the node's relay within 5 s of the third's answer |
 
