@@ -321,6 +321,67 @@ TEST(LiveHopRankingTest, SaysWhichHopsCanBeReachedByPeerId) {
   EXPECT_FALSE(IsPrivateHopMa(""));
 }
 
+// A relay that advertises itself and is held down by the mesh's reach record is tried after every other, a contact's
+// device too: it costs a walk its whole quote timeout. It is still tried when there is no other.
+TEST(LiveHopRankingTest, AHeldDownRelayThatAdvertisesItselfIsTheLastToTry) {
+  const std::string seed = kPeers[0];
+  const std::string down = kPeers[1];
+  const std::string up = kPeers[2];
+  Rig rig({seed});
+  rig.deps.list_media_relay_peers = [down, up]() { return std::vector<std::string>{down, up}; };
+  const auto ids = [&rig] {
+    std::vector<std::string> out;
+    for (const mesh::MeshHopCandidate& hop : rig.ranking.Ranked()) {
+      out.push_back(hop.peer_id);
+    }
+    return out;
+  };
+  const std::vector<std::string> before = ids();
+  ASSERT_EQ(before.size(), 3U);
+  EXPECT_EQ(before[1], down) << "the order without a mark";
+  rig.deps.reach_held_down = [down](const std::string& peer) { return peer == down; };
+  EXPECT_EQ(ids(), (std::vector<std::string>{seed, up, down}));
+
+  rig.deps.list_media_relay_peers = [down]() { return std::vector<std::string>{down}; };
+  rig.deps.reach_held_down = [](const std::string&) { return true; };
+  EXPECT_EQ(ids(), std::vector<std::string>{down}) << "a configured seed that is held down is no hop, as before";
+}
+
+// The same for listed relays, which go before a contact's device while they are up, by both rules at the end of the
+// ranking: durable relays go first, and a device that states no node version counts as older than preferred.
+TEST(LiveHopRankingTest, ListedRelaysHeldDownGoAfterAContactsDevice) {
+  const std::string device = "12D3KooWContactsDevice";
+  Rig rig(std::vector<std::string>{});
+  rig.deps.list_directory_nodes = [] {
+    std::vector<mesh::MeshDirectoryNode> out;
+    for (const std::string& peer : kPeers) {
+      mesh::MeshDirectoryNode node;
+      node.peer_id = peer;
+      node.multiaddrs = {SeedAddr(peer)};
+      node.media_relay = true;
+      node.node_version = "3.0.0";
+      out.push_back(std::move(node));
+    }
+    return out;
+  };
+  rig.deps.preferred_min_node_version = "2.0.0";
+  rig.deps.list_media_relay_peers = [device] {
+    return std::vector<std::string>{device, kPeers[0], kPeers[1], kPeers[2]};
+  };
+  const auto ids = [&rig] {
+    std::vector<std::string> out;
+    for (const mesh::MeshHopCandidate& hop : rig.ranking.Ranked()) {
+      out.push_back(hop.peer_id);
+    }
+    return out;
+  };
+  EXPECT_EQ(ids(), (std::vector<std::string>{kPeers[0], kPeers[1], kPeers[2], device})) << "all up";
+  rig.deps.reach_held_down = [](const std::string& peer) {
+    return std::find(kPeers.begin(), kPeers.end(), peer) != kPeers.end();
+  };
+  EXPECT_EQ(ids(), (std::vector<std::string>{device, kPeers[0], kPeers[1], kPeers[2]}));
+}
+
 // V050 at the third join: a relay this device cannot dial is no adjustment, whoever else reached it. The pick would skip
 // it and could end on the planned one, which someone in the call refused.
 TEST(LiveHopPlanningTest, TheAdjustmentIsARelayThisDeviceCanDial) {

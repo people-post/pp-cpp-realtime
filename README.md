@@ -67,6 +67,8 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v1.7.2**: a group call ranks a relay that the mesh holds down after every other one. No API change, nothing new on the
+  wire.
 - **v1.7.1**: an end that gets a path back from its peer keeps it as the standby only if the peer was heard on it in the
   1.5 s before the call left it, or since (K018).
 - **v1.7.0**: a 1:1 call that lost its last path asks for the relay together with the direct dial, for every pair, and goes
