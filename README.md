@@ -67,6 +67,9 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v1.7.3**: a group call forms on the relay in the room it is in: an accept calls that relay unreachable only if this
+  device is still not confirmed on its LAN when the accept goes out. The owner does not move the group to a named relay
+  that it cannot take itself, and answers whoever waited for a move when it ends. No API change, nothing new on the wire.
 - **v1.7.2**: a group call ranks a relay that the mesh holds down after every other one. No API change, nothing new on the
   wire.
 - **v1.7.1**: an end that gets a path back from its peer keeps it as the standby only if the peer was heard on it in the
