@@ -48,7 +48,7 @@ LiveHopPick::Ranked LiveHopPick::Rank(const LiveHopAsk& ask) const {
   const LiveHopScope hop_scope = ranking_.ScopeForPeers(ask.peer_identities);
   const bool lan_ok = ranking_.LanConfirmedForPeers(ask.peer_identities);
   const bool prefer_local_flag =
-      deps_.prefer_local_as_hop && deps_.relay && deps_.relay->IsStarted() && !local_peer_id.empty();
+      deps_.MayHostHop() && deps_.relay && deps_.relay->IsStarted() && !local_peer_id.empty();
   if (prefer_local_flag && local_ma.empty()) {
     log().warning << "PreferLocal skipped: no advertise multiaddr for local hop";
   }

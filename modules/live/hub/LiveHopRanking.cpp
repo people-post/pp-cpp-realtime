@@ -127,7 +127,7 @@ bool LiveHopRanking::HasCandidates() const {
   if (!deps_ || !deps_->relay || !deps_->dial) {
     return false;
   }
-  if (deps_->prefer_local_as_hop && deps_->relay->IsStarted()) {
+  if (deps_->MayHostHop() && deps_->relay->IsStarted()) {
     return true;
   }
   for (const mesh::MeshHopCandidate& hop : Ranked()) {

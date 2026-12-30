@@ -66,6 +66,15 @@ struct LiveHopRelayDeps {
    * themselves into the SFU host role (dogfood crash + Connection reset for peers).
    */
   bool prefer_local_as_hop = false;
+  /**
+   * The mesh's word that this device's own relay takes work now, read at each pick (its owner turns it on and off while
+   * calls run). Null = it does (tests).
+   */
+  std::function<bool()> serves_media_relay;
+
+  /** This device may host a session's hop now: it is one that hosts, and its relay takes work. */
+  bool MayHostHop() const { return prefer_local_as_hop && (!serves_media_relay || serves_media_relay()); }
+
   /** For same-/24 hop ranking only (wildcard bind cleared). */
   std::string local_listen_multiaddr;
   /**

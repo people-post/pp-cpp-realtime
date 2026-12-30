@@ -398,6 +398,41 @@ protected:
   live_testing::LiveTestMesh mesh_;
 };
 
+// The host's settings alone make no relay: a device whose relay takes no work must not say it is one, nor put its own
+// call on itself, where everyone else would be refused.
+TEST_F(LiveMeshNetworkOnAHostTest, ADeviceIsARelayOnlyWhileItsMeshSaysItServes) {
+  auto config = std::make_shared<MeshConfig>();
+  config->node_enabled = true;
+  config->capabilities.media_relay = true;
+  LiveMeshNetwork::Deps deps = mesh_.Deps();
+  deps.host = [this] { return &host_; };
+  deps.mesh_config = [config] { return config; };
+  auto network = LiveMeshNetwork::Make(std::move(deps));
+  ASSERT_TRUE(network);
+  LiveDevice device;
+  const LiveHopRelayDeps hops = (*network)->HopRelay(device); // bound once, when the mesh came up
+  ASSERT_TRUE(mesh_.connectivity.LocalView()->media_relay_started) << "started on every host";
+  ASSERT_TRUE(hops.prefer_local_as_hop) << "the settings say a relay";
+  EXPECT_FALSE((*network)->ServesMediaRelay());
+  EXPECT_FALSE(hops.MayHostHop());
+
+  ASSERT_TRUE(host_.SetMediaRelayServeInbound(true));
+  mesh_.connectivity.Wire(); // the view read again
+  EXPECT_TRUE((*network)->ServesMediaRelay());
+  EXPECT_TRUE(hops.MayHostHop()) << "the same binding: turned on after it was made";
+
+  ASSERT_TRUE(host_.SetMediaRelayServeInbound(false));
+  mesh_.connectivity.Wire();
+  EXPECT_FALSE((*network)->ServesMediaRelay());
+  EXPECT_FALSE(hops.MayHostHop());
+
+  ASSERT_TRUE(host_.SetMediaRelayServeInbound(true));
+  mesh_.connectivity.Wire();
+  config->node_enabled = false;
+  EXPECT_FALSE((*network)->ServesMediaRelay()) << "a client never is one, whatever its mesh serves (V030)";
+  EXPECT_FALSE((*network)->HopRelay(device).MayHostHop());
+}
+
 // The redial's hold, the failover and the heartbeats read these from the paths: a time the host's settings name must
 // arrive there (they come from its config file, which core's MeshConfigFromObject reads).
 TEST_F(LiveMeshNetworkOnAHostTest, ATimerInTheHostsSettingsReachesThePairsPaths) {

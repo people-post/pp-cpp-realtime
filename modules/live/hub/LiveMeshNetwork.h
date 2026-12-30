@@ -181,7 +181,7 @@ public:
   std::string LocalPeerId() const;
   /** The relays this node is parked on (H013). */
   std::vector<std::string> ParkedRelays() const;
-  /** This node serves as a media relay: a node by role and settings, its relay running (V030). */
+  /** This node serves as a media relay: a node by role and settings, its relay taking work now (V030). */
   bool ServesMediaRelay() const;
   /** The app's mesh config (defaults when none is wired). */
   std::shared_ptr<const MeshConfig> Config() const;
