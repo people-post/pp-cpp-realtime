@@ -474,6 +474,8 @@ and were corrected; what was found is noted.
      version shares — S5e step 4, decided 2026-12-10);
    - **a numbered move**, `call_group_relay {call_id, version, relay, relay_multiaddr, owner}`, sent only by the owner; a member follows
      the highest version from the current owner and ignores everything else, so the claims become one comparison.
+     A member that may not dial the relay named (V035) leaves its seat and reports, as one that never had a seat:
+     the group is leaving that relay.
      `call_sfu_attach` keeps its other meaning (a publisher's stream). Additive on the wire;
    - **an explicit hand-over**: when the owner leaves, or V067 marks it gone, the next by the rule re-announces the
      current relay at version + 1 and takes over the failure reports and the re-picks. If the relay itself is lost and

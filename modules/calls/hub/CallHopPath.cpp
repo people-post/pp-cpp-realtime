@@ -1038,7 +1038,8 @@ Roe<void> CallHopPath::OnInboundSfuAttach(const std::string& call_id, const Call
   }
   const bool moved = LeaveHopForOwnerMove(call_id, attach, sender); // a move leaves the old seat first
   StepPath(LivePathEvent::RelayAttach, call_id);
-  if (!moved && SettleInboundSfuAttachWithoutDial(call_id, attach)) {
+  // Moved or not, a relay is dialed only where this device may (V035).
+  if (moved ? RefusePrivateHopMultiaddr(call_id, attach) : SettleInboundSfuAttachWithoutDial(call_id, attach)) {
     return {};
   }
   StartInboundSfuAttach(call_id, attach);
@@ -1086,7 +1087,8 @@ bool CallHopPath::TakeGroupRelay(const std::string& call_id) {
   }
   const bool moved = LeaveSeatForMove(call_id, group_relay_.relay); // a move leaves the old seat first
   StepPath(LivePathEvent::RelayAttach, call_id);
-  if (!moved && SettleInboundSfuAttachWithoutDial(call_id, attach)) {
+  // Moved or not, a relay is dialed only where this device may (V035).
+  if (moved ? RefusePrivateHopMultiaddr(call_id, attach) : SettleInboundSfuAttachWithoutDial(call_id, attach)) {
     return true;
   }
   StartInboundSfuAttach(call_id, attach);

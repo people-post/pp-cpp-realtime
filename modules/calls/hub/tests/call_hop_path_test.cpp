@@ -2624,6 +2624,125 @@ protected:
   }
 };
 
+/** A guest on the group's relay, whose owner moves the group to one named at a private address in the guest's subnet. */
+class MovedGuestTest : public HopRefuseReportTest, public ::testing::WithParamInterface<bool> {
+protected:
+  const std::string room_hop = "12D3KooW9xCm2jWjNVrwh51SWCQBMYdMyeU3NpT85QhLVkF6PcNM";
+  const std::string named_ma = "/ip4/192.168.1.132/udp/4001/adp/2/p2p/" + room_hop;
+  bool confirmed = false;
+  int quotes = 0;
+  int attaches = 0;
+
+  /** The guest's wiring, with the relays set on it; then its seat on the group's relay. */
+  void SeatGuest(std::vector<std::string> own_relays = {}) {
+    CallHopPath::MediaRelayDeps deps;
+    deps.relay = relay_.get();
+    deps.dial = dial_.get();
+    deps.local_advertise_multiaddrs = {"/ip4/192.168.1.20/udp/4001/adp/2/p2p/12D3KooWGuest"};
+    deps.own_relays = std::move(own_relays);
+    deps.peer_lan_confirmed = [this](const std::string&) { return confirmed; };
+    SetRelayDeps(std::move(deps));
+    dial_->force_dialable[room_hop] = true;
+    BeginANewAttach();
+    ASSERT_TRUE(topo_->IsSfuAttached());
+    quotes = relay_->quote_calls;
+    attaches = relay_->attach_calls;
+  }
+
+  /** `from` names the relay at the private address: by a numbered notice, or by its attach (a released app's move). */
+  void Name(const std::string& from, const bool numbered) {
+    if (numbered) {
+      CallGroupRelayDetail notice;
+      notice.call_id = call_id;
+      notice.version = 1;
+      notice.relay = room_hop;
+      notice.relay_multiaddr = named_ma;
+      notice.owner = from;
+      ASSERT_TRUE(topo_->OnInboundGroupRelay(call_id, notice, from));
+    } else {
+      CallSfuAttachDetail attach;
+      attach.call_id = call_id;
+      attach.hop_peer_id = room_hop;
+      attach.hop_multiaddr = named_ma;
+      ASSERT_TRUE(topo_->OnInboundSfuAttach(call_id, attach, from));
+    }
+    AppRuntime::RunUIAndOwnerTasks();
+  }
+
+  void ExpectNothingDialed() {
+    EXPECT_EQ(relay_->quote_calls, quotes);
+    EXPECT_EQ(relay_->attach_calls, attaches);
+    EXPECT_EQ(dial_->endpoints.count(room_hop), 0u) << "the address is not even kept for a dial";
+  }
+
+  void ExpectFollowedAt(const std::string& ma) {
+    for (int i = 0; i < 200 && relay_->last_attach_hop != room_hop; ++i) {
+      AppRuntime::RunUIAndOwnerTasks();
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    AppRuntime::RunUIAndOwnerTasks();
+    EXPECT_EQ(relay_->last_attach_hop, room_hop);
+    EXPECT_EQ(dial_->endpoints[room_hop], ma);
+    EXPECT_TRUE(Reports().empty());
+  }
+
+  std::vector<std::string> Reports() const {
+    std::vector<std::string> ids;
+    for (const auto& d : host_->directs) {
+      if (d.type == CallControlType::CallSfuAttachFailed && d.peer_identity == "account:A") {
+        const auto detail = CallControlCodec::DecodeSfuAttachFailed(d.detail_json).value();
+        EXPECT_EQ(detail.failed_hop_peer_id, room_hop);
+        ids.push_back(detail.report_id);
+      }
+    }
+    return ids;
+  }
+};
+
+INSTANTIATE_TEST_SUITE_P(ByNoticeOrAttach, MovedGuestTest, ::testing::Bool(),
+                         [](const auto& of) { return std::string(of.param ? "Notice" : "Attach"); });
+
+// V035: the address rule holds for a guest that moves with the group. It leaves its seat (the group is leaving that
+// relay), dials nothing and says so, and the owner's answers find it as a guest that never had a seat.
+TEST_P(MovedGuestTest, ARelayItMayNotDialIsNotDialedAndIsReported) {
+  SeatGuest();
+  Name("account:A", GetParam());
+  ExpectNothingDialed();
+  EXPECT_FALSE(topo_->IsSfuAttached());
+  ASSERT_EQ(Reports().size(), 1u);
+
+  Name("account:A", false); // the owner's retry: another report (V069)
+  ExpectNothingDialed();
+  ASSERT_EQ(Reports().size(), 2u);
+  EXPECT_NE(Reports()[0], Reports()[1]);
+  Refuse(Reports()[1]);
+  EXPECT_EQ(host_->leave_calls, std::vector<std::string>{call_id});
+  ExpectNothingDialed();
+}
+
+TEST_P(MovedGuestTest, ARelayConfirmedOnItsLanIsFollowed) {
+  confirmed = true;
+  SeatGuest();
+  Name("account:A", GetParam());
+  ExpectFollowedAt(named_ma);
+}
+
+TEST_P(MovedGuestTest, ARelaySetOnThisDeviceIsFollowedWhereItWasSet) {
+  const std::string set = "/ip4/192.168.1.10/udp/4001/adp/2/p2p/" + room_hop;
+  SeatGuest({set});
+  Name("account:A", GetParam());
+  ExpectFollowedAt(set);
+}
+
+TEST_P(MovedGuestTest, AnotherMembersWordMovesNobodyOffASeat) {
+  confirmed = true; // even where the address could be dialed
+  SeatGuest();
+  Name("account:C", GetParam());
+  ExpectNothingDialed();
+  EXPECT_TRUE(topo_->IsSfuAttached());
+  EXPECT_TRUE(Reports().empty());
+}
+
 TEST_F(HopRefuseReportTest, ARefusalOfAReportTheGuestMovedPastDoesNotEndItsCall) {
   const std::string report_id = ReportAFailure();
   ASSERT_FALSE(report_id.empty()) << "a report carries its id";
