@@ -7,9 +7,13 @@
 
 namespace pp::live {
 
-LivePeerProbe::LivePeerProbe(const LivePairReachDeps& deps) : reach_(MeshReachPorts(deps)) {}
+LivePeerProbe::LivePeerProbe(const LivePairReachDeps& deps) : dial_(deps.dial), reach_(MeshReachPorts(deps)) {}
 
 void LivePeerProbe::Probe(const std::string& peer_key, const bool relay_only, std::function<void(bool)> done) {
+  if (relay_only && dial_ && dial_->IsConnected(peer_key)) {
+    done(true); // a link that is up answers, a direct one too: it tells the peer nothing new
+    return;
+  }
   mesh::PeerReachRequest request;
   request.keys = {peer_key};
   request.mode = mesh::PeerReachMode::Reach;

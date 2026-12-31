@@ -730,8 +730,8 @@ TEST_F(CallUiBackendStackTest, PeerOutsideTheAudienceGetsARelayOnlyCall) {
   EXPECT_FALSE(policy.relay_only) << "a contact may learn our address";
 }
 
-// A contact's direct link answers for it. A peer outside the audience is asked over a relay only: its direct link is no
-// answer.
+// A link that is up answers for its peer, in the audience or not. With none, a peer outside the audience is asked over a
+// relay only.
 TEST_F(CallUiBackendStackTest, APeerOutsideTheAudienceIsProbedOverARelayOnly) {
   live::live_testing::FakePairDial dial;
   live::live_testing::FakePairCircuitReach circuit(dial);
@@ -754,6 +754,12 @@ TEST_F(CallUiBackendStackTest, APeerOutsideTheAudienceIsProbedOverARelayOnly) {
   EXPECT_EQ(circuit.relayed_calls.load(), 0);
   contacts_only.contacts.clear();
   mesh_.disclosure.Publish(contacts_only);
+  EXPECT_EQ(answers(), 1);
+  EXPECT_EQ(circuit.relayed_calls.load(), 0);
+  {
+    std::lock_guard lock(dial.mu);
+    dial.connected.clear();
+  }
   EXPECT_EQ(answers(), 1);
   EXPECT_EQ(circuit.relayed_calls.load(), 1);
   EXPECT_EQ(circuit.reach_calls.load(), 0);

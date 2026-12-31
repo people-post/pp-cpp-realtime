@@ -582,15 +582,27 @@ TEST_F(LivePairPathTest, AProbeSaysWhetherThePeersDeviceAnswers) {
   EXPECT_EQ(no, 1) << "no mesh to probe through: at once";
 }
 
-// A peer that may not learn our address is probed over a relay only: a direct link that is up is no answer, no address is
-// dialed and no punch is asked for.
+// A peer that may not learn our address is probed over a relay only: no address is dialed and no punch is asked for.
 TEST_F(LivePairPathTest, ARelayOnlyProbeAsksOverARelay) {
   dial_->dialable = true;
+  dial_->connected.clear();
   std::atomic<int> yes{0};
   LivePeerProbe probe(Reach(*circuit_));
   probe.Probe(kPeer, true, [&](const bool reached) { yes += reached ? 1 : 0; });
   ASSERT_TRUE(PumpUntil([&] { return yes == 1; }, std::chrono::seconds(20)));
   EXPECT_EQ(circuit_->relayed_calls.load(), 1);
+  EXPECT_EQ(circuit_->reach_calls.load(), 0);
+  EXPECT_EQ(dial_->ensure_calls.load(), 0);
+}
+
+// A link that is up answers a probe at once, a direct one too, whoever the peer is: nothing is asked for.
+TEST_F(LivePairPathTest, ALinkThatIsUpAnswersARelayOnlyProbe) {
+  ASSERT_TRUE(dial_->IsConnectedDirect(kPeer));
+  std::atomic<int> yes{0};
+  LivePeerProbe probe(Reach(*circuit_));
+  probe.Probe(kPeer, true, [&](const bool reached) { yes += reached ? 1 : 0; });
+  ASSERT_TRUE(PumpUntil([&] { return yes == 1; }, std::chrono::seconds(20)));
+  EXPECT_EQ(circuit_->relayed_calls.load(), 0);
   EXPECT_EQ(circuit_->reach_calls.load(), 0);
   EXPECT_EQ(dial_->ensure_calls.load(), 0);
 }
