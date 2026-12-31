@@ -114,8 +114,8 @@ public:
   /** Peer reach, caps, listen addrs. */
   struct ReachPorts {
     std::function<void(const std::string& identity, const std::vector<std::string>&)> register_peer_listen;
-    std::function<void(const std::string& identity, const CallPeerCaps& caps, const std::vector<std::string>& listen)>
-        note_caps_for_identity;
+    /** Whether a peer's device hosts relays for others (its invite's / accept's caps). */
+    std::function<void(const std::string& peer_id, bool media_relay)> note_media_relay_cap;
     /** The peer's caps for this call (invite / accept) — mobility feeds the call's path policy. */
     std::function<void(const std::string& call_id, const std::string& identity, const CallPeerCaps& caps)>
         note_call_peer_caps;
@@ -516,9 +516,11 @@ private:
                         const std::string& local_identity);
   /**
    * The device an invite or an accept in `call_id` came from is `device`, whatever PeerId it states (`stated`, which
-   * becomes `device`): a differing one is said in the log and not used.
+   * becomes `device`), and `addresses` are that device's (AddressesOfDevice): what differs is said in the log and not
+   * used.
    */
-  void TakeSendersDevice(const std::string& call_id, const std::string& device, std::string& stated);
+  void TakeSendersDevice(const std::string& call_id, const std::string& device, std::string& stated,
+                         std::vector<std::string>& addresses);
   /** The inviter's listen addrs, mesh PeerId, caps; prefetch its reach. */
   void NoteInviterReach(const CallInviteDetail& invite, const std::string& inviter);
   // --- ApplyRemoteAccept steps ---

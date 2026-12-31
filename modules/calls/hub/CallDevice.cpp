@@ -39,30 +39,6 @@ void PrefetchReachForIdentity(const std::function<void(const std::string&)>& fn,
   }
 }
 
-void NoteCapsForIdentity(CallDevice& sessions, const IContactBook& contacts, const std::string& identity,
-                         const CallPeerCaps& caps, const std::vector<std::string>& listen_multiaddrs) {
-  if (!caps.present && listen_multiaddrs.empty()) {
-    return;
-  }
-  std::vector<std::string> peer_ids = PeerIdsFromListenMultiaddrs(listen_multiaddrs);
-  if (peer_ids.empty() && !identity.empty()) {
-    if (auto found = contacts.FindByIdentity(identity, core::ContactIdKind::Account); found && found->has_value()) {
-      const std::string peer_id = PeerIdFromContact(**found);
-      if (!peer_id.empty()) {
-        peer_ids.push_back(peer_id);
-      }
-    }
-  }
-  for (const std::string& peer_id : peer_ids) {
-    if (caps.present) {
-      sessions.NotePeerMediaRelayCap(peer_id, caps.media_relay);
-    }
-    if (IsAccountIdentityValue(identity)) {
-      sessions.NoteMeshPeerIdForRelay(identity, peer_id);
-    }
-  }
-}
-
 } // namespace
 
 CallDevice::CallDevice(const ICallChats& chats, ICallLines& lines, IContactBook& contacts, const ILocalAccount& account,
@@ -274,9 +250,8 @@ CallSessionWorkflow::ReachPorts CallDevice::MakeWorkflowReachPorts() {
       node_.register_peer_listen_multiaddrs(identity, mas);
     }
   };
-  ports.note_caps_for_identity = [this](const std::string& identity, const CallPeerCaps& caps,
-                                        const std::vector<std::string>& listen) {
-    NoteCapsForIdentity(*this, contacts_, identity, caps, listen);
+  ports.note_media_relay_cap = [this](const std::string& peer_id, const bool media_relay) {
+    NotePeerMediaRelayCap(peer_id, media_relay);
   };
   ports.note_call_peer_caps = [this](const std::string& call_id, const std::string& identity,
                                      const CallPeerCaps& caps) {

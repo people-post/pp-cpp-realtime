@@ -201,9 +201,8 @@ public:
   void ReserveOnSeeds() const;
   /** `done` once a seed is connected, or at the deadline (false); on the mesh's thread, or inline. */
   void AwaitSeedParked(int timeout_ms, std::function<void(bool parked)> done) const;
-  /** Know `key` (an account or a peer id) under these addresses; `learned` gets the peer id they name, if any. */
-  void RegisterPeerListen(const std::string& key, const std::vector<std::string>& addrs,
-                          std::function<void(const std::string& peer_id)> learned = {}) const;
+  /** Know `key` (an account or a peer id) under these addresses. */
+  void RegisterPeerListen(const std::string& key, const std::vector<std::string>& addrs) const;
   /** Shutdown: end every circuit request in flight, and close the relay client's session. */
   void AbortCircuitRequests() const;
   void DetachRelayClient() const;

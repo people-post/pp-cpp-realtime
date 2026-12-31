@@ -38,8 +38,6 @@ const char* CallStackEventName(const CallStackEvent& event) {
           return "RelayChosen";
         } else if constexpr (std::is_same_v<E, calls_event::SignalingPunchRequested>) {
           return "SignalingPunchRequested";
-        } else if constexpr (std::is_same_v<E, calls_event::MeshPeerIdLearned>) {
-          return "MeshPeerIdLearned";
         } else if constexpr (std::is_same_v<E, calls_event::GroupMembersGone>) {
           return "GroupMembersGone";
         } else if constexpr (std::is_same_v<E, calls_event::AccountDevicesRemoved>) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/types/MultiaddrPeerId.h"
 #include "live/hub/LiveRelayCaps.h"
 
 #include <string>
@@ -21,6 +22,18 @@ inline void FillCallListenFields(const std::vector<std::string>& local_mas, std:
       libp2p_peer_id = ids.front();
     }
   }
+}
+
+/**
+ * `multiaddrs` as `peer_id` may give them: its own (`…/p2p/<peer_id>`) and those that name no PeerId. One that names
+ * another device is left out: a peer speaks for its own addresses only.
+ */
+inline std::vector<std::string> AddressesOfDevice(std::vector<std::string> multiaddrs, const std::string& peer_id) {
+  std::erase_if(multiaddrs, [&peer_id](const std::string& multiaddr) {
+    const std::string named = core::PeerIdFromMultiaddr(multiaddr);
+    return !named.empty() && named != peer_id;
+  });
+  return multiaddrs;
 }
 
 /**

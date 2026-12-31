@@ -58,5 +58,16 @@ TEST(CallListenAddrsLogicTest, Ipv6ListenAddrsSufficientForDirectDial) {
   EXPECT_TRUE(InviteListenAddrsSufficientForDirectDial(out));
 }
 
+TEST(CallListenAddrsLogicTest, ADevicesAddressesAreItsOwnAndThoseThatNameNone) {
+  const std::string own = "/ip4/10.0.0.2/udp/1/adp/2/p2p/12D3KooWMe";
+  const std::string bare = "/ip4/10.0.0.2/udp/1/adp/2";
+  const std::string through = "/ip4/11.0.0.10/udp/1/p2p/12D3KooWRelay/p2p-circuit/p2p/12D3KooWMe";
+  EXPECT_EQ(AddressesOfDevice({"/ip4/10.0.0.9/udp/1/p2p/12D3KooWOther", own, bare, through,
+                               "/ip4/11.0.0.10/udp/1/p2p/12D3KooWMe/p2p-circuit/p2p/12D3KooWOther"},
+                              "12D3KooWMe"),
+            (std::vector<std::string>{own, bare, through}));
+  EXPECT_TRUE(AddressesOfDevice({}, "12D3KooWMe").empty());
+}
+
 } // namespace
 } // namespace pp::calls

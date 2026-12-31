@@ -1922,7 +1922,7 @@ Roe<std::optional<std::string>> CallSessionWorkflow::HandleInboundInvite(const I
   if (!invite) {
     return invite.error();
   }
-  TakeSendersDevice(invite->call_id, received.from_device.PeerId(), invite->libp2p_peer_id);
+  TakeSendersDevice(invite->call_id, received.from_device.PeerId(), invite->libp2p_peer_id, invite->listen_multiaddrs);
   if (AnswersRejoin(*invite, sender_identity)) {
     EndOurPartToRejoin(invite->call_id, local_identity); // V067 8: then this invite is a join's answer, as below
   }
@@ -2241,14 +2241,20 @@ void CallSessionWorkflow::SeedInviteRoster(const CallInviteDetail& invite, const
   (void)WriteParticipant(self);
 }
 
-void CallSessionWorkflow::TakeSendersDevice(const std::string& call_id, const std::string& device,
-                                            std::string& stated) {
+void CallSessionWorkflow::TakeSendersDevice(const std::string& call_id, const std::string& device, std::string& stated,
+                                            std::vector<std::string>& addresses) {
   if (!stated.empty() && stated != device) {
     log().info << "a stated PeerId is not the device the message came from: ignored call_id="
                << pp::logging::LogId(call_id) << " stated=" << pp::logging::LogId(stated)
                << " from=" << pp::logging::LogId(device);
   }
   stated = device;
+  const size_t given = addresses.size();
+  addresses = AddressesOfDevice(std::move(addresses), device);
+  if (addresses.size() != given) {
+    log().info << "addresses that name another device: left out call_id=" << pp::logging::LogId(call_id)
+               << " from=" << pp::logging::LogId(device) << " left_out=" << given - addresses.size();
+  }
 }
 
 void CallSessionWorkflow::NoteInviterReach(const CallInviteDetail& invite, const std::string& inviter) {
@@ -2258,8 +2264,8 @@ void CallSessionWorkflow::NoteInviterReach(const CallInviteDetail& invite, const
   if (!invite.libp2p_peer_id.empty()) {
     host_.reach.note_mesh_peer_id_for_relay(inviter, invite.libp2p_peer_id);
   }
-  if (host_.reach.note_caps_for_identity) {
-    host_.reach.note_caps_for_identity(inviter, invite.caps, invite.listen_multiaddrs);
+  if (host_.reach.note_media_relay_cap && invite.caps.present) {
+    host_.reach.note_media_relay_cap(invite.libp2p_peer_id, invite.caps.media_relay);
   }
   if (host_.reach.note_call_peer_caps && invite.caps.present) {
     host_.reach.note_call_peer_caps(invite.call_id, inviter, invite.caps);
@@ -2285,7 +2291,7 @@ Roe<void> CallSessionWorkflow::HandleInboundAccept(const InboundCallControl& rec
                   << pp::logging::LogId(sender_identity);
     return {};
   }
-  TakeSendersDevice(accept->call_id, received.from_device.PeerId(), accept->libp2p_peer_id);
+  TakeSendersDevice(accept->call_id, received.from_device.PeerId(), accept->libp2p_peer_id, accept->listen_multiaddrs);
   const std::string identity = sender_identity;
   log().info << "Inbound CallAccept call_id=" << pp::logging::LogId(accept->call_id)
              << " from=" << pp::logging::LogId(identity);
@@ -2334,7 +2340,7 @@ Roe<void> CallSessionWorkflow::ApplyAcceptOnLeg(const std::string& call_id, cons
   }
   log().info << "CallAccept on the leg call_id=" << pp::logging::LogId(call_id)
              << " from=" << pp::logging::LogId(identity);
-  TakeSendersDevice(call_id, peer_id, accept->libp2p_peer_id);
+  TakeSendersDevice(call_id, peer_id, accept->libp2p_peer_id, accept->listen_multiaddrs);
   return ApplyRemoteAccept(*accept, identity, local_identity, /*implicit=*/false);
 }
 
@@ -2406,8 +2412,8 @@ void CallSessionWorkflow::NoteAccepterReach(const CallAcceptDetail& accept, cons
   if (implicit) {
     return;
   }
-  if (host_.reach.note_caps_for_identity) {
-    host_.reach.note_caps_for_identity(identity, accept.caps, accept.listen_multiaddrs);
+  if (host_.reach.note_media_relay_cap && accept.caps.present) {
+    host_.reach.note_media_relay_cap(accept.libp2p_peer_id, accept.caps.media_relay);
   }
   if (host_.reach.note_call_peer_caps && accept.caps.present) {
     host_.reach.note_call_peer_caps(accept.call_id, identity, accept.caps);

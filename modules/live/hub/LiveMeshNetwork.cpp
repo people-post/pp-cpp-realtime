@@ -510,21 +510,10 @@ void LiveMeshNetwork::AwaitSeedParked(const int timeout_ms, std::function<void(b
   }
 }
 
-void LiveMeshNetwork::RegisterPeerListen(const std::string& key, const std::vector<std::string>& addrs,
-                                         std::function<void(const std::string& peer_id)> learned) const {
-  mesh::MeshConnectivity* connectivity = Connectivity();
-  if (!connectivity) {
-    return;
-  }
-  if (!learned) {
+void LiveMeshNetwork::RegisterPeerListen(const std::string& key, const std::vector<std::string>& addrs) const {
+  if (mesh::MeshConnectivity* connectivity = Connectivity()) {
     connectivity->RegisterPeerListenMultiaddrs(key, addrs);
-    return;
   }
-  connectivity->RegisterPeerListenMultiaddrs(key, addrs, [learned = std::move(learned)](const std::string& peer_id) {
-    if (!peer_id.empty()) {
-      learned(peer_id);
-    }
-  });
 }
 
 void LiveMeshNetwork::AbortCircuitRequests() const {

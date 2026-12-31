@@ -3990,5 +3990,69 @@ TEST_F(CallSenderDeviceTest, AnAcceptOnTheLegTeachesTheLegsOwnDevice) {
   EXPECT_EQ(learned_, (Learned{{"account:peer", "12D3KooWLink"}}));
 }
 
+// A peer speaks for its own addresses only: what names another device is neither registered nor learned.
+TEST_F(CallSenderDeviceTest, OnlyTheSendersOwnAddressesAreTaken) {
+  const std::vector<std::string> given = {"/ip4/10.0.0.9/udp/1/adp/2/p2p/12D3KooWOther",
+                                          "/ip4/10.0.0.2/udp/1/adp/2/p2p/12D3KooWSigner", "/ip4/10.0.0.3/udp/1/adp/2"};
+  const std::vector<std::string> own = {given[1], given[2]};
+  std::vector<std::pair<std::string, std::vector<std::string>>> registered;
+  OnCallsOwner([&] {
+    device_->NodePorts().register_peer_listen_multiaddrs =
+        [&](const std::string& key, const std::vector<std::string>& addrs) { registered.emplace_back(key, addrs); };
+  });
+
+  CallInviteDetail invite =
+      CallControlCodec::DecodeInvite(MakeInviteMessage("call:invite-addrs").control.detail_json).value();
+  invite.libp2p_peer_id = "12D3KooWSigner";
+  invite.listen_multiaddrs = given;
+  ASSERT_TRUE(Apply(CallControlType::CallInvite, CallControlCodec::EncodeInvite(invite).value(), "12D3KooWSigner"));
+  EXPECT_EQ(StateOf("call:invite-addrs"), CallSessionState::Ringing) << "the invite is taken";
+
+  CallAcceptDetail accept;
+  accept.call_id = "call:accept-addrs";
+  accept.identity = "account:peer";
+  accept.listen_multiaddrs = given;
+  SeedOffererRingingCall(accept.call_id);
+  ASSERT_TRUE(Apply(CallControlType::CallAccept, CallControlCodec::EncodeAccept(accept).value(), "12D3KooWSigner"));
+  EXPECT_EQ(StateOf("call:accept-addrs"), CallSessionState::Active) << "the accept is taken";
+
+  accept.call_id = "call:leg-addrs";
+  SeedOffererRingingCall(accept.call_id);
+  ASSERT_TRUE(OnCallsOwner([&] {
+    return device_->Workflow().ApplyAcceptOnLeg(accept.call_id, "account:peer", "12D3KooWSigner",
+                                                CallControlCodec::EncodeAccept(accept).value(), local_identity_);
+  }));
+  EXPECT_EQ(StateOf("call:leg-addrs"), CallSessionState::Active) << "the accept on the leg is taken";
+
+  const std::pair<std::string, std::vector<std::string>> expected{"account:peer", own};
+  EXPECT_EQ(registered, (std::vector{expected, expected, expected}));
+  for (const auto& [account, peer_id] : learned_) {
+    EXPECT_EQ(peer_id, "12D3KooWSigner");
+  }
+  EXPECT_EQ(DialedAt(), "12D3KooWSigner");
+}
+
+TEST_F(CallSenderDeviceTest, AStatedCapabilityIsTheSendersOwnDevices) {
+  CallInviteDetail invite =
+      CallControlCodec::DecodeInvite(MakeInviteMessage("call:invite-caps").control.detail_json).value();
+  invite.libp2p_peer_id = "12D3KooWOther";
+  invite.listen_multiaddrs = {"/ip4/10.0.0.9/udp/1/adp/2/p2p/12D3KooWThird"};
+  invite.caps.present = true;
+  invite.caps.media_relay = true;
+  ASSERT_TRUE(Apply(CallControlType::CallInvite, CallControlCodec::EncodeInvite(invite).value(), "12D3KooWCaller"));
+
+  CallAcceptDetail accept;
+  accept.call_id = "call:accept-caps";
+  accept.identity = "account:peer";
+  accept.listen_multiaddrs = invite.listen_multiaddrs;
+  accept.caps = invite.caps;
+  SeedOffererRingingCall(accept.call_id);
+  ASSERT_TRUE(Apply(CallControlType::CallAccept, CallControlCodec::EncodeAccept(accept).value(), "12D3KooWAnswerer"));
+
+  std::vector<std::string> hosts = OnCallsOwner([&] { return device_->ListMediaRelayCapablePeerIds(); });
+  std::sort(hosts.begin(), hosts.end());
+  EXPECT_EQ(hosts, (std::vector<std::string>{"12D3KooWAnswerer", "12D3KooWCaller"}));
+}
+
 } // namespace
 } // namespace pp::calls
