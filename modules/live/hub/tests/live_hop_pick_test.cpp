@@ -567,7 +567,8 @@ TEST(LiveHopRankingTest, AGuestDialsAPrivateRelayWhereItWasSetHereAndNowhereElse
   EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], named), std::nullopt) << "a device out on the internet dials no LAN";
 }
 
-// A loopback address is the computer's it is dialed on: named by another it is dialed only when the person set it here.
+// A loopback address is the computer's it is dialed on: a call message's, or a directory's, it is dialed only when the
+// person set it here.
 TEST(LiveHopRankingTest, AGuestDialsNoLoopbackAddressAnotherNames) {
   Rig rig({});
   const std::string at = "/udp/4001/adp/2/p2p/" + kPeers[0];
@@ -580,6 +581,16 @@ TEST(LiveHopRankingTest, AGuestDialsNoLoopbackAddressAnotherNames) {
                                  "/ip6/::ffff:0.0.0.0", "/dns4/localhost", "/dns/LocalHost", "/dns/a.localhost"}) {
     rig.deps.own_relays = nullptr;
     EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], host + at), std::nullopt) << host;
+    rig.deps.effective_seeds = nullptr;
+    rig.deps.list_directory_nodes = [&] {
+      mesh::MeshDirectoryNode node;
+      node.peer_id = kPeers[0];
+      node.multiaddrs = {host + at};
+      node.media_relay = true;
+      return std::vector<mesh::MeshDirectoryNode>{std::move(node)};
+    };
+    ASSERT_EQ(rig.ranking.HopMultiaddr(kPeers[0]), host + at);
+    EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], ""), std::nullopt) << "named without one, a directory has " << host;
     rig.deps.own_relays = [&] { return std::vector<std::string>{set}; };
     EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], host + at), Ma(set)) << "where the person set it";
   }
