@@ -3946,6 +3946,66 @@ protected:
   Learned learned_;
 };
 
+/** What the device learned of peers is bounded (core's PeerAccountBook), and a call it is in never loses its peers. */
+class CallPeersKeptTest : public CallSenderDeviceTest {
+protected:
+  /** As many accounts as the book keeps, each learned as an invite or an accept teaches one. */
+  void LearnOthers() {
+    OnCallsOwner([&] {
+      for (size_t i = 0; i < PeerAccountBook::kMaxAccounts; ++i) {
+        const std::string n = std::to_string(i);
+        device_->NoteMeshPeerIdForRelay("account:other" + n, "12D3KooWOther" + n);
+      }
+    });
+  }
+  /** `account` and `peer_id` find each other, as a call's paths ask: whom to dial, and who an arrival is. */
+  bool Known(const std::string& account, const std::string& peer_id) {
+    return OnCallsOwner([&] {
+      auto dialed = device_->AsDirectPathQueries().MeshPeerIdForAccount(account);
+      auto arrived = device_->AsDirectPathQueries().RelayIdentityForMeshPeerId("", peer_id);
+      return dialed && *dialed == peer_id && arrived && *arrived == account;
+    });
+  }
+};
+
+TEST_F(CallPeersKeptTest, ACallsPeerStaysKnownHoweverManyOthersAreLearnedUntilTheCallEnds) {
+  const std::string call_id = "call:kept-active";
+  SeedOffererRingingCall(call_id);
+  ASSERT_TRUE(Apply(CallControlType::CallAccept, AcceptStating(call_id, ""), "12D3KooWSigner"));
+  ASSERT_EQ(StateOf(call_id), CallSessionState::Active);
+  LearnOthers();
+  EXPECT_TRUE(Known("account:peer", "12D3KooWSigner"));
+  EXPECT_FALSE(Known("account:other0", "12D3KooWOther0")) << "the book is full: the oldest of the others went";
+
+  ASSERT_TRUE(OnCallsOwner([&] { return csm_->LeaveCall(call_id); }));
+  LearnOthers();
+  EXPECT_FALSE(Known("account:peer", "12D3KooWSigner")) << "in no call now";
+}
+
+TEST_F(CallPeersKeptTest, TheShownRingsCallerStaysKnownHoweverManyOthersAreLearned) {
+  ASSERT_TRUE(Apply(CallControlType::CallInvite, InviteStating("call:kept-ring", ""), "12D3KooWSigner"));
+  LearnOthers();
+  EXPECT_TRUE(Known("account:peer", "12D3KooWSigner"));
+}
+
+// The book full of a call's own peers alone. No call comes to so many by its messages: they are put into the live call
+// here, which holds any number.
+TEST_F(CallPeersKeptTest, ANewCallersDeviceIsLearnedWithEveryAccountInUse) {
+  const std::string call_id = "call:kept-full";
+  SeedOffererRingingCall(call_id);
+  ASSERT_TRUE(Apply(CallControlType::CallAccept, AcceptStating(call_id, ""), "12D3KooWSigner"));
+  OnCallsOwner([&] {
+    for (size_t i = 0; i < PeerAccountBook::kMaxAccounts; ++i) {
+      device_->LiveCallsForTest().AddPeer(call_id, "account:other" + std::to_string(i));
+    }
+  });
+  LearnOthers();
+  OnCallsOwner([&] { device_->NoteMeshPeerIdForRelay("account:new", "12D3KooWNew"); });
+  EXPECT_TRUE(Known("account:new", "12D3KooWNew"));
+  EXPECT_TRUE(Known("account:peer", "12D3KooWSigner"));
+  EXPECT_TRUE(Known("account:other0", "12D3KooWOther0"));
+}
+
 TEST_F(CallSenderDeviceTest, AControlWhoseHostNamesNoDeviceIsRefused) {
   const std::string call_id = "call:no-device";
   const auto applied = Apply(CallControlType::CallInvite, InviteStating(call_id, "12D3KooWPeer"), "");

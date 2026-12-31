@@ -73,6 +73,12 @@ CallDevice::CallDevice(const ICallChats& chats, ICallLines& lines, IContactBook&
     return MakeHopPath(call_id, serial, session, std::move(carries));
   });
   live_calls_.SetOnChanged([this]() { NotifyCallStateChanged(); });
+  peer_accounts_.SetInUse([this](const std::string& account) {
+    const auto has = [&account](const LiveCall* call) {
+      return call && std::find(call->Peers().begin(), call->Peers().end(), account) != call->Peers().end();
+    };
+    return has(live_calls_.Active()) || has(live_calls_.TheRing());
+  });
   BindWorkflowHostPorts();
   BindReachSignalPorts();
   // The doorway answers for calls' sessions (live-products LP001: it routes a hello by its session's namespace).

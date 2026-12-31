@@ -327,7 +327,11 @@ private:
   RingChangedFn on_ring_changed_;
   RingChangedFn on_ring_changed_mesh_;
   CallNodePorts node_;
-  /** mesh PeerId ↔ account learned from CallAccept / Invite / mDNS, over the contacts. */
+  /**
+   * mesh PeerId ↔ account learned from CallAccept / Invite / mDNS, in memory, over the contacts. Bounded: never dropped
+   * are the peers of the active call and of the ring this device shows (LiveCalls::Active, TheRing). A ring behind that
+   * one can lose its caller's PeerId once many other accounts were learned; accepting it then waits for the PeerId.
+   */
   PeerAccountBook peer_accounts_;
   std::optional<CallMediaError> last_media_error_;
   /** Why the last accept failed (the workflow's ports write it). */
