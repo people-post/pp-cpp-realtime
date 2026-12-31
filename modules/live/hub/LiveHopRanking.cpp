@@ -156,7 +156,7 @@ bool LiveHopRanking::TrustsOwnNode(const LiveOwnNode& node) const {
  */
 static bool ServesAnyNetwork(const std::string& ma) {
   const bool ip = ma.starts_with("/ip4/") || ma.starts_with("/ip6/");
-  return ip ? mesh::MultiaddrHasPublicDialHost(ma) : !ma.empty();
+  return !IsOwnComputerHopMa(ma) && (ip ? mesh::MultiaddrHasPublicDialHost(ma) : !ma.empty());
 }
 
 /**
@@ -317,11 +317,13 @@ bool LiveHopRanking::OnOurLan(const std::string& peer_id) const {
 std::optional<std::string> LiveHopRanking::GuestHopMa(const std::string& hop_peer_id,
                                                       const std::string& named_ma) const {
   const std::string ma = named_ma.empty() ? HopMultiaddr(hop_peer_id) : named_ma;
-  if (!IsPrivateHopMa(ma)) {
+  // Named by another, a loopback address is this computer's: dialed only when the person set the relay there (below).
+  const bool names_our_computer = IsOwnComputerHopMa(named_ma);
+  if (!IsPrivateHopMa(ma) && !names_our_computer) {
     return ma;
   }
   const std::vector<std::string> local_mas = LocalAdvertiseMas();
-  if (OnOurLan(hop_peer_id) && GuestMayDialPrivateHopMa(ma, local_mas)) {
+  if (!names_our_computer && OnOurLan(hop_peer_id) && GuestMayDialPrivateHopMa(ma, local_mas)) {
     return ma;
   }
   if (!deps_ || hop_peer_id.empty()) {
@@ -334,6 +336,12 @@ std::optional<std::string> LiveHopRanking::GuestHopMa(const std::string& hop_pee
     }
   }
   std::string own = RecordedMaInOurSubnet(held, hop_peer_id, local_mas);
+  if (own.empty() && names_our_computer) {
+    const auto here = std::find_if(held.begin(), held.end(), [&](const std::string& set) {
+      return IsOwnComputerHopMa(set) && mesh::PeerIdFromAdpMultiaddr(set) == hop_peer_id;
+    });
+    own = here != held.end() ? *here : std::string{};
+  }
   return own.empty() ? std::nullopt : std::optional<std::string>(std::move(own));
 }
 

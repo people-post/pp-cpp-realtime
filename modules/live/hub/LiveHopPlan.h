@@ -86,6 +86,8 @@ bool LocalAdvertiseHasPublicIpv4(const std::vector<std::string>& local_mas);
 
 /** A hop address only its own network can dial (a private IPv4 host). */
 bool IsPrivateHopMa(const std::string& hop_multiaddr);
+/** A hop address that means the computer it is dialed on (loopback, or no host): no other device can name a relay so. */
+bool IsOwnComputerHopMa(const std::string& hop_multiaddr);
 
 /**
  * Guest: may dial a private hop MA only when same /24 as local private advertise
