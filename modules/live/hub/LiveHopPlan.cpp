@@ -191,7 +191,7 @@ bool IsOwnComputerHopMa(const std::string& hop_multiaddr) {
     std::string name = parsed->hostname;
     std::transform(name.begin(), name.end(), name.begin(), [](const unsigned char c) { return std::tolower(c); });
     // A last label that begins with a digit is no name's: a resolver reads it as a number, one of ours too.
-    const char last = name[name.rfind('.') + 1];
+    const char last = name[name.rfind('.') + 1]; // without a dot: its first (npos + 1 is 0)
     return name == "localhost" || name.ends_with(".localhost") || (last >= '0' && last <= '9');
   }
   const auto& addr = parsed->endpoint.addr;
