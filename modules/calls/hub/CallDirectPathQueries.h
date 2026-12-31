@@ -33,7 +33,7 @@ public:
   virtual Roe<std::optional<std::string>> RelayIdentityForMeshPeerId(const std::string& call_id,
                                                                      const std::string& peer_id) const = 0;
   /**
-   * Map call-roster account: → mesh PeerId for dial/Ensure (Invite/Accept libp2p_peer_id /
+   * Map call-roster account: → mesh PeerId for dial/Ensure (the device its invite or accept came from /
    * contact PeerId). Empty if unknown — dial may still use account: alias when registered.
    */
   virtual Roe<std::optional<std::string>> MeshPeerIdForAccount(const std::string& account) const = 0;

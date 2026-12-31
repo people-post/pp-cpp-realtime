@@ -4,6 +4,7 @@
 #include "common/Module.h"
 #include "live/hub/LiveReachSignaling.h"
 #include "calls/CallTypes.h"
+#include "calls/CallControl.h"
 #include "calls/hub/CallControlClient.h"
 
 #include <functional>
@@ -65,8 +66,12 @@ public:
 
   Roe<void> HandleInboundCircuitR1(const std::string& detail_json);
   Roe<void> HandleInboundCapsUpdate(const std::string& detail_json, const std::string& sender_identity);
-  Roe<void> HandleInboundPunchOffer(const std::string& detail_json, const std::string& sender_identity);
-  Roe<void> HandleInboundPunchAnswer(const std::string& detail_json);
+  /**
+   * A punch's candidates are its sender's device's (from_device), whatever PeerId they state: those that name another
+   * device are left out. An answer counts only from the participant this device's offer went to.
+   */
+  Roe<void> HandleInboundPunchOffer(const InboundCallControl& received);
+  Roe<void> HandleInboundPunchAnswer(const InboundCallControl& received);
 
   // --- ILiveReachCarrier: live's signals on calls' wire ------------------------------------------------------------
   std::optional<LiveSessionId> ActiveSession() const override;
@@ -81,6 +86,8 @@ private:
 
   CallControlClient& control_;
   CallPorts call_;
+  /** Whom our last punch offer went to (the exchange has one at a time, and knows its epoch); empty: none yet. */
+  std::string offered_to_;
   LiveReachSignaling signals_{*this};
 };
 

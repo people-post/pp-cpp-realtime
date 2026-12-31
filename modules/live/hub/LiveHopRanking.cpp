@@ -71,7 +71,8 @@ std::vector<mesh::MeshHopCandidate> LiveHopRanking::RankedByKind() const {
       }
     }
   }
-  const std::unordered_set<std::string> friendly = FriendlyPeerIds(contacts);
+  const std::unordered_set<std::string> friendly =
+      deps_->friendly_devices ? deps_->friendly_devices() : std::unordered_set<std::string>{};
   const bool include_seeds = !deps_->seed_dial_ok || deps_->seed_dial_ok();
   auto merged = mesh::BuildCircuitHopList(ContactHopRows(contacts), directory_nodes, dht_nodes, org_seeds,
                                           deps_->prefer_contacts, include_seeds);

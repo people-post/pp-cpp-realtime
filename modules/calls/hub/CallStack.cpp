@@ -108,10 +108,6 @@ void CallStack::Dispatch(CallStackEvent& event) {
           if (call_sessions_) {
             call_device_->ReachSignals().AnnounceCircuitR1(e.circuit_r1);
           }
-        } else if constexpr (std::is_same_v<E, calls_event::MeshPeerIdLearned>) {
-          if (call_sessions_) {
-            call_device_->NoteMeshPeerIdForRelay(e.account_identity, e.peer_id);
-          }
         } else if constexpr (std::is_same_v<E, calls_event::GroupMembersGone>) {
           if (call_sessions_) {
             call_device_->Workflow().OnGroupMembersGone(e.group_id, e.identity);
@@ -666,14 +662,7 @@ bool CallStack::IsConnectWorkerInflight() const {
 
 void CallStack::RegisterCallPeerListenMultiaddrsOnOwner(const std::string& identity,
                                                         const std::vector<std::string>& multiaddrs) {
-  if (identity.rfind("account:", 0) != 0) {
-    network_->RegisterPeerListen(identity, multiaddrs);
-    return;
-  }
-  // An account's addresses name its device: account → PeerId, learned on the mesh's thread, noted on the calls owner.
-  network_->RegisterPeerListen(identity, multiaddrs, [loop = loop_.Share(), identity](const std::string& peer_id) {
-    loop.Enqueue(calls_event::MeshPeerIdLearned{identity, peer_id});
-  });
+  network_->RegisterPeerListen(identity, multiaddrs);
 }
 
 CallSessionManager* CallStack::Calls() {

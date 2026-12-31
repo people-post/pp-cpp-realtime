@@ -19,7 +19,8 @@
 // `state` says whose tone it hears; with --phone an emulated phone moves them and the OS's events are commands.
 //
 // One JSON object per line in and out (the lab's contract, CL004: commands and fields are added, never renamed):
-// In:  {"cmd":"contact","account":A,"peer":P,"multiaddr":M}   (a person this device knows: their device and address)
+// In:  {"cmd":"contact","account":A,"peer":P,"multiaddr":M,"by_account":B?} (a person this device knows: their device and
+//                                                              address; B: true: by their account alone)
 //      {"cmd":"group","group_id":G,"members":[A,...],"epoch":E?} (a group's chat, with its members, this one included;
 //                                                              E: this device's copy of the list, newer the higher)
 //      {"cmd":"call","to":[A,...],"group_id":G?}               (place a call: one person, or a group's members)
@@ -741,7 +742,7 @@ private:
     if (peer.empty()) {
       return Error("call control without a peer");
     }
-    const Object file = LabControlFile(control, account_);
+    const Object file = LabControlFile(control, account_, host_->LocalPeerId());
     const std::filesystem::path inbox = InboxOf(peer);
     std::error_code ec;
     std::filesystem::create_directories(inbox, ec);
@@ -786,7 +787,12 @@ private:
       buf << in.rdbuf();
       in.close();
       auto file = pp::common::TryParseObject(buf.str());
-      auto received = file ? ReadLabControlFile(*file) : std::nullopt;
+      auto received = file ? ReadLabControlFile(*file,
+                                                [this](const std::string& account) {
+                                                  const auto known = devices_.find(account);
+                                                  return known == devices_.end() ? std::string() : known->second;
+                                                })
+                           : std::nullopt;
       if (received && received->control.type == CallControlType::CallAccept &&
           util::NowUnixMs() < received->sent_at_ms + late_accepts_ms_) {
         continue; // read again once it is due
@@ -880,8 +886,11 @@ private:
     contact.id = util::GenerateUuid();
     contact.display_name = account;
     contact.ids.push_back({core::ContactIdKind::Account, account, true});
-    contact.ids.push_back({core::ContactIdKind::PeerId, peer, true});
-    if (!multiaddr.empty()) {
+    const bool by_account = cmd.getIf<bool>("by_account").value_or(false);
+    if (!by_account) {
+      contact.ids.push_back({core::ContactIdKind::PeerId, peer, true});
+    }
+    if (!by_account && !multiaddr.empty()) {
       contact.multiaddrs.push_back(multiaddr);
     }
     PromoteFlatFieldsToNested(contact);
@@ -890,8 +899,11 @@ private:
       Fail("contact", up.error().message);
       return;
     }
-    stack_->RunOnOwner([account, peer](CallDevice& calls) { calls.NoteMeshPeerIdForRelay(account, peer); });
-    if (!multiaddr.empty()) {
+    devices_.insert_or_assign(account, peer);
+    if (!by_account) {
+      stack_->RunOnOwner([account, peer](CallDevice& calls) { calls.NoteMeshPeerIdForRelay(account, peer); });
+    }
+    if (!by_account && !multiaddr.empty()) {
       if (auto* dial = connectivity_->Dial()) {
         (void)dial->RegisterEndpoint(peer, multiaddr);
       }
@@ -1266,6 +1278,8 @@ private:
   std::map<std::string, std::set<std::string>> groups_;
   /** The epoch of this device's copy of each group's list that has one (`group`'s `epoch`); read and written as groups_. */
   std::map<std::string, uint64_t> group_epochs_;
+  /** The device each account the driver introduced (`contact`) runs on: an older node's control names none. */
+  std::map<std::string, std::string> devices_;
   std::set<std::string> seen_calls_;
   MediaWatch watch_;
   uint64_t sent_ = 0;

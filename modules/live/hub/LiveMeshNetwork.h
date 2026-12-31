@@ -95,7 +95,11 @@ public:
      * Required: the binding never takes the slot itself, so it cannot replace the owner's.
      */
     std::function<void(RelayChosenFn hook)> set_on_relay_chosen;
-    /** Who may learn our address (privacy). Null: anyone. */
+    /**
+     * Who may learn our address (privacy). Null: anyone. Its `friendly` set (Friendly contacts' and this account's other
+     * devices) also says whose nodes are trusted relays, by PeerId: what carries a session's media when only trusted
+     * relays may, read from its snapshot at each ranking. Null: none of them is one.
+     */
     const mesh::AddressDisclosureGate* address_disclosure = nullptr;
     /** The app's mesh config as last published. */
     std::function<std::shared_ptr<const MeshConfig>()> mesh_config;
@@ -201,9 +205,8 @@ public:
   void ReserveOnSeeds() const;
   /** `done` once a seed is connected, or at the deadline (false); on the mesh's thread, or inline. */
   void AwaitSeedParked(int timeout_ms, std::function<void(bool parked)> done) const;
-  /** Know `key` (an account or a peer id) under these addresses; `learned` gets the peer id they name, if any. */
-  void RegisterPeerListen(const std::string& key, const std::vector<std::string>& addrs,
-                          std::function<void(const std::string& peer_id)> learned = {}) const;
+  /** Know `key` (an account or a peer id) under these addresses. */
+  void RegisterPeerListen(const std::string& key, const std::vector<std::string>& addrs) const;
   /** Shutdown: end every circuit request in flight, and close the relay client's session. */
   void AbortCircuitRequests() const;
   void DetachRelayClient() const;

@@ -58,5 +58,28 @@ TEST(CallListenAddrsLogicTest, Ipv6ListenAddrsSufficientForDirectDial) {
   EXPECT_TRUE(InviteListenAddrsSufficientForDirectDial(out));
 }
 
+TEST(CallListenAddrsLogicTest, ADevicesAddressesAreItsOwnAndThoseThatNameNone) {
+  const std::string own = "/ip4/10.0.0.2/udp/1/adp/2/p2p/12D3KooWMe";
+  const std::string bare = "/ip4/10.0.0.2/udp/1/adp/2";
+  EXPECT_EQ(AddressesOfDevice({"/ip4/10.0.0.9/udp/1/p2p/12D3KooWOther", own, bare}, "12D3KooWMe"),
+            (std::vector<std::string>{own, bare}));
+  EXPECT_TRUE(AddressesOfDevice({}, "12D3KooWMe").empty());
+}
+
+// Every /p2p/ component counts, wherever it stands, and by its whole name.
+TEST(CallListenAddrsLogicTest, AnAddressThatNamesAnotherDeviceAnywhereIsLeftOut) {
+  for (const std::string address : {
+           "/ip4/10.0.0.9/udp/1/adp/2/p2p/12D3KooWOther/p2p/12D3KooWMe",
+           "/ip4/10.0.0.9/udp/1/adp/2/p2p/12D3KooWMe/p2p/12D3KooWOther",
+           "/ip4/11.0.0.10/udp/1/p2p/12D3KooWRelay/p2p-circuit/p2p/12D3KooWMe",
+           "/ip4/11.0.0.10/udp/1/p2p/12D3KooWMe/p2p-circuit/p2p/12D3KooWOther",
+           "/ip4/10.0.0.9/udp/1/adp/2/p2p/12D3KooWMeToo",
+           "/ip4/10.0.0.9/udp/1/adp/2/p2p/12D3KooW",
+           "/ip4/10.0.0.9/udp/1/adp/2/p2p/",
+       }) {
+    EXPECT_TRUE(AddressesOfDevice({address}, "12D3KooWMe").empty()) << address;
+  }
+}
+
 } // namespace
 } // namespace pp::calls

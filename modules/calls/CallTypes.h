@@ -295,8 +295,8 @@ struct CallInviteDetail {
    */
   std::vector<std::string> listen_multiaddrs;
   /**
-   * Inviter mesh PeerId (base58). Additive — lets peers map inbound call-media PeerId → relay:
-   * without contacts or listen multiaddrs (group members need not be contacts).
+   * Inviter mesh PeerId (base58), as the inviter states it. Sent for released readers; this build goes by the device
+   * the message came from (InboundCallControl::from_device), which a reader puts here.
    */
   std::string libp2p_peer_id;
   /** Optional capability ads (absent: none). */
@@ -348,7 +348,7 @@ struct CallAcceptDetail {
   bool video_enabled = false;
   /** Answerer listen multiaddrs so offerer can fallback-dial when inbound never arrives. */
   std::vector<std::string> listen_multiaddrs;
-  /** Answerer mesh PeerId (base58); same role as invite.libp2p_peer_id. */
+  /** Answerer mesh PeerId (base58); as invite.libp2p_peer_id. */
   std::string libp2p_peer_id;
   /** Optional capability ads (absent: none). */
   CallPeerCaps caps;
@@ -542,7 +542,7 @@ struct CallPunchDetail {
   std::string epoch_id;
   int window_ms = 2000;
   std::vector<std::string> addrs;
-  /** Mesh PeerId of the sender (offer: initiator; answer: target). */
+  /** Mesh PeerId of the sender (offer: initiator; answer: target), as it states it; a reader goes by from_device. */
   std::string peer_id;
 };
 

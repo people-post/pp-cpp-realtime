@@ -17,7 +17,7 @@ constexpr int64_t kSystemMessage = 1;
 
 } // namespace
 
-Object LabControlFile(const CallControl& control, const std::string& sender) {
+Object LabControlFile(const CallControl& control, const std::string& sender, const std::string& device) {
   Object payload;
   payload.set("control_type", CallControlTypeToWire(control.type));
   payload.set("detail", control.detail_json);
@@ -30,11 +30,13 @@ Object LabControlFile(const CallControl& control, const std::string& sender) {
   message.set("timestamp", util::NowUnixMs());
   Object file;
   file.set("sender", sender);
+  file.set("device", device);
   file.set("message", message);
   return file;
 }
 
-std::optional<InboundCallControl> ReadLabControlFile(const Object& file) {
+std::optional<InboundCallControl> ReadLabControlFile(
+    const Object& file, const std::function<std::string(const std::string& account)>& device_of) {
   const Object* message = file.getObject("message");
   if (!message || message->getNonNegInt("content_type").value_or(0) != kSystemMessage) {
     return std::nullopt;
@@ -49,15 +51,18 @@ std::optional<InboundCallControl> ReadLabControlFile(const Object& file) {
   if (!type || *type == CallControlType::CallSummary || !detail) {
     return std::nullopt;
   }
-  InboundCallControl received;
-  received.control = {.type = *type,
-                      .detail_json = std::move(*detail),
-                      .words = message->getString("text").value_or(""),
-                      .from = file.getString("sender").value_or("")};
-  received.id = message->getString("id").value_or(util::GenerateUuid());
+  const std::string sender = file.getString("sender").value_or("");
+  const std::string device = file.getString("device").value_or("");
   const auto sent = static_cast<int64_t>(message->getNonNegInt("timestamp").value_or(0));
-  received.sent_at_ms = sent > 0 ? sent : util::NowUnixMs();
-  return received;
+  return InboundCallControl{.control = {.type = *type,
+                                        .detail_json = std::move(*detail),
+                                        .words = message->getString("text").value_or(""),
+                                        .from = sender},
+                            .from_device = CallSenderDevice(device.empty() ? device_of(sender) : device),
+                            .id = message->getString("id").value_or(util::GenerateUuid()),
+                            .sent_at_ms = sent > 0 ? sent : util::NowUnixMs(),
+                            .relay_created_at_ms = std::nullopt,
+                            .relay_server_time_ms = std::nullopt};
 }
 
 } // namespace pp::calls

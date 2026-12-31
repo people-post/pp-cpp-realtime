@@ -114,8 +114,8 @@ public:
   /** Peer reach, caps, listen addrs. */
   struct ReachPorts {
     std::function<void(const std::string& identity, const std::vector<std::string>&)> register_peer_listen;
-    std::function<void(const std::string& identity, const CallPeerCaps& caps, const std::vector<std::string>& listen)>
-        note_caps_for_identity;
+    /** Whether a peer's device hosts relays for others (its invite's / accept's caps). */
+    std::function<void(const std::string& peer_id, bool media_relay)> note_media_relay_cap;
     /** The peer's caps for this call (invite / accept) — mobility feeds the call's path policy. */
     std::function<void(const std::string& call_id, const std::string& identity, const CallPeerCaps& caps)>
         note_call_peer_caps;
@@ -299,8 +299,7 @@ public:
    */
   Roe<std::optional<std::string>> HandleInboundInvite(const InboundCallControl& received,
                                                       const std::string& local_identity);
-  Roe<void> HandleInboundAccept(const std::string& detail_json, const std::string& sender_identity,
-                                const std::string& local_identity);
+  Roe<void> HandleInboundAccept(const InboundCallControl& received, const std::string& local_identity);
   /**
    * B30: the answerer's call-media hello reached us before its CallAccept (late relay). For a 1:1
    * call we started whose remote is still invited, treat it as the accept (idempotent with the
@@ -310,7 +309,8 @@ public:
                                 const std::string& local_identity);
   /**
    * V070 3: `identity`'s CallAccept came on its leg, under the call's key (`detail_json` as the message's). Applied as
-   * the message would be while the answer is still on the way (unanswered, or implicit only); a no-op after it.
+   * the message would be while the answer is still on the way (unanswered, or implicit only); a no-op after it. Its
+   * device is the leg's own (`peer_id`, proved by the link).
    */
   Roe<void> ApplyAcceptOnLeg(const std::string& call_id, const std::string& identity, const std::string& peer_id,
                              const std::string& detail_json, const std::string& local_identity);
@@ -514,6 +514,13 @@ private:
   /** The invite's roster, the inviter Joined, self Ringing. */
   void SeedInviteRoster(const CallInviteDetail& invite, const std::string& inviter, const CallSession& session,
                         const std::string& local_identity);
+  /**
+   * The device an invite or an accept in `call_id` came from is `device`, whatever PeerId it states (`stated`, which
+   * becomes `device`), and `addresses` are that device's (AddressesOfDevice): what differs is said in the log and not
+   * used.
+   */
+  void TakeSendersDevice(const std::string& call_id, const std::string& device, std::string& stated,
+                         std::vector<std::string>& addresses);
   /** The inviter's listen addrs, mesh PeerId, caps; prefetch its reach. */
   void NoteInviterReach(const CallInviteDetail& invite, const std::string& inviter);
   // --- ApplyRemoteAccept steps ---

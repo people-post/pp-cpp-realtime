@@ -415,9 +415,9 @@ Roe<void> CallSessionManager::HandleInboundInvite(const InboundCallControl& rece
   return {};
 }
 
-Roe<void> CallSessionManager::HandleInboundAccept(const std::string& detail_json, const std::string& sender_identity,
+Roe<void> CallSessionManager::HandleInboundAccept(const InboundCallControl& received,
                                                   const std::string& local_identity) {
-  return workflow_.HandleInboundAccept(detail_json, sender_identity, local_identity);
+  return workflow_.HandleInboundAccept(received, local_identity);
 }
 
 Roe<void> CallSessionManager::HandleInboundDecline(const std::string& detail_json, const std::string& sender_identity) {
@@ -562,6 +562,9 @@ Roe<void> CallSessionManager::ApplyInboundControl(const InboundCallControl& rece
   const CallControlType type = received.control.type;
   const std::string& detail_json = received.control.detail_json;
   const std::string& sender_identity = received.control.from;
+  if (received.from_device.PeerId().empty()) {
+    return Error("call control refused: its host names no device it came from (InboundCallControl::from_device)");
+  }
   auto local = control_.LocalAccountIdentity();
   if (!local) {
     return local.error();
@@ -580,7 +583,7 @@ Roe<void> CallSessionManager::ApplyInboundControl(const InboundCallControl& rece
     case CallControlType::CallInvite:
       return HandleInboundInvite(received, *local);
     case CallControlType::CallAccept:
-      return HandleInboundAccept(detail_json, sender_identity, *local);
+      return HandleInboundAccept(received, *local);
     case CallControlType::CallJoinRequest:
       return workflow_.HandleInboundJoinRequest(detail_json, sender_identity, *local);
     case CallControlType::CallDecline:
@@ -604,9 +607,9 @@ Roe<void> CallSessionManager::ApplyInboundControl(const InboundCallControl& rece
     case CallControlType::CallCapsUpdate:
       return reach_signals_.HandleInboundCapsUpdate(detail_json, sender_identity);
     case CallControlType::CallPunchOffer:
-      return reach_signals_.HandleInboundPunchOffer(detail_json, sender_identity);
+      return reach_signals_.HandleInboundPunchOffer(received);
     case CallControlType::CallPunchAnswer:
-      return reach_signals_.HandleInboundPunchAnswer(detail_json);
+      return reach_signals_.HandleInboundPunchAnswer(received);
     case CallControlType::CallEnded:
       return HandleInboundEnded(detail_json, sender_identity, *local);
     case CallControlType::CallAnsweredElsewhere:

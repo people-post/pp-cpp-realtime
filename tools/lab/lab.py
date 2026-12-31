@@ -78,9 +78,10 @@ class RealtimeNode(LabNode):
         os.kill(self.proc.pid, signal.SIGCONT)
         self.suspended = False
 
-    def contact(self, other, ip):
+    def contact(self, other, ip, by_account=False):
+        """This device knows `other`; `by_account`: by the account alone, no device and no address."""
         return self.command("contact", 15, cmd="contact", account=other.account, peer=other.peer_id,
-                            multiaddr=Scenario.addr(other, ip))
+                            multiaddr=Scenario.addr(other, ip), by_account=by_account)
 
     def group(self, group_id, members, epoch=None):
         """The group's chat; `epoch`: this device's copy of its list (newer the higher; an older node ignores it)."""
@@ -484,6 +485,35 @@ def punched_call(s):
         s.expect(f"{node.name}: no gap past 1000 ms over the move", 0 < watch(st).get("max_gap_ms", -1) <= 1000,
                  watch(st))
     hang_up(s, a, b, call_id)
+
+
+def call_by_account_alone(s):
+    """C60 — C3's shape, and the caller knows the callee by their account alone: no device, no address, nothing learned
+    yet (a device that was restarted). The accept says where the callee is; the call connects and media flows."""
+    seeds, ips = behind_nats(s, ["a", "b"], "cone", routed=True)
+    a, b = devices(s, ["a", "b"], seeds)
+    for one, other, by_account in ((a, b, True), (b, a, False)):
+        known = one.contact(other, ips[other.name], by_account=by_account)
+        s.expect(f"{one.name} knows {other.name}", known.get("ok"), known)
+    placed = a.call(b)
+    s.expect("the call is placed", placed.get("ok"), placed)
+    rang = until([b], lambda st: st["b"].get("ringing"), 20, step=0.05)
+    s.expect("b rings", rang["b"].get("ringing") == placed.get("call_id"), rang["b"])
+    b.accept()
+    answered = time.monotonic()
+    live = {}
+
+    def both_live(states):
+        for name, state in states.items():
+            if in_call(state):
+                live.setdefault(name, round(time.monotonic() - answered, 2))
+        return len(live) == 2
+
+    states = until([a, b], both_live, 60, step=0.02)
+    s.expect("both in the call, media live", len(live) == 2, states)
+    s.results.update({f"{name}_live_after_s": after for name, after in live.items()})
+    steady(s, [a, b])
+    hang_up(s, a, b, placed.get("call_id"))
 
 
 def relayed_call_goes_direct(s):
@@ -1903,6 +1933,7 @@ SCENARIOS = {
     "C57": own_node_nobody_has_a_link_to_after_a_long_ring,
     "C58": own_node_that_answers_no_guest,
     "C59": own_node_that_never_answers_a_guest,
+    "C60": call_by_account_alone,
 }
 
 # Run again between versions (CL004): which devices take the older build, each way round.

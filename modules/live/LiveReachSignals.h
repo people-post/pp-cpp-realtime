@@ -17,7 +17,10 @@ struct LivePunchSignal {
   std::string epoch_id;
   int window_ms = 0;
   std::vector<std::string> addrs;
-  /** The sender's PeerId (offer: the one that asks; answer: the one asked). */
+  /**
+   * The sender's PeerId (offer: the one that asks; answer: the one asked). On one that came: the device its carrier
+   * knows it is from, never one the signal states of itself; `addrs` are booked under it.
+   */
   std::string peer_id;
 };
 

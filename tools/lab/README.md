@@ -157,6 +157,7 @@ counters and fails on hearing is a finding.
 | C57 | C56, the third answering after 6 s | As C48 |
 | C58 | C45, but the node stops hearing the third device while it rings | The third dials the node three times of 5 s at most, and is told within 18 s that it cannot be in the call; the two others are on the node all that while, hearing each other |
 | C59 | C58, but the node never heard the third device, which has no link to it | As C58 |
+| C60 | C3's shape, and the caller knows the callee by their account alone: no device, no address, nothing learned yet | The call connects and media flows; how long after the accept each side is live |
 
 Versions (`VERSIONS` in `lab.py`): C1 with either device older, C7 with the joiner older or the two others older, C9
 with the rejoiner or the one who stayed older, C10 with an answerer or the owner older, C16 with the device that missed

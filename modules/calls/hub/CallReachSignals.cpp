@@ -4,6 +4,7 @@
 
 #include "live/hub/LiveConnectDiag.h"
 #include "calls/CallControlCodec.h"
+#include "calls/hub/CallListenAddrsLogic.h"
 #include "live/LiveMobility.h"
 
 #include "calls/types/Names.h"
@@ -105,6 +106,9 @@ Roe<void> CallReachSignals::SendPunch(const bool offer, const LivePunchSignal& s
   if (auto sent = control_.SendDirect(target->second, wire->type, wire->detail_json, wire->display); !sent) {
     return sent.error();
   }
+  if (offer) {
+    offered_to_ = target->second;
+  }
   log().info << (offer ? "CallPunchOffer" : "CallPunchAnswer") << " sent call_id=" << pp::logging::LogId(target->first)
              << " peer=" << pp::logging::LogId(target->second) << " epoch=" << signal.epoch_id;
   return {};
@@ -178,20 +182,20 @@ Roe<void> CallReachSignals::HandleInboundCapsUpdate(const std::string& detail_js
 
 namespace {
 
-LivePunchSignal SignalFromDetail(CallPunchDetail detail) {
+/** The punch as `device` sends it: under its PeerId, with its own addresses. */
+LivePunchSignal SignalFrom(const CallSenderDevice& device, CallPunchDetail detail) {
   LivePunchSignal signal;
   signal.epoch_id = std::move(detail.epoch_id);
   signal.window_ms = detail.window_ms;
-  signal.addrs = std::move(detail.addrs);
-  signal.peer_id = std::move(detail.peer_id);
+  signal.addrs = AddressesOfDevice(std::move(detail.addrs), device.PeerId());
+  signal.peer_id = device.PeerId();
   return signal;
 }
 
 } // namespace
 
-Roe<void> CallReachSignals::HandleInboundPunchOffer(const std::string& detail_json,
-                                                    const std::string& sender_identity) {
-  auto decoded = CallControlCodec::DecodePunch(detail_json);
+Roe<void> CallReachSignals::HandleInboundPunchOffer(const InboundCallControl& received) {
+  auto decoded = CallControlCodec::DecodePunch(received.control.detail_json);
   if (!decoded) {
     return decoded.error();
   }
@@ -202,18 +206,26 @@ Roe<void> CallReachSignals::HandleInboundPunchOffer(const std::string& detail_js
   if (LiveDiagBudget::Shared().Allow(decoded->call_id, LiveDiagEvent::Punch)) {
     LivePunchLine("offer_in", decoded->call_id, decoded->window_ms, decoded->addrs.size(), 0).Emit();
   }
-  return signals_.OnPunchOffer(SignalFromDetail(std::move(*decoded)), sender_identity);
+  return signals_.OnPunchOffer(SignalFrom(received.from_device, std::move(*decoded)), received.control.from);
 }
 
-Roe<void> CallReachSignals::HandleInboundPunchAnswer(const std::string& detail_json) {
-  auto decoded = CallControlCodec::DecodePunch(detail_json);
+Roe<void> CallReachSignals::HandleInboundPunchAnswer(const InboundCallControl& received) {
+  auto decoded = CallControlCodec::DecodePunch(received.control.detail_json);
   if (!decoded) {
     return decoded.error();
+  }
+  if (offered_to_.empty()) {
+    return Error("signaling punch: an answer refused, no offer of ours has gone out");
+  }
+  if (received.control.from != offered_to_) {
+    log().info << "CallPunchAnswer ignored; our offer did not go to its sender call_id="
+               << pp::logging::LogId(decoded->call_id) << " from=" << pp::logging::LogId(received.control.from);
+    return {};
   }
   if (IsActiveCall(decoded->call_id) && LiveDiagBudget::Shared().Allow(decoded->call_id, LiveDiagEvent::Punch)) {
     LivePunchLine("answer_in", decoded->call_id, decoded->window_ms, decoded->addrs.size(), 0).Emit();
   }
-  return signals_.OnPunchAnswer(SignalFromDetail(std::move(*decoded)));
+  return signals_.OnPunchAnswer(SignalFrom(received.from_device, std::move(*decoded)));
 }
 
 } // namespace pp::calls
