@@ -567,6 +567,87 @@ TEST(LiveHopRankingTest, AGuestDialsAPrivateRelayWhereItWasSetHereAndNowhereElse
   EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], named), std::nullopt) << "a device out on the internet dials no LAN";
 }
 
+// A loopback address is the computer's it is dialed on: a call message's, or a directory's, it is dialed only when the
+// person set it here.
+TEST(LiveHopRankingTest, AGuestDialsNoLoopbackAddressAnotherNames) {
+  Rig rig({});
+  const std::string at = "/udp/4001/adp/2/p2p/" + kPeers[0];
+  const std::string set = "/ip4/10.1.0.10" + at;
+  rig.deps.local_advertise_multiaddrs = {"/ip4/10.1.0.3/udp/4001/adp/2/p2p/" + kPeers[1]};
+  rig.deps.peer_lan_confirmed = [](const std::string&) { return true; };
+  using Ma = std::optional<std::string>;
+  for (const std::string host : {"/ip4/127.0.0.1",
+                                 "/ip4/127.0.1.1",
+                                 "/ip4/0127.0.0.1",
+                                 "/ip4/0.0.0.0",
+                                 "/ip6/::1",
+                                 "/ip6/::",
+                                 "/ip6/[::1]",
+                                 "/ip6/0:0:0:0:0:0:0:1",
+                                 "/ip6/::ffff:127.0.0.1",
+                                 "/ip6/::ffff:0.0.0.0",
+                                 "/dns4/localhost",
+                                 "/dns/LocalHost",
+                                 "/dns/a.localhost",
+                                 "/dns4/127.0.0.1",
+                                 "/dns/127.1",
+                                 "/dns4/2130706433",
+                                 "/dns4/0x7f.0.0.1",
+                                 "/dns6/0177.0.0.1",
+                                 "/dns/0",
+                                 "/dns4/192.168.1.5",
+                                 "/dns4/0xc0a80105",
+                                 "/dns/10.1"}) {
+    rig.deps.own_relays = nullptr;
+    EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], host + at), std::nullopt) << host;
+    rig.deps.effective_seeds = nullptr;
+    rig.deps.list_directory_nodes = [&] {
+      mesh::MeshDirectoryNode node;
+      node.peer_id = kPeers[0];
+      node.multiaddrs = {host + at};
+      node.media_relay = true;
+      return std::vector<mesh::MeshDirectoryNode>{std::move(node)};
+    };
+    ASSERT_EQ(rig.ranking.HopMultiaddr(kPeers[0]), host + at);
+    EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], ""), std::nullopt) << "named without one, a directory has " << host;
+    rig.deps.own_relays = [&] { return std::vector<std::string>{set}; };
+    EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], host + at), Ma(set)) << "where the person set it";
+  }
+  for (const std::string host :
+       {"/ip4/203.0.113.9", "/ip6/2001:db8::1", "/ip6/::ffff:203.0.113.9", "/dns4/relay.example.org",
+        "/dns/localhost.example.org", "/dns4/7.example.org", "/dns/relay"}) {
+    EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], host + at), Ma(host + at)) << "another computer's";
+  }
+  const std::string here = "/ip4/127.0.0.1" + at;
+  rig.deps.own_relays = [&] { return std::vector<std::string>{here}; };
+  EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], here), Ma(here)) << "set on this very computer";
+  EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[1], "/ip4/127.0.0.1/udp/4001/adp/2/p2p/" + kPeers[1]), std::nullopt)
+      << "another relay";
+}
+
+// A private IPv4 address written as an IPv6 one is taken from nobody, on a LAN confirmed or not.
+TEST(LiveHopRankingTest, AGuestDialsNoPrivateAddressWrittenAsIPv6) {
+  Rig rig({});
+  const std::string at = "/udp/4001/adp/2/p2p/" + kPeers[0];
+  const std::string set = "/ip4/10.1.0.10" + at;
+  rig.deps.local_advertise_multiaddrs = {"/ip4/10.1.0.3/udp/4001/adp/2/p2p/" + kPeers[1]};
+  bool on_lan = false;
+  rig.deps.peer_lan_confirmed = [&](const std::string&) { return on_lan; };
+  using Ma = std::optional<std::string>;
+  for (const std::string host :
+       {"/ip6/::ffff:192.168.1.5", "/ip6/::ffff:10.1.0.10", "/ip6/::FFFF:ac10:1", "/ip6/[::ffff:10.1.0.10]"}) {
+    for (const bool lan : {false, true}) {
+      on_lan = lan;
+      rig.deps.own_relays = nullptr;
+      EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], host + at), std::nullopt) << host << " lan=" << lan;
+      rig.deps.own_relays = [&] { return std::vector<std::string>{host + at}; };
+      EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], host + at), std::nullopt) << "its subnet is not known: " << host;
+      rig.deps.own_relays = [&] { return std::vector<std::string>{set}; };
+      EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], host + at), Ma(set)) << "where the person set it";
+    }
+  }
+}
+
 /** The contacts by account; the rest of the book is empty. */
 class Accounts final : public IContactBook {
 public:
@@ -735,8 +816,11 @@ TEST(OwnNodesTest, ANodeOnThisComputerIsNamedAtItsNetworksAddress) {
   own.nodes = {OwnNodesRig::Node("own1", {"127.0.0.1"})};
   own.on_lan = {"own1"};
   EXPECT_TRUE(own.Order(LiveHopScope::Wide, false).empty()) << "nobody else can dial it";
-  own.nodes[0].multiaddrs = {"/ip6/::1/udp/4001/adp/2/p2p/own1"};
-  EXPECT_TRUE(own.Order(LiveHopScope::Wide, false).empty());
+  for (const std::string host :
+       {"/ip6/::1", "/ip4/127.0.1.1", "/dns4/localhost", "/dns4/10.1.0.10", "/ip6/::ffff:10.1.0.10"}) {
+    own.nodes[0].multiaddrs = {host + "/udp/4001/adp/2/p2p/own1"};
+    EXPECT_TRUE(own.Order(LiveHopScope::Wide, false).empty()) << host;
+  }
 }
 
 TEST(OwnNodesTest, ANodeThatIsADurableRelayTooKeepsTheBetterPlace) {
@@ -980,6 +1064,34 @@ TEST(OwnersQuestionTest, ARelayWhoseQuestionFailedIsTriedLast) {
   ASSERT_TRUE(during.result && during.result->picked);
   EXPECT_EQ(during.result->passed_over, Names{planned}) << "the walk did not come to it, and it failed all the same";
   EXPECT_TRUE(ring.result->passed_over.empty()) << "all were tried";
+}
+
+// A walk that stops because another take replaced it gives no verdict and takes no answer from the pick that follows.
+TEST(OwnersQuestionTest, AStaleWalkLeavesTheAnswersToThePickThatReplacedIt) {
+  RingRig ring;
+  ring.nodes = {OwnNodesRig::Node("own1", {"203.0.113.41"})};
+  ring.Ring();
+  const std::string planned = ring.plan->peer_id;
+  const std::string second = planned == kPeers[0] ? kPeers[1] : kPeers[0];
+  ring.gen = ring.rig.path.ClaimFlight();
+  ring.Pick(); // it waits for the planned one's answer
+  ring.Run(1'000);
+  ring.gen = ring.rig.path.ClaimFlight();
+  ring.Answer(planned, false); // it wakes, finds itself replaced and stops
+  ASSERT_TRUE(ring.result);
+  EXPECT_TRUE(ring.result->stale);
+  EXPECT_TRUE(ring.tries.empty());
+  EXPECT_TRUE(ring.result->passed_over.empty()) << "no verdict";
+
+  ring.result.reset();
+  ring.Pick();
+  EXPECT_TRUE(ring.tries.empty()) << "the second's question is still open: it is not asked anew";
+  ring.Run(500);
+  ring.Answer(second);
+  EXPECT_EQ(ring.Tried(), Names{second}) << "the planned one failed before, and goes last";
+  EXPECT_EQ(ring.tried_at, std::vector<int64_t>{1'500});
+  ASSERT_TRUE(ring.result && ring.result->picked);
+  EXPECT_EQ(ring.result->passed_over, Names{planned});
 }
 
 TEST(OwnersQuestionTest, AnOpenQuestionEndsFiveSecondsAfterTheRingBegan) {

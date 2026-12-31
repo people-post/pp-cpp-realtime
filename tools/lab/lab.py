@@ -1202,6 +1202,57 @@ def own_node_nobody_has_a_link_to_after_a_long_ring(s):
     own_node_nobody_has_a_link_to(s, rings_for=6)
 
 
+def own_node_that_answers_no_guest(s, cold=()):
+    """C58 — C45, but the node stops hearing the third device while it rings. That device has the node in its own list,
+    so it dials it, three times of 5 s at most (the first and the owner's two hints to try again); then it is told that
+    it cannot be in the call. The two others are on the node all that while, hearing each other."""
+    n = s.net
+    n.bridge("lan1")
+    n.host("relay1", "lan1", "10.1.0.10/24")
+    room = s.addr(s.node("relay1", "relay1", "--serve"), "10.1.0.10")
+    names = ["a", "b", "c"]
+    ips = {name: f"10.1.0.{i + 2}" for i, name in enumerate(names)}
+    for name in names:
+        n.host(name, "lan1", f"{ips[name]}/24")
+    if cold:
+        drop_udp_from("relay1", ips["c"])
+    a, b, c = devices(s, names, [], own=[room], cold=cold)
+    linked_to_their_node(s, [node for node in (a, b, c) if node.name not in cold])
+    introduce([(a, ips["a"]), (b, ips["b"]), (c, ips["c"])])
+    for node in (a, b, c):
+        node.group("g1", [a, b, c])
+    placed = a.call(b, c, group_id="g1")
+    s.expect("the group call is placed", placed.get("ok"), placed)
+    until([b, c], lambda st: all(x.get("ringing") for x in st.values()), 20)
+    b.accept()
+    until([a, b], lambda st: all(in_call(x) for x in st.values()), 45)
+    if not cold:
+        drop_udp_from("relay1", ips["c"])
+    c.accept()
+    began = time.monotonic()
+    on_the_node = lambda x: in_call(x) and x.get("media_status") == "Live" and x.get("media_path") == "hop"
+    until([a, b], lambda st: all(on_the_node(x) for x in st.values()), 5)
+    s.results["two_on_the_relay_after_s"] = round(time.monotonic() - began, 1)
+    ended = lambda x: x.get("phase") == "Idle" and any(call.get("end_reason") for call in x.get("calls", []))
+    left = c.state()
+    while not ended(left) and time.monotonic() - began < 45:
+        for node in (a, b):
+            state = node.state()
+            s.expect(f"{node.name}: on the node, Live, while the third tries", on_the_node(state), state)
+        time.sleep(0.2)
+        left = c.state()
+    s.results["told_after_s"] = round(time.monotonic() - began, 1)
+    s.results["end_reasons"] = [call.get("end_reason") for call in left.get("calls", [])]
+    s.expect("c: told it cannot be in the call", ended(left), left)
+    s.expect("within 18 s", time.monotonic() - began < 18, s.results["told_after_s"])
+    steady(s, [a, b], seconds=5, publishers=1)
+
+
+def own_node_that_never_answers_a_guest(s):
+    """C59 — C58, but the node never heard the third device, which has no link to it."""
+    own_node_that_answers_no_guest(s, cold=("c",))
+
+
 def own_node_and_relays_missed_before(s):
     """C49 — C47, each device having missed the relays that are gone before the group call (C42)."""
     a, b, c = room_and_relays_that_are_gone(s, own=True)
@@ -1850,6 +1901,8 @@ SCENARIOS = {
     "C55": own_node_on_the_callers_computer,
     "C56": own_node_nobody_has_a_link_to,
     "C57": own_node_nobody_has_a_link_to_after_a_long_ring,
+    "C58": own_node_that_answers_no_guest,
+    "C59": own_node_that_never_answers_a_guest,
 }
 
 # Run again between versions (CL004): which devices take the older build, each way round.
