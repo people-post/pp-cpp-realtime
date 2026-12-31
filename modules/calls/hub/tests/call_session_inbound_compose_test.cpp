@@ -3900,5 +3900,95 @@ TEST_F(CallSessionInboundComposeTest, ThisDeviceIsNeverTakenAsLostByItself) {
   EXPECT_EQ(MediaEpoch(call_id), 1u);
 }
 
+/** What a call learns of its peer's devices, and from which word. */
+class CallSenderDeviceTest : public CallSessionInboundComposeTest {
+protected:
+  void SetUp() override {
+    ASSERT_NO_FATAL_FAILURE(CallSessionInboundComposeTest::SetUp());
+    OnCallsOwner([&] {
+      device_->NodePorts().note_peer_device = [this](const std::string& account, const std::string& peer_id) {
+        learned_.emplace_back(account, peer_id);
+      };
+    });
+  }
+
+  /** The device `account:peer` is dialed at, as the 1:1 path asks for it. */
+  std::string DialedAt() {
+    return OnCallsOwner([&] {
+      auto peer_id = device_->AsDirectPathQueries().MeshPeerIdForAccount("account:peer");
+      return peer_id && *peer_id ? **peer_id : std::string();
+    });
+  }
+  /** An invite of account:peer's that states `stated`. */
+  std::string InviteStating(const std::string& call_id, const std::string& stated) {
+    CallInviteDetail invite = CallControlCodec::DecodeInvite(MakeInviteMessage(call_id).control.detail_json).value();
+    invite.libp2p_peer_id = stated;
+    invite.listen_multiaddrs.clear();
+    return CallControlCodec::EncodeInvite(invite).value();
+  }
+  static std::string AcceptStating(const std::string& call_id, const std::string& stated) {
+    CallAcceptDetail accept;
+    accept.call_id = call_id;
+    accept.identity = "account:peer";
+    accept.libp2p_peer_id = stated;
+    return CallControlCodec::EncodeAccept(accept).value();
+  }
+  Roe<void> Apply(const CallControlType type, const std::string& detail, const std::string& device) {
+    const InboundCallControl msg = ControlFrom(type, detail, "account:peer", CallSenderDevice(device));
+    return OnCallsOwner([&] { return csm_->ApplyInboundControl(msg); });
+  }
+  CallSessionState StateOf(const std::string& call_id) {
+    auto session = sessions_->LoadSession(call_id);
+    return session && *session ? (*session)->state : CallSessionState::Ended;
+  }
+
+  using Learned = std::vector<std::pair<std::string, std::string>>;
+  Learned learned_;
+};
+
+TEST_F(CallSenderDeviceTest, AControlWhoseHostNamesNoDeviceIsRefused) {
+  const std::string call_id = "call:no-device";
+  const auto applied = Apply(CallControlType::CallInvite, InviteStating(call_id, "12D3KooWPeer"), "");
+  ASSERT_FALSE(applied);
+  EXPECT_NE(applied.error().message.find("from_device"), std::string::npos) << applied.error().message;
+  auto session = sessions_->LoadSession(call_id);
+  ASSERT_TRUE(session);
+  EXPECT_FALSE(session->has_value()) << "nothing done";
+  EXPECT_TRUE(learned_.empty());
+}
+
+TEST_F(CallSenderDeviceTest, AnInviteTeachesTheDeviceItCameFromWhateverItStates) {
+  for (const std::string stated : {"12D3KooWOther", ""}) {
+    learned_.clear();
+    const std::string call_id = "call:invite-stating-" + stated;
+    ASSERT_TRUE(Apply(CallControlType::CallInvite, InviteStating(call_id, stated), "12D3KooWSigner"));
+    EXPECT_EQ(StateOf(call_id), CallSessionState::Ringing) << "the invite is taken";
+    EXPECT_EQ(DialedAt(), "12D3KooWSigner");
+    EXPECT_EQ(learned_, (Learned{{"account:peer", "12D3KooWSigner"}}));
+  }
+}
+
+TEST_F(CallSenderDeviceTest, AnAcceptTeachesTheDeviceItCameFromWhateverItStates) {
+  const std::string call_id = "call:accept-stating";
+  SeedOffererRingingCall(call_id);
+  ASSERT_TRUE(Apply(CallControlType::CallAccept, AcceptStating(call_id, "12D3KooWOther"), "12D3KooWSigner"));
+  EXPECT_EQ(StateOf(call_id), CallSessionState::Active) << "the accept is taken";
+  EXPECT_EQ(DialedAt(), "12D3KooWSigner");
+  EXPECT_EQ(learned_, (Learned{{"account:peer", "12D3KooWSigner"}}));
+}
+
+// V070 3: on the leg, the device is the one the link proved.
+TEST_F(CallSenderDeviceTest, AnAcceptOnTheLegTeachesTheLegsOwnDevice) {
+  const std::string call_id = "call:accept-on-leg-stating";
+  SeedOffererRingingCall(call_id);
+  ASSERT_TRUE(OnCallsOwner([&] {
+    return device_->Workflow().ApplyAcceptOnLeg(call_id, "account:peer", "12D3KooWLink",
+                                                AcceptStating(call_id, "12D3KooWOther"), local_identity_);
+  }));
+  EXPECT_EQ(StateOf(call_id), CallSessionState::Active) << "the accept is taken";
+  EXPECT_EQ(DialedAt(), "12D3KooWLink");
+  EXPECT_EQ(learned_, (Learned{{"account:peer", "12D3KooWLink"}}));
+}
+
 } // namespace
 } // namespace pp::calls

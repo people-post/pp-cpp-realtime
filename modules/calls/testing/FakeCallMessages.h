@@ -16,18 +16,47 @@
 
 namespace pp::calls {
 
-/** One of a call's control that came from `from`, sent now; no relay said when. */
-inline InboundCallControl ControlFrom(const CallControlType type, std::string detail_json, std::string from) {
-  InboundCallControl received;
-  received.control.type = type;
-  received.control.detail_json = std::move(detail_json);
-  received.control.from = std::move(from);
-  received.id = util::GenerateUuid();
-  received.sent_at_ms = util::NowUnixMs();
-  return received;
+/** The device `account`'s control comes from, where a test names none: one of the account's own. */
+inline CallSenderDevice DeviceOf(const std::string& account) {
+  return CallSenderDevice("12D3KooWOf-" + account.substr(account.find(':') + 1));
 }
-/** `received` as if `from` had sent it. */
+/** The device an honest sender's control comes from: the one its detail names, else DeviceOf(`from`). */
+inline CallSenderDevice HonestDevice(const CallControlType type, const std::string& detail_json,
+                                     const std::string& from) {
+  std::string named;
+  if (type == CallControlType::CallInvite) {
+    if (const auto invite = CallControlCodec::DecodeInvite(detail_json)) {
+      named = invite->libp2p_peer_id;
+    }
+  } else if (type == CallControlType::CallAccept) {
+    if (const auto accept = CallControlCodec::DecodeAccept(detail_json)) {
+      named = accept->libp2p_peer_id;
+    }
+  } else if (type == CallControlType::CallPunchOffer || type == CallControlType::CallPunchAnswer) {
+    if (const auto punch = CallControlCodec::DecodePunch(detail_json)) {
+      named = punch->peer_id;
+    }
+  }
+  return named.empty() ? DeviceOf(from) : CallSenderDevice(named);
+}
+/** One of a call's control that came from `from`'s `device`, sent now; no relay said when. */
+inline InboundCallControl ControlFrom(const CallControlType type, std::string detail_json, std::string from,
+                                      CallSenderDevice device) {
+  return {.control = {.type = type, .detail_json = std::move(detail_json), .words = {}, .from = std::move(from)},
+          .from_device = std::move(device),
+          .id = util::GenerateUuid(),
+          .sent_at_ms = util::NowUnixMs(),
+          .relay_created_at_ms = std::nullopt,
+          .relay_server_time_ms = std::nullopt};
+}
+/** The same from an honest sender (HonestDevice). */
+inline InboundCallControl ControlFrom(const CallControlType type, std::string detail_json, std::string from) {
+  CallSenderDevice device = HonestDevice(type, detail_json, from);
+  return ControlFrom(type, std::move(detail_json), std::move(from), std::move(device));
+}
+/** `received` as if `from`, an honest sender, had sent it. */
 inline InboundCallControl SentBy(InboundCallControl received, std::string from) {
+  received.from_device = HonestDevice(received.control.type, received.control.detail_json, from);
   received.control.from = std::move(from);
   return received;
 }

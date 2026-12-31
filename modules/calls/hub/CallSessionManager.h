@@ -88,6 +88,7 @@ public:
   void ClearLastMediaErrorIf(const CallMediaError& seen) { device_.ClearLastMediaErrorIf(seen); }
 
   // --- What the peers send ---------------------------------------------------------------------
+  /** One that came. An error, and nothing done, when the host named no device it came from (CallSenderDevice). */
   Roe<void> ApplyInboundControl(const InboundCallControl& received);
   /** Privacy: who may call us; an invite from outside is dropped silently. */
   void SetCallInvitePolicy(CallInvitePolicy policy) { inbound_call_policy_ = policy; }
@@ -119,8 +120,7 @@ private:
   bool SenderMayJoin(const std::string& detail_json, const std::string& sender_identity) const;
   // Inbound call-control arms — thin delegates to the workflow and the call's media.
   Roe<void> HandleInboundInvite(const InboundCallControl& received, const std::string& local_identity);
-  Roe<void> HandleInboundAccept(const std::string& detail_json, const std::string& sender_identity,
-                                const std::string& local_identity);
+  Roe<void> HandleInboundAccept(const InboundCallControl& received, const std::string& local_identity);
   Roe<void> HandleInboundDecline(const std::string& detail_json, const std::string& sender_identity);
   Roe<void> HandleInboundLeave(const std::string& detail_json, const std::string& sender_identity,
                                const std::string& local_identity, int64_t sent_at_ms);

@@ -1922,6 +1922,7 @@ Roe<std::optional<std::string>> CallSessionWorkflow::HandleInboundInvite(const I
   if (!invite) {
     return invite.error();
   }
+  TakeSendersDevice(invite->call_id, received.from_device.PeerId(), invite->libp2p_peer_id);
   if (AnswersRejoin(*invite, sender_identity)) {
     EndOurPartToRejoin(invite->call_id, local_identity); // V067 8: then this invite is a join's answer, as below
   }
@@ -2240,6 +2241,16 @@ void CallSessionWorkflow::SeedInviteRoster(const CallInviteDetail& invite, const
   (void)WriteParticipant(self);
 }
 
+void CallSessionWorkflow::TakeSendersDevice(const std::string& call_id, const std::string& device,
+                                            std::string& stated) {
+  if (!stated.empty() && stated != device) {
+    log().info << "a stated PeerId is not the device the message came from: ignored call_id="
+               << pp::logging::LogId(call_id) << " stated=" << pp::logging::LogId(stated)
+               << " from=" << pp::logging::LogId(device);
+  }
+  stated = device;
+}
+
 void CallSessionWorkflow::NoteInviterReach(const CallInviteDetail& invite, const std::string& inviter) {
   if (host_.reach.register_peer_listen && !invite.listen_multiaddrs.empty()) {
     host_.reach.register_peer_listen(inviter, invite.listen_multiaddrs);
@@ -2262,9 +2273,10 @@ void CallSessionWorkflow::NoteInviterReach(const CallInviteDetail& invite, const
   }
 }
 
-Roe<void> CallSessionWorkflow::HandleInboundAccept(const std::string& detail_json, const std::string& sender_identity,
+Roe<void> CallSessionWorkflow::HandleInboundAccept(const InboundCallControl& received,
                                                    const std::string& local_identity) {
-  auto accept = CallControlCodec::DecodeAccept(detail_json);
+  const std::string& sender_identity = received.control.from;
+  auto accept = CallControlCodec::DecodeAccept(received.control.detail_json);
   if (!accept) {
     return accept.error();
   }
@@ -2273,6 +2285,7 @@ Roe<void> CallSessionWorkflow::HandleInboundAccept(const std::string& detail_jso
                   << pp::logging::LogId(sender_identity);
     return {};
   }
+  TakeSendersDevice(accept->call_id, received.from_device.PeerId(), accept->libp2p_peer_id);
   const std::string identity = sender_identity;
   log().info << "Inbound CallAccept call_id=" << pp::logging::LogId(accept->call_id)
              << " from=" << pp::logging::LogId(identity);
@@ -2321,9 +2334,7 @@ Roe<void> CallSessionWorkflow::ApplyAcceptOnLeg(const std::string& call_id, cons
   }
   log().info << "CallAccept on the leg call_id=" << pp::logging::LogId(call_id)
              << " from=" << pp::logging::LogId(identity);
-  if (accept->libp2p_peer_id.empty()) {
-    accept->libp2p_peer_id = peer_id;
-  }
+  TakeSendersDevice(call_id, peer_id, accept->libp2p_peer_id);
   return ApplyRemoteAccept(*accept, identity, local_identity, /*implicit=*/false);
 }
 

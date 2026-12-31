@@ -741,7 +741,7 @@ private:
     if (peer.empty()) {
       return Error("call control without a peer");
     }
-    const Object file = LabControlFile(control, account_);
+    const Object file = LabControlFile(control, account_, host_->LocalPeerId());
     const std::filesystem::path inbox = InboxOf(peer);
     std::error_code ec;
     std::filesystem::create_directories(inbox, ec);
@@ -786,7 +786,12 @@ private:
       buf << in.rdbuf();
       in.close();
       auto file = pp::common::TryParseObject(buf.str());
-      auto received = file ? ReadLabControlFile(*file) : std::nullopt;
+      auto received = file ? ReadLabControlFile(*file,
+                                                [this](const std::string& account) {
+                                                  const auto known = devices_.find(account);
+                                                  return known == devices_.end() ? std::string() : known->second;
+                                                })
+                           : std::nullopt;
       if (received && received->control.type == CallControlType::CallAccept &&
           util::NowUnixMs() < received->sent_at_ms + late_accepts_ms_) {
         continue; // read again once it is due
@@ -890,6 +895,7 @@ private:
       Fail("contact", up.error().message);
       return;
     }
+    devices_.insert_or_assign(account, peer);
     stack_->RunOnOwner([account, peer](CallDevice& calls) { calls.NoteMeshPeerIdForRelay(account, peer); });
     if (!multiaddr.empty()) {
       if (auto* dial = connectivity_->Dial()) {
@@ -1266,6 +1272,8 @@ private:
   std::map<std::string, std::set<std::string>> groups_;
   /** The epoch of this device's copy of each group's list that has one (`group`'s `epoch`); read and written as groups_. */
   std::map<std::string, uint64_t> group_epochs_;
+  /** The device each account the driver introduced (`contact`) runs on: an older node's control names none. */
+  std::map<std::string, std::string> devices_;
   std::set<std::string> seen_calls_;
   MediaWatch watch_;
   uint64_t sent_ = 0;
