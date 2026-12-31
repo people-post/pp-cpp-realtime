@@ -1,9 +1,9 @@
 #pragma once
 
-#include "core/types/MultiaddrPeerId.h"
 #include "live/hub/LiveRelayCaps.h"
 
 #include <string>
+#include <string_view>
 #include <vector>
 #include "calls/types/Names.h"
 
@@ -26,12 +26,20 @@ inline void FillCallListenFields(const std::vector<std::string>& local_mas, std:
 
 /**
  * `multiaddrs` as `peer_id` may give them: its own (`…/p2p/<peer_id>`) and those that name no PeerId. One that names
- * another device is left out: a peer speaks for its own addresses only.
+ * another device anywhere in it, in any of its `/p2p/` components, is left out: a peer speaks for its own addresses
+ * only, and a way through another device is not one.
  */
 inline std::vector<std::string> AddressesOfDevice(std::vector<std::string> multiaddrs, const std::string& peer_id) {
-  std::erase_if(multiaddrs, [&peer_id](const std::string& multiaddr) {
-    const std::string named = core::PeerIdFromMultiaddr(multiaddr);
-    return !named.empty() && named != peer_id;
+  constexpr std::string_view kNames = "/p2p/";
+  std::erase_if(multiaddrs, [&](const std::string& multiaddr) {
+    const std::string_view text = multiaddr;
+    for (size_t at = text.find(kNames); at != std::string_view::npos; at = text.find(kNames, at + 1)) {
+      const std::string_view rest = text.substr(at + kNames.size());
+      if (rest.substr(0, rest.find('/')) != peer_id) {
+        return true;
+      }
+    }
+    return false;
   });
   return multiaddrs;
 }
