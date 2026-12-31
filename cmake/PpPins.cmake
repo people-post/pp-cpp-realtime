@@ -13,7 +13,7 @@ pp_pin(pp-cpp-crypto      TAG v2.5.0)         # sodium, ML-KEM / ML-DSA (namespa
 pp_pin(pp-cpp-mesh-types  TAG v3.0.0)         # the mesh's vocabulary (pp-cpp-core's cmake/PpCppMeshTypes.cmake)
 pp_pin(pp-cpp-amp         TAG v9.30.0)        # the Amp links (cmake/PpCppAmp.cmake)
 pp_pin(pp-cpp-mesh        TAG v16.29.0)       # the mesh host, its services (cmake/PpCppMesh.cmake)
-pp_pin(pp-cpp-core        TAG v9.3.0)         # base, people, payment, net (cmake/PpCore.cmake)
+pp_pin(pp-cpp-core        TAG v9.5.0)         # base, people, payment, net (cmake/PpCore.cmake)
 pp_pin(pp-cpp-media       TAG v1.0.2)         # media's devices, codecs, engine; headless: types (cmake/PpCppMedia.cmake)
 pp_pin(pp-cpp-third-party TAG v1.3.0)         # tests: googletest; Opus, which media takes
 pp_pin(pp-specs           TAG v1.18.0)        # tests: the shared contracts' frozen vectors
