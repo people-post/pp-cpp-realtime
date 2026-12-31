@@ -224,8 +224,8 @@ protected:
 
     transport_ = std::make_unique<FakeCallMediaTransport>();
     dial_ = std::make_unique<FakeDialRegistry>();
-    dial_->connected["account:peer"] = true;
-    dial_->endpoints["account:peer"] = "/ip4/127.0.0.1/udp/47100/adp/2/p2p/12D3KooWPeer";
+    dial_->connected["12D3KooWPeer"] = true;
+    dial_->endpoints["12D3KooWPeer"] = "/ip4/127.0.0.1/udp/47100/adp/2/p2p/12D3KooWPeer";
     BindTestPath();
   }
 
@@ -268,6 +268,7 @@ protected:
     invite.inviter_identity = "account:peer";
     invite.invitee_identity = local_identity_;
     invite.media_mode = CallMediaMode::Voice;
+    invite.libp2p_peer_id = "12D3KooWPeer";
     invite.video_allowed = false;
     invite.media_epoch = 1;
     invite.media_key_id = "mk:1";

@@ -76,6 +76,7 @@ protected:
       StackSideOptions options;
       options.seed_dial_ok = true;
       options.relay = relays_[i].get();
+      options.mesh_peer_id = MeshPeerIdOf(i);
       options.group_members = [this, i](const std::string& /*group_id*/) -> std::optional<std::set<std::string>> {
         if (dissolved_) {
           return std::set<std::string>{}; // a dissolved group: a roster with nobody in it
@@ -99,8 +100,8 @@ protected:
         if (i == j) {
           continue;
         }
-        sides_[i].dial->connected[sides_[j].local_identity] = true;
-        sides_[i].dial->endpoints[sides_[j].local_identity] =
+        sides_[i].dial->connected[sides_[j].mesh_peer_id] = true;
+        sides_[i].dial->endpoints[sides_[j].mesh_peer_id] =
             "/ip4/127.0.0.1/udp/" + std::to_string(47200 + j) + "/adp/2/p2p/" + MeshPeerIdOf(j);
       }
       // A 1:1 call-media dial lands on the dialed side's inbound handler.

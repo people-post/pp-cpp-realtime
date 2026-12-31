@@ -215,6 +215,7 @@ public:
       test::StackSideOptions options;
       options.seed_dial_ok = true;
       options.relay = relays_[i].get();
+      options.mesh_peer_id = MeshPeerIdOf(i);
       options.group_members = [this, i](const std::string& /*group_id*/) -> std::optional<std::set<std::string>> {
         std::set<std::string> held;
         for (size_t j = 0; j < sides_.size(); ++j) {
@@ -231,8 +232,8 @@ public:
         if (i == j) {
           continue;
         }
-        sides_[i].dial->connected[sides_[j].local_identity] = true;
-        sides_[i].dial->endpoints[sides_[j].local_identity] =
+        sides_[i].dial->connected[sides_[j].mesh_peer_id] = true;
+        sides_[i].dial->endpoints[sides_[j].mesh_peer_id] =
             "/ip4/127.0.0.1/udp/" + std::to_string(47600 + j) + "/adp/2/p2p/" + MeshPeerIdOf(j);
       }
       sides_[i].transport->peer_inbound = [this, i](LivePairConnectParams params) {
