@@ -96,9 +96,9 @@ public:
      */
     std::function<void(RelayChosenFn hook)> set_on_relay_chosen;
     /**
-     * Who may learn our address (privacy). Null: anyone. Its `friendly` set also says whose nodes are trusted relays, by
-     * PeerId: what carries a session's media when only trusted relays may, read from its snapshot at each ranking. Null:
-     * no contact's node is one.
+     * Who may learn our address (privacy). Null: anyone. Its `friendly` set (Friendly contacts' and this account's other
+     * devices) also says whose nodes are trusted relays, by PeerId: what carries a session's media when only trusted
+     * relays may, read from its snapshot at each ranking. Null: none of them is one.
      */
     const mesh::AddressDisclosureGate* address_disclosure = nullptr;
     /** The app's mesh config as last published. */
