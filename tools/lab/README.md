@@ -73,7 +73,9 @@ simulator and its golden traces cannot show. Why and how it was decided: [comms-
   | `{"cmd":"replay"}` | `{"event":"replay","ok":…}` (one signed caps signal sent twice, numbered ten minutes ahead: replay last) |
   | `{"cmd":"state"}` | `{"event":"state",…}`: `session`, `seated`, `taken`, `refused` (in-band signals), `signals` (`from`, `kind`), `data` (`from`, `text`) |
 
-  Flags: `--port N`, `--seed <multiaddr>` (repeatable), `--inbox <dir>`, `--serve`, `--live`, `--tone N` (0–7),
+  Flags: `--port N`, `--seed <multiaddr>` (repeatable), `--own-node <multiaddr>` (repeatable: a serving node this
+  device's person owns, V071, its addresses with commas between; the device parks at it at its start, at the last
+  address, unless `--own-nodes-cold`), `--inbox <dir>`, `--serve`, `--live`, `--tone N` (0–7),
   `--phone ios|android` (needs `--tone`), `--rules <variants>` (needs `--phone ios`). Its `ready` line carries
   `identity_key` (hex) in the live mode. It prints
   `{"event":"ready","peer_id":…,"account":…,"listen":[…]}` first; its log (stderr) names each command and teardown step.
@@ -136,16 +138,30 @@ counters and fails on hearing is a finding.
 | C38 | C7's in a room: the serving node on the devices' own LAN, no router, no internet | As C7, on the node in the room (within 1 s of the third's answer) |
 | C39 | C38's; the third device knows nothing of the node | It alone is refused and told; the two others keep the link they had, hearing each other, and their call reads Live again within 5 s |
 | C40 | C41's, but every device knows the node | The caller asks its relays in turn and comes to the node; all three on its relay within 15 s of the third's answer |
-| C41 | C38's room; each device first knows three public relays that no longer answer, the call comes before any was missed, and the third device knows nothing of the node | The caller asks its relays in turn; the third is told within 25 s of its answer that it cannot be in the call |
+| C41 | C38's room; each device first knows three public relays that no longer answer, the call comes before any was missed, and the third device knows nothing of the node | The caller asks its relays in turn; the third is told within 14 s of its answer that it cannot be in the call |
 | C42 | C41's, but every device knows the node, and each has already missed the three relays | All three on the node's relay within 5 s of the third's answer |
 | C43 | C7's, with a second serving node on the devices' own LAN that each device knows; the caller stops hearing the relay outside, which the two others still hear | The caller moves the call to the node; the two leave their seats and follow it there |
 | C44 | C43, but the third device does not know the node | It leaves its seat, dials nothing, and is told that it cannot be in the call; the two others go on at the node |
+| C45 | C38, the node being one each device's person owns (`--own-node`): no seed or directory lists it (V071) | As C38 |
+| C46 | C45, but the third device does not know the node | As C39 |
+| C47 | C41's relays that are gone, listed as seeds, none missed yet; the node is C45's; the third answers at once | The caller asked them all as it rang: all three on the node within 7 s of the third's answer |
+| C48 | C47, the third answering after 6 s | Every question has ended: within 2 s |
+| C49 | C47, each device having missed the relays that are gone before (C42) | Within 7 s |
+| C50 | Three devices, each behind its own cone NAT; a seed outside, and each person's node on a public address | The group call goes over the seed; the node carries nobody |
+| C51 | C50 without a seed | The node carries the three |
+| C52 | C46, but the device that does not know the node is the one that answered first | The caller and the third are on the node; the first alone is told, within a second |
+| C53 | C1's LAN with no serving node outside; the node of C45 is on it, and its record names the router's public address before the LAN one; the router does not lead the LAN to that address | All three on the node, at which they are parked |
+| C54 | C53, but the third device is not parked at the node | As C53 |
+| C55 | C53's LAN; the node runs on the caller's computer, on another port: the caller's records name that computer's LAN address, then the loopback one, at which its device is parked; the two others know it at the LAN one | All three on the node |
+| C56 | C47, but no device has a link to the node (`--own-nodes-cold`) | As C47: the caller asks it at the address of its own record, in its own subnet |
+| C57 | C56, the third answering after 6 s | As C48 |
 
 Versions (`VERSIONS` in `lab.py`): C1 with either device older, C7 with the joiner older or the two others older, C9
 with the rejoiner or the one who stayed older, C10 with an answerer or the owner older, C16 with the device that missed
 the add or the one it missed older. C21 with either device older, C22 with the one that moves or the other one
 older, C25 and C26 with the one that moves or the two others older. C38 with the caller older or the two
-others older. C30 and C32 with either older: with the one that stayed older as with none; an older caller that moves
+others older. C45, C47 and C50 with the two others older, C46 with the third older, C52 with the first older: an older lab node knows no own
+nodes, so it has the node as a seed. C30 and C32 with either older: with the one that stayed older as with none; an older caller that moves
 makes no new try, so its call stays on the relay (C30); an older called one that moves has 40 s (the second punch).
 C11–C15 have no older runs: no released build has the live mode, and calls do not use the signal channel. C17 has none
 either: an older lab node holds no copy of a group's list (`epoch`), so its invites carry none and the device behind

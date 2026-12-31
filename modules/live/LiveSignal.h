@@ -44,6 +44,8 @@ struct LiveSeatTrouble {
 enum class LiveSeatRefusal {
   /** No relay reaches both the refused and the session (calls: `no_shared_hop`). */
   NoSharedRelay,
+  /** The session is on a node of its owner's, out of the refused one's reach (V071 § 3). The words differ, not the wire. */
+  OwnersNodeOutOfReach,
 };
 
 /** `who` may not take a seat in the session (calls: `call_hop_refuse`, V029). */

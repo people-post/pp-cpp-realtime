@@ -80,6 +80,17 @@ TEST(CallLiveSignalWireTest, ARefusedSeatIsTheHopRefuseInCallsOwnWords) {
   EXPECT_EQ(wire.display, zh.at("call.error.hop_unreachable_guest")) << "the envelope carries the same sentence";
 }
 
+// V071 § 3: a guest who cannot reach the owner's node is told that; the reason on the wire is the one there is.
+TEST(CallLiveSignalWireTest, ARefusalForTheOwnersNodeHasItsOwnWords) {
+  const CallLiveSignalWire wire =
+      Encode(LiveSeatRefused{"account:guest", LiveSeatRefusal::OwnersNodeOutOfReach}, "account:guest");
+  EXPECT_EQ(wire.type, CallControlType::CallHopRefuse);
+  const CallHopRefuseDetail decoded = CallControlCodec::DecodeHopRefuse(wire.detail_json).value();
+  EXPECT_EQ(decoded.reason, "no_shared_hop");
+  EXPECT_EQ(decoded.message, "call.error.hop_out_of_reach_here") << "the key itself: no translator here";
+  EXPECT_EQ(wire.display, decoded.message);
+}
+
 // A report carries its id and a refusal names the report it answers (2026-12-06 lab nightly), each only when set: the
 // JSON stays byte for byte an older app's otherwise, and an older app's JSON reads with both empty.
 TEST(CallLiveSignalWireTest, ARefusalNamesTheReportItAnswers) {

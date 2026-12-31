@@ -39,6 +39,8 @@
 #include <map>
 #include <atomic>
 #include <optional>
+#include "live/testing/ConfiguredSeeds.h"
+#include "live/testing/FakeRelayClient.h"
 #include "live/testing/InboundHelloFake.h"
 #include "calls/hub/CallDirectPath.h"
 
@@ -1923,6 +1925,60 @@ TEST_F(CallSessionInboundComposeTest, AGroupCallRingsWhoeverCanBeInvited) {
   EXPECT_GE(sent_control_messages_, 2) << "the two in reach were invited";
   ASSERT_NE(device_->Live().Active(), nullptr);
   EXPECT_EQ(device_->Live().Active()->Id(), started->call_id);
+}
+
+/** A dial registry that reaches every relay by the address it was given. */
+class EveryRelayDialable final : public mesh::IDialRegistry {
+public:
+  Roe<void> RegisterEndpoint(const std::string& /*peer*/, const std::string& /*ma*/) override { return {}; }
+  bool IsDialable(const std::string& /*peer*/) const override { return true; }
+  std::optional<std::string> PreferredMultiaddr(const std::string& /*peer*/) const override { return std::nullopt; }
+  void ClearDialBackoff(const std::string& /*peer*/) override {}
+  void AbortInflightDial(const std::string& /*peer*/) override {}
+  void ClearPeerCircuitHop(const std::string& /*peer*/) override {}
+};
+
+// V071 § 4: who places a group call asks the relays it may use while it rings; who places a pair's call asks none.
+TEST_F(CallSessionInboundComposeTest, TheOwnerOfAGroupCallAsksItsRelaysWhileItRings) {
+  const std::string seed = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
+  const std::string node = "12D3KooW9xCm2jWjNVrwh51SWCQBMYdMyeU3NpT85QhLVkF6PcNM";
+  live::live_testing::FakeMediaRelayClient relay;
+  relay.hold_quotes = true;
+  EveryRelayDialable dial;
+  LiveHopRelayDeps deps;
+  deps.relay = &relay;
+  deps.dial = &dial;
+  deps.effective_seeds = live::live_testing::ConfiguredSeeds({"/ip4/203.0.113.4/udp/443/adp/2/p2p/" + seed});
+  deps.own_nodes = [node] {
+    return std::vector<LiveOwnNode>{
+        {.peer_id = node, .multiaddrs = {"/ip4/203.0.113.9/udp/443/adp/2/p2p/" + node}, .owned = true}};
+  };
+  OnCallsOwner([&] { device_->SetMediaRelayDeps(std::move(deps)); });
+
+  CallChat pair;
+  pair.id = "thread-dm-asks";
+  pair.kind = CallChatKind::Direct;
+  chats_->Put(pair);
+  auto started = OnCallsOwner([&] { return csm_->StartCall(pair.id, false, {"account:peer1"}); });
+  ASSERT_TRUE(started) << started.error().message;
+  EXPECT_TRUE(relay.held_quotes.empty()) << "a pair needs none";
+  OnCallsOwner([&] { (void)csm_->LeaveCall(started->call_id); });
+
+  CallChat group;
+  group.id = "thread-group-asks";
+  group.kind = CallChatKind::Group;
+  group.group_id = "group-asks";
+  chats_->Put(group);
+  conversation_.standing = [](const std::string&, const std::string&) -> std::optional<CallGroupStanding> {
+    return CallGroupStanding{.member = true, .may_bring_guest = true};
+  };
+  started = OnCallsOwner([&] { return csm_->StartCall(group.id, false, {"account:peer1", "account:peer2"}); });
+  ASSERT_TRUE(started) << started.error().message;
+  EXPECT_EQ(relay.held_quotes.size(), 2u) << "the seed it is planned on, and its own node";
+  EXPECT_TRUE(relay.held_quotes.contains(seed) && relay.held_quotes.contains(node));
+  EXPECT_EQ(relay.attach_calls, 0);
+  relay.held_quotes.clear();
+  OnCallsOwner([&] { device_->SetMediaRelayDeps({}); }); // the relay client goes before the device
 }
 
 // The start fails only when nobody could be invited.

@@ -21,6 +21,7 @@ Roe<CallLiveSignalWire> Wire(const CallControlType type, Roe<std::string> json, 
 const char* RefusalReasonWire(const LiveSeatRefusal reason) {
   switch (reason) {
     case LiveSeatRefusal::NoSharedRelay:
+    case LiveSeatRefusal::OwnersNodeOutOfReach:
       return "no_shared_hop";
   }
   return "no_shared_hop";
@@ -56,7 +57,9 @@ Roe<CallLiveSignalWire> EncodeCallLiveSignal(const std::string& call_id, const s
           refuse.call_id = call_id;
           refuse.identity = s.who;
           refuse.reason = RefusalReasonWire(s.reason);
-          refuse.message = Localized("call.error.hop_unreachable_guest");
+          refuse.message = s.reason == LiveSeatRefusal::OwnersNodeOutOfReach
+                               ? Localized("call.error.hop_out_of_reach_here")
+                               : Localized("call.error.hop_unreachable_guest");
           refuse.in_reply_to = s.in_reply_to;
           std::string display = refuse.message;
           return Wire(CallControlType::CallHopRefuse, CallControlCodec::EncodeHopRefuse(refuse), std::move(display));

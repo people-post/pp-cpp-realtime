@@ -191,6 +191,7 @@ MediaRelayAttachRequest LiveRelayPath::SeatRequestFor(const LiveSeatNotice& targ
 void LiveRelayPath::AttachThroughSeat(LiveSeatAttach at, MediaRelayAttachHooks hooks,
                                       std::function<void(Roe<void>)> done, const bool reattach) {
   MediaRelayAttachRequest request = SeatRequestFor(at.target);
+  request.within = at.within;
   if (const auto data = channel_.View()->data; data && data->Any()) {
     request.quote.data = true; // the session's data channels are carried (TC009); a relay before it says no
   }

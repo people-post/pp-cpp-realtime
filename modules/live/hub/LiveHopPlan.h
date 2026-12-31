@@ -3,8 +3,10 @@
 #include "mesh/types/MeshHopTypes.h"
 #include "live/LiveHopTypes.h"
 
+#include <cstddef>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -18,6 +20,25 @@ namespace pp::live {
  * stays a fallback.
  */
 std::vector<mesh::MeshHopCandidate> DurableRelaysFirst(std::vector<mesh::MeshHopCandidate> hops);
+
+/** V071: the person's nodes a session's owner asks and tries at most, those they own first. */
+inline constexpr size_t kMaxOwnNodesTried = 4;
+
+/**
+ * V071: where the person's own nodes stand, the only place that knows it. `one_lan` (the call is on one confirmed local
+ * network): after this device's own hosting (`local_peer_id` at the front), before every other relay. Else: after the
+ * durable relays and before contacts' nodes; one that is a durable relay too keeps its place among those. `own` in its
+ * order. What the mesh holds down is put last after this (LiveHopRanking).
+ */
+std::vector<mesh::MeshHopCandidate> PlaceOwnNodes(std::vector<mesh::MeshHopCandidate> ranked,
+                                                  std::vector<mesh::MeshHopCandidate> own, bool one_lan,
+                                                  const std::string& local_peer_id);
+
+/** A relay of the kinds DurableRelaysFirst puts first. */
+bool IsDurableRelay(const mesh::MeshHopCandidate& hop);
+
+/** A peer with these listen addrs is known to be on another network than ours. No address: unknown, so not. */
+bool KnownOnAnotherNetwork(const std::vector<std::string>& local_mas, const std::vector<std::string>& remote_mas);
 
 /**
  * Infer call hop scope from local advertise MAs vs each remote peer's listen MAs.
@@ -91,6 +112,14 @@ struct GroupHopJoinInput {
   std::vector<std::string> ranked_hops;
   /** Accept reports of the joined remotes, the joiner included (identity → report). */
   std::map<std::string, LiveHopReport> reports;
+  /**
+   * The planned hop is a node of the initiator's person (V071 § 3): one that the others do not know may be out of their
+   * reach too, so of the hops unknown to who refused it, only a durable relay or one that somebody reached is tried.
+   */
+  bool planned_is_own_node = false;
+  std::set<std::string> durable_hops;
+  /** Who joins now. */
+  std::string joiner;
 };
 
 struct GroupHopJoinDecision {
@@ -116,7 +145,9 @@ bool ReachedByWhoRefusedThePlan(const std::string& hop, const std::map<std::stri
 /**
  * Pure (V050): keep the planned hop unless a report says it is unreachable; then, of the hops nobody ruled out, the
  * first ranked that whoever refused the plan has reached. None: one still unknown to them, which the most others
- * reached. None left: refuse the joiner.
+ * reached (`planned_is_own_node` narrows it). None left: refuse the joiner. On a node of the initiator's person it is
+ * refused only when its own report refused the plan: else the plan stays, and who cannot use the node finds so at its
+ * attach and is refused there, whoever answered first.
  */
 GroupHopJoinDecision DecideGroupHopAtJoin(const GroupHopJoinInput& in);
 

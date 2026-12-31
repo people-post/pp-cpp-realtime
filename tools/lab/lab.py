@@ -223,11 +223,13 @@ def expect_media(s, name, state, seconds, publishers=1, max_gap_ms=STEADY_MAX_GA
 # --- Shapes -----------------------------------------------------------------------------------------------------------
 
 
-def devices(s, names, seeds, phone=None, rules=None, without=None):
+def devices(s, names, seeds, phone=None, rules=None, without=None, own=(), cold=()):
     """Start a device in each namespace of `names`, its seeds `seeds`, all on this scenario's inbox. A current device
     sends the tone at its place (--tone) and says whose it hears; `phone` ("ios", "android") gives each current device
     an emulated phone (--phone), under `rules` (the iPhone's variants, --rules). An older build takes none of these.
-    `without`: a device's name to the seeds it does not know."""
+    `without`: a device's name to the nodes it does not know. `own`: serving nodes each device's person owns
+    (--own-node: one node's addresses with commas between); an older build has no such list, so there the node is a seed,
+    at its last address. `cold`: devices that do not park at it at their start."""
     inbox = os.path.join(s.out, f"{s.name}-inbox")
     shutil.rmtree(inbox, ignore_errors=True)
     os.makedirs(inbox)
@@ -237,6 +239,11 @@ def devices(s, names, seeds, phone=None, rules=None, without=None):
         for seed in seeds:
             if seed not in (without or {}).get(name, ()):
                 args += ["--seed", seed]
+        for node in own:
+            if node not in (without or {}).get(name, ()):
+                args += ["--seed", node.split(",")[-1]] if s.versions.get(name) == "old" else ["--own-node", node]
+        if name in cold and s.versions.get(name) != "old":
+            args += ["--own-nodes-cold"]
         audio = []
         if s.versions.get(name) != "old":
             audio = ["--tone", str(i % len(TONES_HZ))]
@@ -895,9 +902,23 @@ def two_then_three(s, roster_first=False):
     s.results["call_id"] = call_id
 
 
-def room_without_internet(s, without=()):
+def linked_to_their_node(s, nodes):
+    """Each of `nodes` holds the link to its person's node that it makes at its start."""
+    deadline = time.monotonic() + 20
+    for node in nodes:
+        if s.versions.get(node.name) == "old":
+            continue  # it knows the node as a seed, and links to it when it needs one
+        up = 0
+        while up < 1 and time.monotonic() < deadline:
+            up = node.command("snapshot", 10, cmd="snapshot").get("own_nodes_up", 0)
+            time.sleep(0.1)
+        s.expect(f"{node.name}: linked to its node", up >= 1, up)
+
+
+def room_without_internet(s, without=(), own=False):
     """C38 — C7 in a room: a serving node on the same LAN, no router, no internet. Each device holds the node as its
-    seed (a link to it at its private address), but those of `without`, which know nothing of it."""
+    seed (a link to it at its private address), but those of `without`, which know nothing of it. `own`: the node is
+    their person's instead, in no list of seeds."""
     n = s.net
     n.bridge("lan1")
     n.host("relay1", "lan1", "10.1.0.10/24")
@@ -906,7 +927,8 @@ def room_without_internet(s, without=()):
     ips = {name: f"10.1.0.{i + 2}" for i, name in enumerate(names)}
     for name in names:
         n.host(name, "lan1", f"{ips[name]}/24")
-    a, b, c = devices(s, names, seeds, without={name: seeds for name in without})
+    a, b, c = devices(s, names, [] if own else seeds, without={name: seeds for name in without},
+                      own=seeds if own else ())
     introduce([(a, ips["a"]), (b, ips["b"]), (c, ips["c"])])
     for node in (a, b, c):
         node.group("g1", [a, b, c])
@@ -932,6 +954,9 @@ def room_without_internet(s, without=()):
             s.expect(f"{name}: in the call on the relay", in_call(state) and state.get("media_path") == "hop", state)
         steady(s, [a, b, c], seconds=5, publishers=2)
         return
+    if "b" in without:
+        second_leaves_for_the_node(s, a, b, c, began)
+        return
     left = until([c], lambda st: all(x.get("phase") == "Idle" for x in st.values()), 10)["c"]
     s.expect("c: told it cannot be in the call", left.get("phase") == "Idle", left)
     # The two others wait for no relay: their call reads Live again at once, on the link they had.
@@ -951,9 +976,107 @@ def room_with_a_guest_who_does_not_know_the_node(s):
     room_without_internet(s, without=("c",))
 
 
-def room_and_relays_that_are_gone(s, without=()):
+def own_node_in_the_room(s):
+    """C45 — C38, the node being one each device's person owns (V071): no seed, no directory lists it."""
+    room_without_internet(s, own=True)
+
+
+def second_leaves_for_the_node(s, a, b, c, began):
+    """C52's end: the first who answered cannot use the node, the one who answers now can. The caller and the third take
+    the node, and the first alone is told."""
+    until([a, c], lambda st: all(in_call(x) and x.get("media_path") == "hop" and x.get("media_status") == "Live"
+                                 and publishers(x) for x in st.values()), 30)
+    s.results["on_the_relay_after_s"] = round(time.monotonic() - began, 1)
+    left = until([b], lambda st: all(x.get("phase") == "Idle" for x in st.values()), 45)["b"]
+    s.results["told_after_s"] = round(time.monotonic() - began, 1)
+    s.expect("b: told it cannot be in the call", left.get("phase") == "Idle", left)
+    for node in (a, c):
+        state = node.state()
+        s.expect(f"{node.name}: in the call on the relay", in_call(state) and state.get("media_path") == "hop", state)
+    steady(s, [a, c], seconds=5, publishers=1)
+
+
+def own_node_the_second_does_not_know(s):
+    """C52 — C46, but the device that does not know the node is the one that answered first."""
+    room_without_internet(s, without=("b",), own=True)
+
+
+def own_node_with_two_addresses(s, cold=()):
+    """C53 — three devices at home on the LAN of their person's node, whose record names the router's public address
+    first and the LAN one after it; the router does not lead the LAN to its own public address. There is no other relay.
+    The devices are parked at the node (not those in `cold`), so the call is on it whatever address is named."""
+    names = ["a", "b", "c"]
+    _, ips = lan(s, names, relays=0)
+    s.net.host("own", "lan1", "10.1.0.10/24", "10.1.0.1")
+    node = s.node("own", "own", "--serve")
+    a, b, c = devices(s, names, [], own=[s.addr(node, "11.0.0.2") + "," + s.addr(node, "10.1.0.10")], cold=cold)
+    linked_to_their_node(s, [n for n in (a, b, c) if n.name not in cold])
+    introduce([(a, ips["a"]), (b, ips["b"]), (c, ips["c"])])
+    for device in (a, b, c):
+        device.group("g1", [a, b, c])
+    placed = a.call(b, c, group_id="g1")
+    s.expect("the group call is placed", placed.get("ok"), placed)
+    until([b, c], lambda st: all(x.get("ringing") for x in st.values()), 20)
+    b.accept()
+    until([a, b], lambda st: all(in_call(x) for x in st.values()), 45)
+    c.accept()
+    began = time.monotonic()
+    three = until([a, b, c], lambda st: all(in_call(x) and x.get("media_path") == "hop" and len(publishers(x)) >= 2
+                                            for x in st.values()), 60)
+    s.results["on_the_relay_after_s"] = round(time.monotonic() - began, 1)
+    for name, state in three.items():
+        s.expect(f"{name}: in the call on the relay", in_call(state) and state.get("media_path") == "hop", state)
+    steady(s, [a, b, c], seconds=5, publishers=2)
+
+
+def own_node_with_two_addresses_not_parked(s):
+    """C54 — C53, but the third device is not parked at the node: it is told the public address, and its mesh reaches
+    the node at the LAN one, which it knows too."""
+    own_node_with_two_addresses(s, cold=("c",))
+
+
+def own_node_a_guest_does_not_know(s):
+    """C46 — C45, but the third device does not know the node."""
+    room_without_internet(s, without=("c",), own=True)
+
+
+def own_node_on_the_callers_computer(s):
+    """C55 — C45 on a LAN with a router and no relay outside, but the node runs on the caller's computer, on another
+    port. The caller's records name that computer's LAN address, then the loopback one, where its device is parked; the
+    two others know the node at the LAN address."""
+    names = ["a", "b", "c"]
+    _, ips = lan(s, names, relays=0)
+    node = s.node("own", "a", "--serve", "--port", "4002")
+
+    def at(ip):
+        return s.addr(node, ip).replace("/udp/4001/", "/udp/4002/")
+
+    on_lan = at(ips["a"])
+    on_a = on_lan + "," + at("127.0.0.1")
+    a, b, c = devices(s, names, [], own=[on_a, on_lan], without={"a": [on_lan], "b": [on_a], "c": [on_a]})
+    linked_to_their_node(s, [a, b, c])
+    introduce([(a, ips["a"]), (b, ips["b"]), (c, ips["c"])])
+    for device in (a, b, c):
+        device.group("g1", [a, b, c])
+    placed = a.call(b, c, group_id="g1")
+    s.expect("the group call is placed", placed.get("ok"), placed)
+    until([b, c], lambda st: all(x.get("ringing") for x in st.values()), 20)
+    b.accept()
+    until([a, b], lambda st: all(in_call(x) for x in st.values()), 45)
+    c.accept()
+    began = time.monotonic()
+    three = until([a, b, c], lambda st: all(in_call(x) and x.get("media_path") == "hop" and len(publishers(x)) >= 2
+                                            for x in st.values()), 60)
+    s.results["on_the_relay_after_s"] = round(time.monotonic() - began, 1)
+    for name, state in three.items():
+        s.expect(f"{name}: in the call on the relay", in_call(state) and state.get("media_path") == "hop", state)
+    steady(s, [a, b, c], seconds=5, publishers=2)
+
+
+def room_and_relays_that_are_gone(s, without=(), own=False, cold=()):
     """C38's room for C40 to C42: three devices and the node, each device knowing first three public relays that no
-    longer answer (a router that leads nowhere), then the node (not those in `without`)."""
+    longer answer (a router that leads nowhere), then the node (not those in `without`). `own`: as in C45;
+    `cold`: devices that make no link to it at their start."""
     n = s.net
     n.bridge("lan1")
     n.host("r", "lan1", "10.1.0.1/24")
@@ -968,7 +1091,8 @@ def room_and_relays_that_are_gone(s, without=()):
     ips = {name: f"10.1.0.{i + 2}" for i, name in enumerate(names)}
     for name in names:
         n.host(name, "lan1", f"{ips[name]}/24", gateway="10.1.0.1")
-    a, b, c = devices(s, names, gone + [room], without={name: [room] for name in without})
+    a, b, c = devices(s, names, gone if own else gone + [room], without={name: [room] for name in without},
+                      own=[room] if own else (), cold=cold)
     introduce([(a, ips["a"]), (b, ips["b"]), (c, ips["c"])])
     for node in (a, b, c):
         node.group("g1", [a, b, c])
@@ -978,7 +1102,8 @@ def room_and_relays_that_are_gone(s, without=()):
 def room_with_relays_that_are_gone(s):
     """C41 — the group call comes before any of the relays that are gone was missed, and the third device knows nothing
     of the node. The caller asks its relays in turn and comes to the node; the third may not dial it, says so to each of
-    the caller's attaches, and is refused with the reason, long before its own wait for the relay (45 s) runs out."""
+    the caller's attaches, and is refused with the reason, long before its own wait for the relay (45 s) runs out. The
+    relays it names are ones the caller could not take, so the call does not leave the node for them."""
     a, b, c = room_and_relays_that_are_gone(s, without=("c",))
     placed = a.call(b, c, group_id="g1")
     s.expect("the group call is placed", placed.get("ok"), placed)
@@ -987,20 +1112,25 @@ def room_with_relays_that_are_gone(s):
     until([a, b], lambda st: all(in_call(x) for x in st.values()), 45)
     c.accept()
     began = time.monotonic()
-    until([c], lambda st: all(in_call(x) for x in st.values()), 10)
+    ended = lambda x: any(call.get("end_reason") for call in x.get("calls", []))
+    until([c], lambda st: all(in_call(x) or ended(x) for x in st.values()), 10)
     left = until([c], lambda st: all(x.get("phase") == "Idle" for x in st.values()), 60)["c"]
     s.results["told_after_s"] = round(time.monotonic() - began, 1)
     s.results["end_reason"] = [call.get("end_reason") for call in left.get("calls", [])]
-    s.expect("c: told within 25 s that it cannot be in the call", time.monotonic() - began < 25, left)
+    s.expect("c: told within 14 s that it cannot be in the call", time.monotonic() - began < 14, left)
 
 
-def group_in_the_room(s, a, b, c, within):
-    """The group call of C40 and C42: all three are on the node's relay `within` seconds of the third's answer."""
+def group_in_the_room(s, a, b, c, within, rings_for=0):
+    """The group call of C40 and C42: all three are on the node's relay `within` seconds of the third's answer, which
+    comes once it rang `rings_for` seconds."""
     placed = a.call(b, c, group_id="g1")
     s.expect("the group call is placed", placed.get("ok"), placed)
+    rang = time.monotonic()
     until([b, c], lambda st: all(x.get("ringing") for x in st.values()), 20)
     b.accept()
     until([a, b], lambda st: all(in_call(x) for x in st.values()), 45)
+    time.sleep(max(0.0, rang + rings_for - time.monotonic()))
+    s.results["rang_for_s"] = round(time.monotonic() - rang, 1)
     c.accept()
     began = time.monotonic()
     # The caller's way to the relay: until the node seats someone (its path reads "hop" as soon as the move begins).
@@ -1031,13 +1161,90 @@ def room_whose_gone_relays_were_missed(s):
     rang the two others for a moment, which has all three look for a relay). No one outside is heard, so the mesh holds
     none of them down; they go after the node all the same, and the call is on it as soon as the third joins."""
     a, b, c = room_and_relays_that_are_gone(s)
+    miss_the_relays_that_are_gone(a, b, c)
+    group_in_the_room(s, a, b, c, within=5)
+
+
+def miss_the_relays_that_are_gone(a, b, c):
+    """The caller rings the two others for a moment, which has all three look for a relay and miss those."""
     for other in (b, c):
         a.call(other)
         until([other], lambda st: all(x.get("ringing") for x in st.values()), 20)
         a.leave()
         until([a, other], lambda st: all(x.get("phase") == "Idle" and not x.get("ringing") for x in st.values()), 20)
     time.sleep(12)  # each dial gives up after 8 s, and the three begin 1.5 s apart
-    group_in_the_room(s, a, b, c, within=5)
+
+
+def own_node_past_relays_that_are_gone(s):
+    """C47 — C40's relays that are gone, none missed yet, and the node of C45; the third answers at once. The caller
+    asked them all as it rang (V071 4), so its walk waits for no more than those questions' 5 s."""
+    a, b, c = room_and_relays_that_are_gone(s, own=True)
+    linked_to_their_node(s, [a, b, c])
+    group_in_the_room(s, a, b, c, within=7)
+
+
+def own_node_after_a_long_ring(s):
+    """C48 — C47, the third answering after 6 s: every question has ended, and the walk waits for none."""
+    a, b, c = room_and_relays_that_are_gone(s, own=True)
+    linked_to_their_node(s, [a, b, c])
+    group_in_the_room(s, a, b, c, within=2, rings_for=6)
+
+
+def own_node_nobody_has_a_link_to(s, rings_for=0):
+    """C56 — C47, but no device has a link to the node: the caller asks it at the address of its own record, which is
+    in its own subnet (V071 3), and that makes the link."""
+    a, b, c = room_and_relays_that_are_gone(s, own=True, cold=("a", "b", "c"))
+    group_in_the_room(s, a, b, c, within=2 if rings_for else 7, rings_for=rings_for)
+
+
+def own_node_nobody_has_a_link_to_after_a_long_ring(s):
+    """C57 — C56, the third answering after 6 s."""
+    own_node_nobody_has_a_link_to(s, rings_for=6)
+
+
+def own_node_and_relays_missed_before(s):
+    """C49 — C47, each device having missed the relays that are gone before the group call (C42)."""
+    a, b, c = room_and_relays_that_are_gone(s, own=True)
+    miss_the_relays_that_are_gone(a, b, c)
+    group_in_the_room(s, a, b, c, within=7)
+
+
+def own_node_on_the_internet(s, seed=True):
+    """C50 — three devices, each behind its own cone NAT, that share a person's node on a public address, and a seed in
+    reach: the group call goes over the seed, and the node carries nothing (V071 3: a seed has the upload for it).
+    Without the `seed` (C51), over the node."""
+    names = ["a", "b", "c"]
+    seeds, ips = behind_nats(s, names, "cone", relays=1 if seed else 0)
+    s.net.host("own", "inet0", "11.0.0.50/24")
+    own = s.node("own", "own", "--serve")
+    a, b, c = devices(s, names, seeds, own=[s.addr(own, "11.0.0.50")])
+    linked_to_their_node(s, [a, b, c])
+    introduce([(a, ips["a"]), (b, ips["b"]), (c, ips["c"])])
+    for node in (a, b, c):
+        node.group("g1", [a, b, c])
+    placed = a.call(b, c, group_id="g1")
+    s.expect("the group call is placed", placed.get("ok"), placed)
+    until([b, c], lambda st: all(x.get("ringing") for x in st.values()), 20)
+    b.accept()
+    until([a, b], lambda st: all(in_call(x) for x in st.values()), 45)
+    c.accept()
+    began = time.monotonic()
+    three = until([a, b, c], lambda st: all(in_call(x) and x.get("media_path") == "hop" and len(publishers(x)) >= 2
+                                            for x in st.values()), 60)
+    s.results["on_the_relay_after_s"] = round(time.monotonic() - began, 1)
+    for name, state in three.items():
+        s.expect(f"{name}: in the call on the relay", in_call(state) and state.get("media_path") == "hop", state)
+    seats = {n.name: n.command("snapshot", 10, cmd="snapshot").get("relay_participants", 0)
+             for n in s.nodes if n.name in ("relay1", "own")}
+    s.results["seats"] = seats
+    s.expect("all three on the seed, none on the node" if seed else "all three on the node",
+             seats == ({"relay1": 3, "own": 0} if seed else {"own": 3}), seats)
+    steady(s, [a, b, c], seconds=5, publishers=2)
+
+
+def own_node_alone_on_the_internet(s):
+    """C51 — C50 with no seed: the person's node is the only relay there is, for circuits and for the group."""
+    own_node_on_the_internet(s, seed=False)
 
 
 def group_moves_to_a_relay_in_the_room(s, without=()):
@@ -1630,6 +1837,19 @@ SCENARIOS = {
     "C42": room_whose_gone_relays_were_missed,
     "C43": group_moves_to_a_relay_in_the_room,
     "C44": group_moves_past_a_guest_who_does_not_know_the_relay,
+    "C45": own_node_in_the_room,
+    "C46": own_node_a_guest_does_not_know,
+    "C47": own_node_past_relays_that_are_gone,
+    "C48": own_node_after_a_long_ring,
+    "C49": own_node_and_relays_missed_before,
+    "C50": own_node_on_the_internet,
+    "C51": own_node_alone_on_the_internet,
+    "C52": own_node_the_second_does_not_know,
+    "C53": own_node_with_two_addresses,
+    "C54": own_node_with_two_addresses_not_parked,
+    "C55": own_node_on_the_callers_computer,
+    "C56": own_node_nobody_has_a_link_to,
+    "C57": own_node_nobody_has_a_link_to_after_a_long_ring,
 }
 
 # Run again between versions (CL004): which devices take the older build, each way round.
@@ -1646,6 +1866,11 @@ VERSIONS = {
     "C30": [{"a": "old"}, {"b": "old"}],
     "C32": [{"a": "old"}, {"b": "old"}],
     "C38": [{"a": "old"}, {"b": "old", "c": "old"}],
+    "C45": [{"b": "old", "c": "old"}],
+    "C46": [{"c": "old"}],
+    "C52": [{"b": "old"}],
+    "C47": [{"b": "old", "c": "old"}],
+    "C50": [{"b": "old", "c": "old"}],
 }
 
 

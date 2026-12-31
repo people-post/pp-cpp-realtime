@@ -118,7 +118,7 @@ Roe<std::vector<uint8_t>> EncodeSignalBody(const LiveSignal& signal) {
           ok = ok && PutStr8(body, s.report_id);
         } else if constexpr (std::is_same_v<S, LiveSeatRefused>) {
           ok = PutStr8(body, s.who);
-          PutU8(body, static_cast<uint8_t>(s.reason));
+          PutU8(body, static_cast<uint8_t>(LiveSeatRefusal::NoSharedRelay)); // the one reason of this wire
           ok = ok && PutStr8(body, s.in_reply_to);
         } else if constexpr (std::is_same_v<S, LiveKeyframeWanted>) {
           PutU32(body, s.stream_id);

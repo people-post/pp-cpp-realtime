@@ -2,6 +2,10 @@
 #include "live/types/LiveHealth.h"
 
 #include <gtest/gtest.h>
+
+#include <cstdint>
+#include <limits>
+
 #include "live/types/Names.h"
 
 namespace pp::live {
@@ -163,6 +167,13 @@ TEST(LiveAdaptationTest, PressureAndAllowanceComeFromThePath) {
   EXPECT_EQ(LiveAdaptation::UpBpsWithin(500'000, 20'000), 160'000) << "the path's limit, lower";
   EXPECT_EQ(LiveAdaptation::UpBpsWithin(100'000, 20'000), 100'000) << "the quote's, lower";
   EXPECT_EQ(LiveAdaptation::UpBpsWithin(0, 20'000), 160'000) << "no quote: the path's";
+  // A relay's word at its largest is no more than the path carries, and a video of the usual rate.
+  constexpr int64_t kLargest = std::numeric_limits<int64_t>::max();
+  EXPECT_EQ(LiveAdaptation::UpBpsWithin(kLargest, 20'000), 160'000);
+  LiveAdaptationInput largest;
+  largest.camera_user_wants = true;
+  largest.per_user_up_bps = LiveAdaptation::UpBpsWithin(kLargest, 0);
+  EXPECT_EQ(LiveAdaptation::Evaluate(largest).target_video_lo_bps, LiveAdaptation::kDefaultVideoLoBps);
   // A congested path turns video off as a poor one did (the decision is the same; its input is the uplink's now).
   LiveAdaptationInput in;
   in.camera_user_wants = true;

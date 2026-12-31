@@ -282,6 +282,7 @@ protected:
     dial_ = std::make_unique<FakeDialRegistry>();
     relay_ = std::make_unique<FakeMediaRelayClient>();
     hops_ = std::make_unique<LiveHopService>(PlannedHopOfSessions(*sessions_), *contacts_);
+    hops_->SetOutbox(hop_events_.Get());
 
     CallHopPath::MediaRelayDeps deps;
     deps.relay = relay_.get();
@@ -497,6 +498,7 @@ protected:
       topo_->HandleLiveEvent(event);
     }
   }};
+  CallsLoopbackOutbox<LiveHopPlanningEvent> hop_events_{[this](LiveHopPlanningEvent& event) { hops_->Handle(event); }};
   CallsLoopbackOutbox<HopPathEvent> topo_events_{[this](HopPathEvent& event) {
     if (topo_) {
       topo_->Handle(event);
@@ -2888,6 +2890,136 @@ TEST_F(CallHopPathTest, TheOwnerSendsAGuestBackToItsWorkingHopBeforeRefusingIt) 
           << "final: they are out here, so it stands for any report they sent since";
     }
   }
+}
+
+// V071 § 3: the group is on a node of its owner's, in the room. Who knows nothing of it, and names only a device that
+// nobody has reached, is refused alone, and told which it is; the others stay on the node.
+TEST_F(CallHopPathTest, AGuestWhoCannotReachTheOwnersNodeIsRefusedAloneAndToldWhy) {
+  const std::string call_id = "call:owners-node";
+  const std::string node = "12D3KooW9xCm2jWjNVrwh51SWCQBMYdMyeU3NpT85QhLVkF6PcNM";
+  const std::string device = "12D3KooWDpJ7As7BWAwRMfu1VU2WCqNjvq387JEYKDBj4kx6nXTN";
+  SeedJoinedCall(call_id, {"account:A", "account:B", "account:C"}, 1000);
+  host_->local_identity = "account:A";
+  CallHopPath::MediaRelayDeps deps;
+  deps.relay = relay_.get();
+  deps.dial = dial_.get();
+  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/udp/18517/adp/2/p2p/" + relay_->local_peer_id};
+  deps.peer_lan_confirmed = [node](const std::string& peer) { return peer == node; };
+  deps.own_nodes = [node] {
+    return std::vector<LiveOwnNode>{
+        {.peer_id = node, .multiaddrs = {"/ip4/10.0.0.9/udp/18517/adp/2/p2p/" + node}, .owned = true}};
+  };
+  deps.list_media_relay_peers = [device] { return std::vector<std::string>{device}; };
+  SetRelayDeps(std::move(deps));
+  dial_->force_dialable[device] = true;
+  relay_->refusing_hops = {device};
+  relay_->quote_takes = std::chrono::milliseconds(20);
+  ASSERT_TRUE(SoftMigrate(call_id, SoftMigrateTrigger::JoinedCountObserved));
+  ASSERT_EQ(relay_->last_attach_hop, node) << "the one relay there is that takes the call";
+  EXPECT_LE(relay_->last_attach_timeout_ms, 7'980) << "its quote and its attach share their turn's 8 s (V071 4)";
+  EXPECT_GT(relay_->last_attach_timeout_ms, 0);
+
+  const int detaches = relay_->detach_calls;
+  for (int report = 1; report <= kMaxSameHopRetries + 1; ++report) {
+    CallSfuAttachFailedDetail fail;
+    fail.call_id = call_id;
+    fail.identity = "account:C";
+    fail.failed_hop_peer_id = node;
+    fail.error = "no way to the relay";
+    fail.preferred_hop_peer_ids = {device};
+    fail.report_id = "rep-" + std::to_string(report);
+    OnCallsOwner([&] { topo_->OnInboundSfuAttachFailed(fail); });
+    AppRuntime::RunUIAndOwnerTasks();
+  }
+  std::vector<CallHopRefuseDetail> refused;
+  for (const auto& d : host_->directs) {
+    if (d.type == CallControlType::CallHopRefuse) {
+      refused.push_back(CallControlCodec::DecodeHopRefuse(d.detail_json).value());
+    }
+  }
+  ASSERT_EQ(refused.size(), 1u);
+  EXPECT_EQ(refused[0].identity, "account:C");
+  EXPECT_EQ(refused[0].message, "call.error.hop_out_of_reach_here");
+  EXPECT_EQ(relay_->detach_calls, detaches) << "the others stay where they are";
+}
+
+// A relay that did not take the owner's question while it rang is as good as one its pick tried and missed: a member who
+// names it does not take the others off the relay they are on. Seven of them, the most there are, keep the group from
+// no other relay.
+TEST_F(CallHopPathTest, ARelayWhoseQuestionFailedIsNoTargetOfAMove) {
+  const std::string call_id = "call:question-failed";
+  const std::vector<std::string> gone = {"12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR", "12D3KooWGoneSecond",
+                                         "12D3KooWGoneThird"};
+  const std::vector<std::string> own = {"12D3KooWOwnFirst", "12D3KooWOwnSecond", "12D3KooWOwnThird",
+                                        "12D3KooWOwnFourth"};
+  const std::string taken = "12D3KooW9xCm2jWjNVrwh51SWCQBMYdMyeU3NpT85QhLVkF6PcNM";
+  const std::string other = "12D3KooWDpJ7As7BWAwRMfu1VU2WCqNjvq387JEYKDBj4kx6nXTN";
+  SeedJoinedCall(call_id, {"account:A", "account:B", "account:C", "account:D"}, 1000);
+  host_->local_identity = "account:A";
+  std::vector<std::string> seeds;
+  std::vector<LiveOwnNode> nodes;
+  auto next = [n = 0](const std::string& peer) mutable {
+    return "/ip4/1.2.3." + std::to_string(++n) + "/udp/443/adp/2/p2p/" + peer;
+  };
+  for (const std::vector<std::string>& relays : {gone, {taken, other}}) {
+    for (const std::string& relay : relays) {
+      seeds.push_back(next(relay));
+    }
+  }
+  for (const std::string& node : own) {
+    nodes.push_back({.peer_id = node, .multiaddrs = {next(node)}, .owned = true});
+  }
+  for (const std::vector<std::string>& relays : {gone, own, {taken, other}}) {
+    for (const std::string& relay : relays) {
+      dial_->force_dialable[relay] = true;
+    }
+  }
+  relay_->refusing_hops = {gone.begin(), gone.end()};
+  relay_->refusing_hops.insert(own.begin(), own.end());
+  CallHopPath::MediaRelayDeps deps;
+  deps.relay = relay_.get();
+  deps.dial = dial_.get();
+  deps.effective_seeds = ConfiguredSeeds(seeds);
+  deps.own_nodes = [nodes] { return nodes; };
+  SetRelayDeps(std::move(deps));
+  auto session = sessions_->LoadSession(call_id);
+  ASSERT_TRUE(session && session->has_value());
+  (*session)->planned_hop = CallPlannedHop{gone[0], seeds[0]};
+  ASSERT_TRUE(sessions_->UpsertSession(**session));
+
+  OnCallsOwner(
+      [&] { hops_->Planning().AskWhileRinging(call_id, {"account:B", "account:C", "account:D"}, "account:A"); });
+  AppRuntime::RunUIAndOwnerTasks();
+  ASSERT_EQ(relay_->quote_calls, 7) << "the three seeds and the four nodes";
+  ASSERT_TRUE(SoftMigrate(call_id, SoftMigrateTrigger::JoinedCountObserved));
+  ASSERT_EQ(relay_->last_attach_hop, taken);
+
+  const auto reports = [&](const std::string& guest, const std::vector<std::string>& names, const int times) {
+    for (int report = 1; report <= times; ++report) {
+      CallSfuAttachFailedDetail fail;
+      fail.call_id = call_id;
+      fail.identity = guest;
+      fail.failed_hop_peer_id = taken;
+      fail.error = "no way to the relay";
+      fail.preferred_hop_peer_ids = names;
+      fail.report_id = guest + "-" + std::to_string(report);
+      OnCallsOwner([&] { topo_->OnInboundSfuAttachFailed(fail); });
+      AppRuntime::RunUIAndOwnerTasks();
+    }
+  };
+  const auto refusals = [&](const std::string& guest) {
+    return std::count_if(host_->directs.begin(), host_->directs.end(), [&](const auto& d) {
+      return d.type == CallControlType::CallHopRefuse && d.peer_identity == guest;
+    });
+  };
+  const int detaches = relay_->detach_calls;
+  reports("account:C", gone, kMaxSameHopRetries + 1);
+  EXPECT_EQ(relay_->detach_calls, detaches) << "the others stay where they are";
+  EXPECT_EQ(relay_->quotes_by_hop[gone[0]], 1) << "it is not asked again";
+  EXPECT_EQ(refusals("account:C"), 1);
+  reports("account:D", {other}, 1);
+  EXPECT_EQ(relay_->last_attach_hop, other) << "one that nobody missed is a target as ever";
+  EXPECT_EQ(refusals("account:D"), 0);
 }
 
 TEST_F(CallHopPathTest, LeftoverMediaCallIdDoesNotBlockNewCallInboundAttach) {

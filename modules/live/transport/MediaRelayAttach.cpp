@@ -3,6 +3,9 @@
 #include "common/Logger.h"
 #include "common/LogText.h"
 
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
 #include <memory>
 #include <utility>
 namespace pp::live {
@@ -10,6 +13,17 @@ namespace {
 
 constexpr int kQuoteTimeoutMs = 5000;
 constexpr int kAttachTimeoutMs = 8000;
+
+using Clock = std::chrono::steady_clock;
+
+/** A step's own time, or what is left of `within` when that is less (0: no such bound). */
+int StepTimeoutMs(const int own_ms, const std::chrono::milliseconds within, const Clock::time_point began) {
+  if (within.count() <= 0) {
+    return own_ms;
+  }
+  const auto left = within - std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - began);
+  return static_cast<int>(std::clamp<int64_t>(left.count(), 0, own_ms));
+}
 
 logging::Logger& AttachLog() {
   static logging::Logger log = logging::getLogger("MediaRelayAttach");
@@ -39,10 +53,12 @@ void QuoteThenAttach(mesh::MediaRelayReachPorts ports, MediaRelayAttachRequest r
   }
   const std::string hop = request.hop_peer_id;
   const mesh::MediaRelayQuoteRequest quote_request = request.quote;
+  const Clock::time_point began = Clock::now();
+  const int quote_timeout_ms = StepTimeoutMs(kQuoteTimeoutMs, request.within, began);
   ports.relay->RequestQuoteAsync(
       hop, quote_request,
-      [ports, request = std::move(request), hooks = std::move(hooks),
-       on_done = std::move(on_done)](mesh::MediaRelayRoe<mesh::MediaRelayQuote> quote) mutable {
+      [ports, request = std::move(request), hooks = std::move(hooks), on_done = std::move(on_done),
+       began](mesh::MediaRelayRoe<mesh::MediaRelayQuote> quote) mutable {
         if (!quote) {
           on_done(quote.error());
           return;
@@ -67,6 +83,11 @@ void QuoteThenAttach(mesh::MediaRelayReachPorts ports, MediaRelayAttachRequest r
           on_done(PortsGoneError());
           return;
         }
+        const int attach_timeout_ms = StepTimeoutMs(kAttachTimeoutMs, request.within, began);
+        if (attach_timeout_ms <= 0) {
+          on_done(Failure::Of(Err::Timeout, "no time left to attach"));
+          return;
+        }
         MediaRelayAttached attached;
         attached.hop_peer_id = request.hop_peer_id;
         attached.quote_id = quote->quote_id;
@@ -87,9 +108,9 @@ void QuoteThenAttach(mesh::MediaRelayReachPorts ports, MediaRelayAttachRequest r
                                << " quote=" << logging::LogId(attached.quote_id);
               on_done(std::move(attached));
             },
-            kAttachTimeoutMs);
+            attach_timeout_ms);
       },
-      kQuoteTimeoutMs);
+      quote_timeout_ms);
 }
 
 /**

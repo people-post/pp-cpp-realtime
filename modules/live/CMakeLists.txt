@@ -104,6 +104,7 @@ pp_realtime_add_library(pp_live_hub
     hub/LiveHopPick.cpp
     hub/LiveHopPlan.cpp
     hub/LiveHopPlanning.cpp
+    hub/LiveHopQuestions.cpp
     hub/LiveHopRanking.cpp
     hub/LiveHopService.cpp
     hub/LiveHost.cpp

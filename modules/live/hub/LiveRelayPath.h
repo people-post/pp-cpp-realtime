@@ -86,6 +86,8 @@ struct LiveSeatAttach {
   /** The session's key the attach seals with (the product's, loaded by it). */
   uint32_t epoch = 1;
   ByteVector key;
+  /** The time the relay's quote and attach have together (0: each its own usual time). */
+  std::chrono::milliseconds within{0};
   /** Inbound frames are dropped until the attach is committed. */
   std::shared_ptr<std::atomic<bool>> frames_ready = std::make_shared<std::atomic<bool>>(false);
 };
@@ -263,6 +265,8 @@ public:
   void EndDial(const std::string& relay);
 
   // --- One take, one next -------------------------------------------------------------------------------------------
+  /** The product's word on a relay's terms, for this session. */
+  LiveQuoteGate QuoteGate() const { return policy_.QuoteGate(session_); }
   /** The policy's word on a move (`ILivePolicy::MayMigrate`). */
   bool MayMigrate(LiveMigration move) const { return policy_.MayMigrate(session_, move); }
   /**

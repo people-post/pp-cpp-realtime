@@ -306,6 +306,9 @@ LiveHopRelayDeps LiveMeshNetwork::HopRelay(const LiveDevice& device) const {
     const std::shared_ptr<const MeshConfig> config = users->Open() && config_of ? config_of() : nullptr;
     return config ? config->bootstrap_peers : std::vector<std::string>{};
   };
+  deps.own_nodes = [users = users_, list = deps_.list_own_nodes]() {
+    return users->Open() && list ? list() : std::vector<LiveOwnNode>{};
+  };
   deps.effective_seeds = deps_.effective_seeds;
   if (!deps.effective_seeds) {
     deps.effective_seeds = [host_of = deps_.host]() {

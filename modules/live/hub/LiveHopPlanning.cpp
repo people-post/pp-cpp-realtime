@@ -1,9 +1,9 @@
 #include "live/hub/LiveHopPlanning.h"
 
 #include "mesh/types/MeshHopDial.h"
-#include "live/transport/MediaRelayAttach.h"
 
 #include <algorithm>
+#include <iterator>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -17,10 +17,17 @@ namespace {
 
 /** One ringing / group call at a time in practice: keep the per-call maps bounded. */
 constexpr size_t kMaxTrackedCalls = 4;
-/** Ranked hops an invitee probes besides the planned one. */
+/** Ranked hops asked besides the planned one: by an invitee, and by the initiator beside its own nodes. */
 constexpr size_t kOtherProbedHops = 2;
 /** Hops one member may fail on in a call (it names them): past this, every hop counts as failed. */
 constexpr size_t kMaxFailedHops = 16;
+
+std::vector<std::string> RemotesOf(const std::vector<std::string>& invitees, const std::string& local_identity) {
+  std::vector<std::string> remotes;
+  std::copy_if(invitees.begin(), invitees.end(), std::back_inserter(remotes),
+               [&](const std::string& identity) { return !identity.empty() && identity != local_identity; });
+  return remotes;
+}
 
 } // namespace
 
@@ -35,6 +42,8 @@ void LiveHopPlanning::Handle(LiveHopPlanningEvent& event) {
         using E = std::decay_t<decltype(e)>;
         if constexpr (std::is_same_v<E, live_hop_planning_event::ProbeAnswered>) {
           OnProbeAnswered(e);
+        } else if constexpr (std::is_same_v<E, LiveHopQuestionEvent>) {
+          questions_.Handle(e);
         } else {
           static_assert(!sizeof(E), "handle every LiveHopPlanningEvent");
         }
@@ -54,32 +63,57 @@ void LiveHopPlanning::OnProbeAnswered(const live_hop_planning_event::ProbeAnswer
              << (answer.ok ? "" : " err=" + answer.error);
 }
 
+void LiveHopPlanning::SetOutbox(OwnerOutbox<LiveHopPlanningEvent> outbox) {
+  outbox_ = std::move(outbox);
+  questions_.SetOutbox(outbox_.For<LiveHopQuestionEvent>(
+      [](LiveHopQuestionEvent event) { return LiveHopPlanningEvent{std::move(event)}; }));
+}
+
 std::optional<LivePlannedHop> LiveHopPlanning::Plan(const std::vector<std::string>& invitees,
                                                     const std::string& local_identity) const {
   if (!deps_ || !deps_->relay) {
     return std::nullopt;
   }
-  std::vector<std::string> remotes;
-  for (const std::string& identity : invitees) {
-    if (!identity.empty() && identity != local_identity) {
-      remotes.push_back(identity);
-    }
-  }
-  const std::string local_peer_id = ranking_.LocalPeerId();
-  const std::string local_ma = ranking_.LocalAdvertiseMa(local_peer_id);
-  const LiveHopScope scope = ranking_.ScopeForPeers(remotes);
-  const bool lan_ok = ranking_.LanConfirmedForPeers(remotes);
-  const bool prefer_local = deps_->MayHostHop() && deps_->relay->IsStarted() && !local_peer_id.empty();
-  const auto ranked = ranking_.RankedFor(scope, prefer_local, local_ma, lan_ok);
-  for (const mesh::MeshHopCandidate& hop : ranked) {
+  const std::vector<std::string> remotes = RemotesOf(invitees, local_identity);
+  const LiveHopRanking::GroupOrder order = ranking_.OrderForGroup(remotes);
+  for (const mesh::MeshHopCandidate& hop : order.hops) {
     if (!hop.peer_id.empty()) {
       LivePlannedHop planned{hop.peer_id, hop.multiaddr.empty() ? ranking_.HopMultiaddr(hop.peer_id) : hop.multiaddr};
-      log().info << "planned hop=" << pp::logging::LogId(planned.peer_id) << " scope=" << static_cast<int>(scope)
+      log().info << "planned hop=" << pp::logging::LogId(planned.peer_id) << " scope=" << static_cast<int>(order.scope)
                  << " invitees=" << remotes.size();
       return planned;
     }
   }
   return std::nullopt;
+}
+
+void LiveHopPlanning::AskWhileRinging(const std::string& call_id, const std::vector<std::string>& invitees,
+                                      const std::string& local_identity) {
+  const std::optional<LivePlannedHop> planned = planned_hop_ ? planned_hop_(call_id) : std::nullopt;
+  if (!planned) {
+    return;
+  }
+  const std::string self = ranking_.LocalPeerId();
+  std::vector<LivePlannedHop> asked;
+  if (planned->peer_id != self) { // its own hosting it need not ask
+    asked.push_back(*planned);
+  }
+  size_t own = ranking_.IsOwnNode(planned->peer_id) ? 1 : 0;
+  size_t others = 0;
+  for (const mesh::MeshHopCandidate& hop : ranking_.OrderForGroup(RemotesOf(invitees, local_identity)).hops) {
+    if (hop.peer_id.empty() || hop.peer_id == planned->peer_id || hop.peer_id == self) {
+      continue;
+    }
+    if (ranking_.IsOwnNode(hop.peer_id) && own < kMaxOwnNodesTried) {
+      ++own;
+    } else if (hop.dialable && others < kOtherProbedHops) {
+      ++others;
+    } else {
+      continue;
+    }
+    asked.push_back({hop.peer_id, hop.multiaddr});
+  }
+  questions_.Ask(call_id, asked);
 }
 
 void LiveHopPlanning::ProbeInvite(const std::string& call_id) {
@@ -121,12 +155,6 @@ void LiveHopPlanning::ProbeInvite(const std::string& call_id) {
 void LiveHopPlanning::QuoteProbe(const std::string& call_id, const std::string& hop_peer_id,
                                  const std::string& hop_multiaddr) {
   probes_[call_id][hop_peer_id] = std::nullopt;
-  MediaRelayAttachRequest request;
-  request.hop_peer_id = hop_peer_id;
-  request.hop_multiaddr = hop_multiaddr;
-  request.session_id = call_id;
-  request.quote.session_id = call_id;
-  request.quote.participants = 3; // a group is what this hop would serve
   // Edge: the quote answers on a worker / I/O — it only reports.
   auto done = [outbox = outbox_, call_id, round = probe_round_[call_id],
                hop_peer_id](mesh::MediaRelayRoe<mesh::MediaRelayQuote> quote) {
@@ -134,8 +162,7 @@ void LiveHopPlanning::QuoteProbe(const std::string& call_id, const std::string& 
     outbox.Emit(live_hop_planning_event::ProbeAnswered{
         call_id, round, hop_peer_id, ok, ok ? std::string() : (quote ? quote->error : quote.error().message)});
   };
-  // Same reach steps as a real attach (register, circuit when not dialable), then quote only.
-  QuoteMediaRelayAsync(deps_->AttachPorts(), std::move(request), std::move(done));
+  QuoteHopForGroup(*deps_, call_id, {hop_peer_id, hop_multiaddr}, std::move(done));
 }
 
 LiveHopReport LiveHopPlanning::ReportForAccept(const std::string& call_id) const {
@@ -209,8 +236,21 @@ LiveHopPlanning::JoinOutcome LiveHopPlanning::ResolveAtJoin(const std::string& c
   }
   GroupHopJoinInput in;
   in.planned_hop = plan->peer_id;
-  // Only what this device can dial: a pick skips the others, and could end on the hop someone refused.
-  in.ranked_hops = ranking_.DialableHopIds();
+  // Only what this device can dial: a pick skips the others, and could end on the hop someone refused. In the pick's
+  // order, so what did not answer us is last.
+  const std::string self = ranking_.LocalPeerId();
+  for (const mesh::MeshHopCandidate& hop : ranking_.OrderForGroup(joined_remotes).hops) {
+    if (!hop.peer_id.empty() && hop.peer_id != self && ranking_.IsDialable(hop)) {
+      in.ranked_hops.push_back(hop.peer_id);
+    }
+  }
+  std::stable_partition(in.ranked_hops.begin(), in.ranked_hops.end(),
+                        [&](const std::string& hop) { return questions_.Of(call_id, hop) != LiveHopAnswer::Failed; });
+  in.planned_is_own_node = ranking_.IsOwnNode(plan->peer_id);
+  if (in.planned_is_own_node) {
+    in.durable_hops = ranking_.DurableHopIds();
+  }
+  in.joiner = joiner_identity;
   if (auto reports = accept_reports_.find(call_id); reports != accept_reports_.end()) {
     for (const std::string& identity : joined_remotes) {
       if (auto it = reports->second.find(identity); it != reports->second.end()) {
@@ -233,19 +273,22 @@ LiveHopPlanning::JoinOutcome LiveHopPlanning::ResolveAtJoin(const std::string& c
       return JoinOutcome{JoinOutcome::Action::Proceed,
                          LivePlannedHop{decision.hop, ranking_.HopMultiaddr(decision.hop)}};
     }
-    case GroupHopAtJoin::RefuseJoiner:
+    case GroupHopAtJoin::RefuseJoiner: {
       log().warning << "group hop: no hop every participant reaches — refuse joiner="
                     << pp::logging::LogId(joiner_identity) << " call_id=" << pp::logging::LogId(call_id)
                     << " planned=" << in.planned_hop << " ranked=" << in.ranked_hops.size()
                     << " reports=" << in.reports.size();
-      return JoinOutcome{JoinOutcome::Action::RefuseJoiner, std::nullopt};
+      return JoinOutcome{JoinOutcome::Action::RefuseJoiner, std::nullopt, in.planned_is_own_node};
+    }
   }
   return {};
 }
 
-std::vector<std::string> LiveHopPlanning::UsableForMove(
-    const std::string& call_id, const std::string& guest, const std::vector<std::string>& others,
-    const std::vector<std::string>& hops, const std::function<bool(const std::string& hop)>& group_is_on) const {
+std::vector<std::string> LiveHopPlanning::UsableForMove(const std::string& call_id, const std::string& guest,
+                                                        const std::vector<std::string>& others,
+                                                        const std::vector<std::string>& hops,
+                                                        const std::function<bool(const std::string& hop)>& group_is_on,
+                                                        const std::string& failed_hop) const {
   const auto reports = accept_reports_.find(call_id);
   const auto failures = attach_failures_.find(call_id);
   const auto failed_on = [&](const std::string& identity, const std::string& hop) {
@@ -273,13 +316,26 @@ std::vector<std::string> LiveHopPlanning::UsableForMove(
     }
     return missed != missed_by_us_.end() && (missed->second.contains(hop) || missed->second.size() >= kMaxFailedHops);
   };
+  const bool off_own_node = ranking_.IsOwnNode(failed_hop);
+  const std::set<std::string> durable = off_own_node ? ranking_.DurableHopIds() : std::set<std::string>{};
+  const auto somebody_reached = [&](const std::string& hop) {
+    const auto reached = [&](const std::string& identity) {
+      if (reports == accept_reports_.end()) {
+        return false;
+      }
+      const auto theirs = reports->second.find(identity);
+      return theirs != reports->second.end() &&
+             std::ranges::find(theirs->second.reachable_hops, hop) != theirs->second.reachable_hops.end();
+    };
+    return reached(guest) || std::any_of(others.begin(), others.end(), reached);
+  };
   std::vector<std::string> out;
   for (const std::string& hop : hops) {
     const bool usable =
         !failed_on(guest, hop) &&
-        (group_is_on(hop) ||
-         (!out_of_ours(hop) && std::none_of(others.begin(), others.end(),
-                                            [&](const std::string& identity) { return ruled_out(identity, hop); })));
+        (group_is_on(hop) || (!out_of_ours(hop) && (!off_own_node || durable.contains(hop) || somebody_reached(hop)) &&
+                              std::none_of(others.begin(), others.end(),
+                                           [&](const std::string& identity) { return ruled_out(identity, hop); })));
     if (usable) {
       out.push_back(hop);
     } else {

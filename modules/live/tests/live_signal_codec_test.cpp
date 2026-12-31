@@ -71,6 +71,15 @@ TEST(LiveSignalCodecTest, EveryKindInBandReadsBackAsSent) {
   }
 }
 
+// This wire has one reason: another one of ours goes as that, so every reader takes the message.
+TEST(LiveSignalCodecTest, EveryRefusalReadsBackAsTheReasonTheWireHas) {
+  const LiveSeatRefused refused{"account:x", LiveSeatRefusal::OwnersNodeOutOfReach, "r-1"};
+  const LiveSeatRefused as_read{"account:x", LiveSeatRefusal::NoSharedRelay, "r-1"};
+  const auto bytes = EncodeLiveSignalUnsigned(LiveInBandSignal{3, "", refused});
+  ASSERT_TRUE(bytes);
+  EXPECT_EQ(Hex(*bytes), Hex(*EncodeLiveSignalUnsigned(LiveInBandSignal{3, "", as_read})));
+}
+
 TEST(LiveSignalCodecTest, TheSignatureHoldsOnlyForItsSessionItsKeyAndItsBytes) {
   const auto keys = pp::crypto::MlDsa::GenerateKeyPair();
   const auto other = pp::crypto::MlDsa::GenerateKeyPair();

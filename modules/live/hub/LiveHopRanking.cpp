@@ -5,6 +5,7 @@
 #include "mesh/host/MeshPorts.h"
 #include "mesh/reach/relays/CircuitHopList.h"
 #include "mesh/reach/relays/RelaySetRules.h"
+#include "mesh/types/MeshHopDial.h"
 
 #include "live/hub/LiveRelayCaps.h"
 
@@ -42,6 +43,10 @@ void LiveHopRanking::FillDialInfo(std::vector<mesh::MeshHopCandidate>& ranked,
 }
 
 std::vector<mesh::MeshHopCandidate> LiveHopRanking::Ranked() const {
+  return MissedLast(RankedByKind());
+}
+
+std::vector<mesh::MeshHopCandidate> LiveHopRanking::RankedByKind() const {
   if (!deps_) {
     return {};
   }
@@ -105,7 +110,13 @@ std::vector<mesh::MeshHopCandidate> LiveHopRanking::Ranked() const {
     });
   }
   if (deps_->trusted_relays_only) { // privacy: a relay sees both ends' addresses
-    ranked = mesh::KeepTrustedRelays(std::move(ranked), mesh::TrustedRelayPeerIds(friendly, trusted_seeds));
+    std::unordered_set<std::string> trusted = mesh::TrustedRelayPeerIds(friendly, trusted_seeds);
+    for (const LiveOwnNode& node : OwnNodes()) {
+      if (TrustsOwnNode(node)) {
+        trusted.insert(node.peer_id);
+      }
+    }
+    ranked = mesh::KeepTrustedRelays(std::move(ranked), trusted);
   }
   // Only group calls take a media hop: durable relays first, whatever prefer_contacts says.
   ranked = DurableRelaysFirst(std::move(ranked));
@@ -115,16 +126,126 @@ std::vector<mesh::MeshHopCandidate> LiveHopRanking::Ranked() const {
   const mesh::RelaySetContext context =
       mesh::MakeRelaySetContext(friendly, directory_nodes, org_seeds, deps_->preferred_min_node_version,
                                 reputation.get(), mesh::MeshNodeReputation::NowMs());
-  ranked = mesh::ApplyRelaySetRules(std::move(ranked), context);
-  return MissedLast(std::move(ranked));
+  return mesh::ApplyRelaySetRules(std::move(ranked), context);
+}
+
+std::vector<LiveOwnNode> LiveHopRanking::OwnNodes() const {
+  return deps_ && deps_->own_nodes ? deps_->own_nodes() : std::vector<LiveOwnNode>{};
+}
+
+bool LiveHopRanking::IsOwnNode(const std::string& peer_id) const {
+  const std::vector<LiveOwnNode> nodes = OwnNodes();
+  return !peer_id.empty() &&
+         std::any_of(nodes.begin(), nodes.end(), [&](const LiveOwnNode& node) { return node.peer_id == peer_id; });
+}
+
+bool LiveHopRanking::TrustsOwnNode(const LiveOwnNode& node) const {
+  if (node.owned) {
+    return true;
+  }
+  if (node.owner_account.empty()) {
+    return false;
+  }
+  const auto owner = contacts_.FindByIdentity(node.owner_account);
+  return owner && *owner && (*owner)->trust == TrustLevel::Friendly;
+}
+
+/**
+ * `ma` serves people on any network. Neither a private one nor one of the node's own computer alone (a loopback one, say)
+ * does; a name does, as far as this device knows.
+ */
+static bool ServesAnyNetwork(const std::string& ma) {
+  const bool ip = ma.starts_with("/ip4/") || ma.starts_with("/ip6/");
+  return ip ? mesh::MultiaddrHasPublicDialHost(ma) : !ma.empty();
+}
+
+/**
+ * Of the addresses this device's own records give `peer_id`, the first private one in our own subnet; "" without one.
+ * It needs no link first: the word is this person's, not a call message's (V035, V071 § 3).
+ */
+static std::string RecordedMaInOurSubnet(const std::vector<std::string>& recorded, const std::string& peer_id,
+                                         const std::vector<std::string>& local_mas) {
+  const auto it = std::find_if(recorded.begin(), recorded.end(), [&](const std::string& ma) {
+    return IsPrivateHopMa(ma) && mesh::PeerIdFromAdpMultiaddr(ma) == peer_id && GuestMayDialPrivateHopMa(ma, local_mas);
+  });
+  return it != recorded.end() ? *it : std::string{};
+}
+
+std::string LiveHopRanking::OwnNodeMa(const LiveOwnNode& node) const {
+  for (const std::string& ma : node.multiaddrs) {
+    if (ServesAnyNetwork(ma) && mesh::PeerIdFromAdpMultiaddr(ma) == node.peer_id) {
+      return ma;
+    }
+  }
+  return RecordedMaInOurSubnet(node.multiaddrs, node.peer_id, LocalAdvertiseMas());
+}
+
+std::vector<mesh::MeshHopCandidate> LiveHopRanking::OwnCandidates(const std::vector<std::string>& peers) const {
+  std::vector<LiveOwnNode> nodes = OwnNodes();
+  if (nodes.empty()) {
+    return {};
+  }
+  std::stable_partition(nodes.begin(), nodes.end(), [](const LiveOwnNode& node) { return node.owned; });
+  const std::vector<std::string> local_mas = LocalAdvertiseMas();
+  bool someone_elsewhere = false;
+  if (deps_->resolve_remote_listen_by_peer) {
+    const auto known = deps_->resolve_remote_listen_by_peer();
+    someone_elsewhere = std::any_of(peers.begin(), peers.end(), [&](const std::string& identity) {
+      const auto it = known.find(identity);
+      return it != known.end() && KnownOnAnotherNetwork(local_mas, it->second);
+    });
+  }
+  const std::string self = LocalPeerId();
+  std::vector<mesh::MeshHopCandidate> out;
+  std::unordered_set<std::string> seen;
+  for (const LiveOwnNode& node : nodes) {
+    if (out.size() >= kMaxOwnNodesTried) {
+      break;
+    }
+    if (node.peer_id.empty() || node.peer_id == self || !seen.insert(node.peer_id).second ||
+        (deps_->trusted_relays_only && !TrustsOwnNode(node)) ||
+        (deps_->hop_load && mesh::ServiceLoadRefusesNew(deps_->hop_load(node.peer_id)))) {
+      continue;
+    }
+    mesh::MeshHopCandidate hop;
+    hop.peer_id = node.peer_id;
+    hop.affinity = mesh::MeshHopAffinity::Contact;
+    hop.multiaddr = OwnNodeMa(node);
+    // A node with private addresses alone serves the network it is on: only when we are there too (its address is in
+    // our own subnet, or we have a link to it), and nobody is known to be elsewhere (unknown is not another network).
+    // One whose every address is its own computer's serves nobody.
+    if (!node.multiaddrs.empty() && std::none_of(node.multiaddrs.begin(), node.multiaddrs.end(), ServesAnyNetwork) &&
+        (std::none_of(node.multiaddrs.begin(), node.multiaddrs.end(), IsPrivateHopMa) ||
+         (hop.multiaddr.empty() && !OnOurLan(node.peer_id)) || someone_elsewhere)) {
+      continue;
+    }
+    // Without an address it is reached by its PeerId, as the mesh can.
+    hop.dialable = !hop.multiaddr.empty() || (deps_->dial && deps_->dial->IsDialable(node.peer_id)) ||
+                   deps_->circuit_reach != nullptr;
+    out.push_back(std::move(hop));
+  }
+  return out;
 }
 
 std::vector<mesh::MeshHopCandidate> LiveHopRanking::RankedFor(const LiveHopScope scope, const bool prefer_local_as_hop,
                                                               const std::string& local_advertise_ma,
-                                                              const bool lan_confirmed) const {
+                                                              const bool lan_confirmed,
+                                                              const std::vector<std::string>& peers) const {
   // The scope puts the public relays first, those this device lately missed too.
-  return MissedLast(
-      SelectMediaHop(Ranked(), scope, LocalPeerId(), prefer_local_as_hop, local_advertise_ma, lan_confirmed));
+  const std::string self = LocalPeerId();
+  auto ranked = SelectMediaHop(RankedByKind(), scope, self, prefer_local_as_hop, local_advertise_ma, lan_confirmed);
+  const bool one_lan = scope == LiveHopScope::Link && lan_confirmed;
+  return MissedLast(PlaceOwnNodes(std::move(ranked), OwnCandidates(peers), one_lan, self));
+}
+
+LiveHopRanking::GroupOrder LiveHopRanking::OrderForGroup(const std::vector<std::string>& peers) const {
+  GroupOrder order;
+  const std::string self = LocalPeerId();
+  order.scope = ScopeForPeers(peers);
+  order.lan_confirmed = LanConfirmedForPeers(peers);
+  order.prefer_local = deps_ && deps_->MayHostHop() && deps_->relay && deps_->relay->IsStarted() && !self.empty();
+  order.hops = RankedFor(order.scope, order.prefer_local, LocalAdvertiseMa(self), order.lan_confirmed, peers);
+  return order;
 }
 
 std::vector<mesh::MeshHopCandidate> LiveHopRanking::MissedLast(std::vector<mesh::MeshHopCandidate> ranked) const {
@@ -154,22 +275,34 @@ bool LiveHopRanking::HasCandidates() const {
   if (deps_->MayHostHop() && deps_->relay->IsStarted()) {
     return true;
   }
-  for (const mesh::MeshHopCandidate& hop : Ranked()) {
-    if (hop.dialable) {
-      return true;
-    }
-  }
-  return false;
+  const auto usable = [](const std::vector<mesh::MeshHopCandidate>& hops) {
+    return std::any_of(hops.begin(), hops.end(), [](const mesh::MeshHopCandidate& hop) { return hop.dialable; });
+  };
+  return usable(Ranked()) || usable(OwnCandidates({}));
 }
 
 std::vector<std::string> LiveHopRanking::DialableHopIds() const {
   std::vector<std::string> out;
   for (const mesh::MeshHopCandidate& hop : Ranked()) {
-    if (!hop.peer_id.empty() && (hop.dialable || (deps_->dial && deps_->dial->IsDialable(hop.peer_id)))) {
+    if (!hop.peer_id.empty() && IsDialable(hop)) {
       out.push_back(hop.peer_id);
     }
   }
   return out;
+}
+
+std::set<std::string> LiveHopRanking::DurableHopIds() const {
+  std::set<std::string> out;
+  for (const mesh::MeshHopCandidate& hop : Ranked()) {
+    if (IsDurableRelay(hop)) {
+      out.insert(hop.peer_id);
+    }
+  }
+  return out;
+}
+
+bool LiveHopRanking::IsDialable(const mesh::MeshHopCandidate& hop) const {
+  return hop.dialable || (deps_ && deps_->dial && deps_->dial->IsDialable(hop.peer_id));
 }
 
 bool LiveHopRanking::CanReach(const std::string& hop_peer_id) const {
@@ -191,16 +324,17 @@ std::optional<std::string> LiveHopRanking::GuestHopMa(const std::string& hop_pee
   if (OnOurLan(hop_peer_id) && GuestMayDialPrivateHopMa(ma, local_mas)) {
     return ma;
   }
-  if (!deps_ || !deps_->own_relays || hop_peer_id.empty()) {
+  if (!deps_ || hop_peer_id.empty()) {
     return std::nullopt;
   }
-  for (const std::string& own : deps_->own_relays()) {
-    if (IsPrivateHopMa(own) && mesh::PeerIdFromAdpMultiaddr(own) == hop_peer_id &&
-        GuestMayDialPrivateHopMa(own, local_mas)) {
-      return own;
+  std::vector<std::string> held = deps_->own_relays ? deps_->own_relays() : std::vector<std::string>{};
+  for (const LiveOwnNode& node : OwnNodes()) {
+    if (node.peer_id == hop_peer_id) {
+      held.insert(held.end(), node.multiaddrs.begin(), node.multiaddrs.end());
     }
   }
-  return std::nullopt;
+  std::string own = RecordedMaInOurSubnet(held, hop_peer_id, local_mas);
+  return own.empty() ? std::nullopt : std::optional<std::string>(std::move(own));
 }
 
 std::string LiveHopRanking::HopMultiaddr(const std::string& hop_peer_id) const {
@@ -210,6 +344,13 @@ std::string LiveHopRanking::HopMultiaddr(const std::string& hop_peer_id) const {
   for (const mesh::MeshHopCandidate& hop : Ranked()) {
     if (hop.peer_id == hop_peer_id && !hop.multiaddr.empty()) {
       return hop.multiaddr;
+    }
+  }
+  for (const LiveOwnNode& node : OwnNodes()) {
+    if (node.peer_id == hop_peer_id) {
+      if (std::string ma = OwnNodeMa(node); !ma.empty()) {
+        return ma;
+      }
     }
   }
   if (deps_ && deps_->dial) {

@@ -2,9 +2,11 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <functional>
 #include <optional>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -71,8 +73,10 @@ public:
   bool IsStarted() const override { return true; }
   mesh::MediaRelayRoe<mesh::MediaRelayQuote> RequestQuote(const std::string& hop,
                                                           const mesh::MediaRelayQuoteRequest& request,
-                                                          int /*timeout_ms*/) override {
+                                                          int timeout_ms) override {
     ++quotes;
+    quote_timeout_ms = timeout_ms;
+    std::this_thread::sleep_for(quote_takes);
     last_quote_hop = hop;
     last_quote = request;
     if (!quote_ok) {
@@ -89,8 +93,9 @@ public:
                                                                     const std::string& session_id,
                                                                     const std::string& auth,
                                                                     std::function<void(mesh::MediaDataFrame)> on_frame,
-                                                                    int /*timeout_ms*/) override {
+                                                                    int timeout_ms) override {
     ++attaches;
+    attach_timeout_ms = timeout_ms;
     last_attach = {hop, quote_id, session_id, auth};
     frame_sink = std::move(on_frame);
     if (!attach_ok) {
@@ -120,6 +125,9 @@ public:
   double rate = 0.0;
   int quotes = 0;
   int attaches = 0;
+  int quote_timeout_ms = 0;
+  int attach_timeout_ms = 0;
+  std::chrono::milliseconds quote_takes{0};
   std::string last_quote_hop;
   mesh::MediaRelayQuoteRequest last_quote;
   AttachArgs last_attach;
@@ -174,6 +182,33 @@ TEST_F(MediaRelayAttachTest, DialableHopQuotesThenAttachesWithOpaqueSession) {
   ASSERT_TRUE(relay_.frame_sink);
   relay_.frame_sink({});
   EXPECT_TRUE(framed) << "frames go to the caller's sink";
+}
+
+// `within` bounds the quote and the attach together: the attach gets what the quote left, and none if it left none.
+TEST_F(MediaRelayAttachTest, TheAttachHasWhatTheQuoteLeftOfTheWholeTime) {
+  ASSERT_TRUE(Run(Request("/ip4/203.0.113.9/udp/1")));
+  EXPECT_EQ(relay_.quote_timeout_ms, 5'000);
+  EXPECT_EQ(relay_.attach_timeout_ms, 8'000) << "each its own time, without a bound";
+
+  MediaRelayAttachRequest bounded = Request("/ip4/203.0.113.9/udp/1");
+  bounded.within = std::chrono::hours(1);
+  ASSERT_TRUE(Run(bounded));
+  EXPECT_EQ(relay_.attach_timeout_ms, 8'000) << "never more than its own";
+
+  bounded.within = std::chrono::milliseconds(8'000);
+  relay_.quote_takes = std::chrono::milliseconds(20);
+  ASSERT_TRUE(Run(bounded));
+  EXPECT_EQ(relay_.quote_timeout_ms, 5'000);
+  EXPECT_LE(relay_.attach_timeout_ms, 7'980);
+
+  bounded.within = std::chrono::milliseconds(10);
+  const int attaches = relay_.attaches;
+  const auto out = Run(bounded);
+  EXPECT_LE(relay_.quote_timeout_ms, 10);
+  ASSERT_TRUE(out);
+  ASSERT_FALSE(*out);
+  EXPECT_EQ(out->error().GetCode(), mesh::MediaRelayErr::Timeout);
+  EXPECT_EQ(relay_.attaches, attaches);
 }
 
 TEST_F(MediaRelayAttachTest, UndialableHopUsesServiceReachFirst) {

@@ -212,6 +212,30 @@ TEST(GroupHopAtJoinTest, AnAnswerBeforeTheOtherProbesRefusesNobody) {
   EXPECT_EQ(DecideGroupHopAtJoin(in).action, GroupHopAtJoin::RefuseJoiner) << "nothing left";
 }
 
+// V071 § 3: on a node of the initiator's person who cannot use it is refused alone, whoever answered first.
+TEST(GroupHopAtJoinTest, OnAnOwnNodeOnlyWhoCannotUseItIsRefused) {
+  GroupHopJoinInput in;
+  in.planned_hop = "own";
+  in.planned_is_own_node = true;
+  in.ranked_hops = {"own", "device"};
+  in.reports["b"] = Report(false, {}, {"own"});
+  in.reports["c"] = Report(true, {"own"}, {});
+  in.joiner = "c";
+  EXPECT_EQ(DecideGroupHopAtJoin(in).action, GroupHopAtJoin::UsePlanned) << "b finds so at its attach";
+  in.reports.erase("c");
+  EXPECT_EQ(DecideGroupHopAtJoin(in).action, GroupHopAtJoin::UsePlanned) << "c said nothing against it";
+  in.joiner = "b";
+  EXPECT_EQ(DecideGroupHopAtJoin(in).action, GroupHopAtJoin::RefuseJoiner);
+  in.reports["c"] = Report(false, {}, {"own"});
+  EXPECT_EQ(DecideGroupHopAtJoin(in).action, GroupHopAtJoin::RefuseJoiner);
+
+  in.joiner = "c";
+  in.reports["c"] = Report(true, {"own"}, {});
+  in.planned_is_own_node = false;
+  in.reports["b"] = Report(false, {}, {"own", "device"});
+  EXPECT_EQ(DecideGroupHopAtJoin(in).action, GroupHopAtJoin::RefuseJoiner) << "any other relay, as ever";
+}
+
 // Of the hops nobody ruled out, one that others reached is likelier to serve everyone than the ranking's first.
 TEST(GroupHopAtJoinTest, AnUnknownHopThatOthersReachedComesFirst) {
   GroupHopJoinInput in;

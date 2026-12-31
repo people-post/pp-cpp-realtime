@@ -67,6 +67,10 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v1.10.0**: a person's own nodes, owned or registered at, can carry their group calls (V071). The app gives them in
+  `LiveMeshNetwork::Deps::list_own_nodes` (`LiveOwnNode`), optional and answered from memory. The owner of a group call
+  asks its relays for a quote while it rings, takes no seat then, and tries one that failed after the rest. New text key
+  `call.error.hop_out_of_reach_here`. Nothing new on the wire.
 - **v1.9.1**: a guest of a group call asks the address rule (V035) on every way it comes to the group's relay: when it
   joins, when it accepts an invite to a call on a relay already, and when the owner moves the group. A guest that may not
   dial the relay leaves its seat, dials nothing and reports to the owner. No API change, nothing new on the wire.
