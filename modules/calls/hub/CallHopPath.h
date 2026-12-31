@@ -399,6 +399,9 @@ private:
   void OnProbeDue(const hop_path_event::ProbeDue& due);
   /** Both probes answered (or the round's budget ran out): the owner gone, or look again after another window. */
   void JudgeProbes();
+  void EndProbeRound();
+  /** Another round after another gone window, while the seat stays lost. */
+  void LookAgainWhileSeatLost();
   std::optional<bool> probe_owner_;
   std::optional<bool> probe_other_;
   std::string probe_other_id_;

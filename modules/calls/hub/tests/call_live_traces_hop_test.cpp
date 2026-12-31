@@ -983,6 +983,30 @@ TEST_F(HopTraceTest, AnOwnerWhoseProbeNeverAnswersIsTakenAsGoneAtTheProbesBudget
   EXPECT_EQ(sim_.Trace().Count("C", "report participant-lost account:A"), 1u) << sim_.Trace().Text();
 }
 
+// A device whose PeerId C does not know is not asked, and that is no answer: the round concludes nothing, whichever of the
+// two it is. A later round that can ask both concludes as ever: the owner cannot be reached, another member can.
+TEST_F(HopTraceTest, AProbeRoundThatCannotAskADeviceConcludesNothing) {
+  JoinAndTalk();
+  sim_.Advance(1'000);
+  probe_answer_ = [](const std::string& identity) -> std::optional<bool> {
+    return identity == "account:A" ? std::nullopt : std::optional<bool>(true);
+  };
+  net_.SetLinkUp("C", "relay", false);
+  ASSERT_TRUE(sim_.AdvanceUntil([&] { return sim_.Trace().Count("C", "probe account:A not asked") == 1u; }, 40'000))
+      << sim_.Trace().Text();
+  probe_answer_ = [](const std::string& identity) -> std::optional<bool> {
+    return identity == "account:A" ? std::optional<bool>(false) : std::nullopt;
+  };
+  ASSERT_TRUE(sim_.AdvanceUntil([&] { return sim_.Trace().Count("C", "probe account:B not asked") == 1u; }, 40'000))
+      << sim_.Trace().Text();
+  sim_.Advance(kOwnerProbeBudgetMs + 1'000);
+  EXPECT_EQ(sim_.Trace().Count("C", "report participant-lost"), 0u) << sim_.Trace().Text();
+
+  probe_answer_ = [](const std::string& identity) { return identity != "account:A"; };
+  sim_.Advance(40'000);
+  EXPECT_EQ(sim_.Trace().Count("C", "report participant-lost account:A"), 1u) << sim_.Trace().Text();
+}
+
 // The same loss when it is ours: C's link to the relay is down but the owner's device answers the probe. Nobody is
 // taken as gone; C keeps re-taking its seat.
 TEST_F(HopTraceTest, ASeatLostOnOurSideTakesNobodyAsGone) {

@@ -2439,7 +2439,7 @@ void CallHopPath::OnSeatLostLong(const hop_path_event::SeatLostLong& due) {
   probe_other_id_ = other;
   const uint64_t round = ++probe_round_;
   for (const std::string& who : {owner, other}) {
-    host_.reach_peer(who, [outbox = outbox_, armed = seat_lost_armed_, round, who](const bool reached) {
+    host_.reach_peer(who, [outbox = outbox_, armed = seat_lost_armed_, round, who](const std::optional<bool> reached) {
       outbox.Emit(hop_path_event::PeerProbed{armed, round, who, reached});
     });
   }
@@ -2451,6 +2451,13 @@ void CallHopPath::OnSeatLostLong(const hop_path_event::SeatLostLong& due) {
 void CallHopPath::OnPeerProbed(const hop_path_event::PeerProbed& probed) {
   if (probed.armed != seat_lost_armed_ || probed.round != probe_round_) {
     return; // the seat came back (or the call stopped) since, or a round already judged
+  }
+  if (!probed.reached) {
+    log().info << "a device could not be asked: the round concludes nothing peer="
+               << pp::logging::LogId(probed.identity) << " call_id=" << pp::logging::LogId(call_id_);
+    EndProbeRound();
+    LookAgainWhileSeatLost();
+    return;
   }
   if (probed.identity == seat_lost_owner_) {
     probe_owner_ = probed.reached;
@@ -2473,10 +2480,19 @@ void CallHopPath::OnProbeDue(const hop_path_event::ProbeDue& due) {
   JudgeProbes();
 }
 
-void CallHopPath::JudgeProbes() {
-  ++probe_round_; // judged: a late answer of this round changes nothing
+void CallHopPath::EndProbeRound() {
+  ++probe_round_; // a late answer of this round changes nothing
   outbox_.Cancel(probe_timer_);
   probe_timer_ = 0;
+}
+
+void CallHopPath::LookAgainWhileSeatLost() {
+  seat_lost_timer_ = outbox_.After(std::chrono::milliseconds(session_.Liveness().Windows().gone_ms),
+                                   hop_path_event::SeatLostLong{seat_lost_armed_});
+}
+
+void CallHopPath::JudgeProbes() {
+  EndProbeRound();
   const bool owner_gone = !*probe_owner_ && *probe_other_;
   log().info << "probed owner=" << pp::logging::LogId(seat_lost_owner_) << " reached=" << (*probe_owner_ ? 1 : 0)
              << " other=" << pp::logging::LogId(probe_other_id_) << " reached=" << (*probe_other_ ? 1 : 0)
@@ -2484,8 +2500,7 @@ void CallHopPath::JudgeProbes() {
   if (!owner_gone || !session_.Path().Recovering(LiveSessionPath::Why::SeatLost) ||
       GroupOwnerOf(call_id_) != seat_lost_owner_ || group_relay_.version != seat_lost_version_) {
     // Not the owner's absence (or settled meanwhile): look again after another window while the seat stays lost.
-    seat_lost_timer_ = outbox_.After(std::chrono::milliseconds(session_.Liveness().Windows().gone_ms),
-                                     hop_path_event::SeatLostLong{seat_lost_armed_});
+    LookAgainWhileSeatLost();
     return;
   }
   log().warning << "the owner's device is unreachable and another member's is not: taking the owner as gone owner="
