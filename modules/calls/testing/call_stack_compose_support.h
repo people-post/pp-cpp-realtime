@@ -200,6 +200,8 @@ struct StackSide {
   std::unique_ptr<FakeDialRegistry> dial;
   MeshConfig mesh_config;
   std::string local_identity;
+  /** The device's PeerId, named on the invites and accepts it sends (its mesh has no host to give one). */
+  std::string mesh_peer_id;
   /** Call control this side sends; the test delivers it. */
   std::function<void(const std::string& peer, const CallControl& control)> on_send;
   /** What the stack was built with (a test may build its sessions again). */
@@ -216,7 +218,26 @@ struct StackSide {
   }
 };
 
+/** `control` as a device with its mesh up sends it: an invite or an accept names its PeerId. */
+inline CallControl NamingPeerId(const CallControl& control, const std::string& peer_id) {
+  CallControl named = control;
+  if (control.type == CallControlType::CallInvite) {
+    if (auto invite = CallControlCodec::DecodeInvite(control.detail_json); invite && invite->libp2p_peer_id.empty()) {
+      invite->libp2p_peer_id = peer_id;
+      named.detail_json = CallControlCodec::EncodeInvite(*invite).value();
+    }
+  } else if (control.type == CallControlType::CallAccept) {
+    if (auto accept = CallControlCodec::DecodeAccept(control.detail_json); accept && accept->libp2p_peer_id.empty()) {
+      accept->libp2p_peer_id = peer_id;
+      named.detail_json = CallControlCodec::EncodeAccept(*accept).value();
+    }
+  }
+  return named;
+}
+
 struct StackSideOptions {
+  /** The device's PeerId; unset: one made of the side's tag. */
+  std::string mesh_peer_id;
   /** Hub `seed_dial_ok`: org seeds (mesh bootstrap peers) count as media_relay hop candidates. */
   bool seed_dial_ok = false;
   /** Stands in for the hub's media_relay client (group calls); null = none. */
@@ -256,6 +277,7 @@ inline void BuildStackSide(StackSide& side, const std::string& tag, uint8_t dek_
   std::filesystem::remove_all(side.data_dir);
   std::filesystem::create_directories(side.data_dir);
 
+  side.mesh_peer_id = options.mesh_peer_id.empty() ? "12D3KooW" + tag : options.mesh_peer_id;
   side.contacts = std::make_unique<ContactsStore>(side.data_dir.string());
   side.identity = std::make_unique<IdentityStore>(side.data_dir.string(), tag);
   ASSERT_TRUE(side.identity->SetDek(TestDek(dek_seed)));
@@ -280,7 +302,7 @@ inline void BuildStackSide(StackSide& side, const std::string& tag, uint8_t dek_
   deps.delivery.send_control = [&side](const std::string& peer, const CallControl& control,
                                        bool /*urgent*/) -> Roe<void> {
     if (side.on_send) {
-      side.on_send(peer, control);
+      side.on_send(peer, NamingPeerId(control, side.mesh_peer_id));
     }
     return {};
   };

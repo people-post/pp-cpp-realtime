@@ -6,6 +6,7 @@
 #include "common/Error.h"
 
 #include <functional>
+#include <optional>
 #include <string>
 #include "calls/types/Names.h"
 
@@ -27,9 +28,10 @@ struct CallHopPathHostPorts {
   std::function<CallMedia*(const std::string& call_id)> call_media;
   /**
    * Reach `identity`'s device over the mesh, once (S5e 6d: whether an owner that went silent with its relay is gone);
-   * `done(reached)` may run on any thread. Unbound: no probe (the owner is never taken as gone this way).
+   * `done(reached)` may run on any thread; none: it could not be asked (its PeerId is not known), which says nothing
+   * of it. Unbound: no probe (the owner is never taken as gone this way).
    */
-  std::function<void(const std::string& identity, std::function<void(bool reached)> done)> reach_peer;
+  std::function<void(const std::string& identity, std::function<void(std::optional<bool> reached)> done)> reach_peer;
 
   bool IsBound() const { return static_cast<bool>(local_account_identity); }
 };

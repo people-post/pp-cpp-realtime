@@ -5,6 +5,7 @@
 #include "calls/hub/CallLivePolicy.h"
 #include "live/testing/LiveManualClock.h"
 #include "live/LivePairPathLogic.h"
+#include "live/LiveTxOnlyEscalation.h"
 #include "common/runtime/RuntimeOwnerExecutor.h"
 #include "live/types/MediaSessionsOwner.h"
 #include "live/hub/LiveHopRelayDeps.h"
@@ -26,6 +27,8 @@
 
 #include <chrono>
 #include <filesystem>
+#include <functional>
+#include <iterator>
 #include "live/testing/FakeLivePolicy.h"
 #include "live/testing/InboundHelloFake.h"
 
@@ -97,6 +100,7 @@ public:
     return std::optional<std::string>("account:peer");
   }
   Roe<std::optional<std::string>> MeshPeerIdForAccount(const std::string& account) const override {
+    ++peer_id_asks;
     if (auto it = account_to_peer.find(account); it != account_to_peer.end()) {
       return std::optional<std::string>{it->second};
     }
@@ -110,7 +114,9 @@ public:
   /** False: no PeerId is mapped to an account yet (a first call). */
   bool maps_peer_ids = true;
   bool knows_own_devices = true;
-  std::unordered_map<std::string, std::string> account_to_peer;
+  std::unordered_map<std::string, std::string> account_to_peer{{"account:peer", "12D3KooWPeer"}};
+  /** How often the path asked for a PeerId (calls owner). */
+  mutable int peer_id_asks = 0;
   std::set<std::string> own_devices;
   /** V070 3: who arrived on the call's path (the first frame under its key). */
   std::vector<std::string> arrivals;
@@ -591,6 +597,68 @@ protected:
       bridge_->Handle(tick);
     });
     AppRuntime::RunUIAndOwnerTasks();
+  }
+
+  /** Runs the owner's work until `done`, for at most 10 s. */
+  bool PumpUntil(const std::function<bool()>& done) {
+    for (int i = 0; i < 2000 && !done(); ++i) {
+      AppRuntime::RunUIAndOwnerTasks();
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return done();
+  }
+  void PumpFor(const int ms) {
+    for (int waited = 0; waited < ms; waited += 5) {
+      AppRuntime::RunUIAndOwnerTasks();
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+  }
+  /** The call's 1:1 start with the peer's PeerId not known: its connect waits. */
+  void StartWithNoPeerId(const std::string& call_id, const bool offerer) {
+    host_->account_to_peer.clear();
+    SeedActiveCall(call_id);
+    ASSERT_TRUE(keys_->PutEpochKey(call_id, 1, TestMediaKey()));
+    offerer ? Placed(call_id) : Answered(call_id);
+    host_->live.NotePath(call_id, CallMediaPath::Direct); // the call's pick arms its path (LS009 change 8)
+    OnCallsOwner([&] { bridge_->ScheduleDirectStart(call_id, "account:peer", offerer); });
+    PumpFor(100);
+    ASSERT_TRUE(bridge_->Path().Is(LiveSessionPath::State::Connecting));
+    ASSERT_TRUE(bridge_->IsConnectWorkerInflight());
+    ASSERT_NO_FATAL_FAILURE(ExpectNothingReached());
+  }
+  void ExpectNothingReached() {
+    EXPECT_EQ(dial_->ensure_association_calls, 0);
+    EXPECT_EQ(circuit_->call_media_ensure_calls.load(), 0);
+    EXPECT_EQ(transport_->connect_async_calls, 0);
+  }
+  /** The peer's invite or accept named its PeerId (CallDevice: the book first, then the path is told). */
+  void LearnPeerId(const std::string& peer_id) {
+    host_->account_to_peer["account:peer"] = peer_id;
+    OnCallsOwner([&] { bridge_->NotePeerIdRelayMapping(peer_id, "account:peer"); });
+  }
+  /** A connected offerer whose peer's PeerId neither the link nor the contacts give any more. */
+  void ConnectThenForgetPeerId(const std::string& call_id) {
+    SeedActiveCall(call_id);
+    ASSERT_TRUE(keys_->PutEpochKey(call_id, 1, TestMediaKey()));
+    host_->account_to_peer["account:peer"] = "12D3KooWForgotten";
+    ASSERT_NO_FATAL_FAILURE(ConnectOfferer(call_id));
+    host_->account_to_peer.clear();
+    transport_->active_params.peer_key = "account:peer";
+  }
+  static constexpr int kSkipWaitMs = 20;
+  /**
+   * After `start` the path asks for the PeerId again and again (more often than any schedule has attempts), each time
+   * after its wait.
+   */
+  void ExpectAskedAtPace(const std::function<void()>& start) {
+    const auto began = std::chrono::steady_clock::now();
+    const int before = host_->peer_id_asks;
+    OnCallsOwner(start);
+    // One look at the peer asks twice: for the call's peer, then for its link's key.
+    EXPECT_TRUE(PumpUntil([&] { return host_->peer_id_asks - before >= 2 * 8; })) << host_->peer_id_asks - before;
+    const auto took = std::chrono::steady_clock::now() - began;
+    const int waits = static_cast<int>(took / std::chrono::milliseconds(kSkipWaitMs));
+    EXPECT_LE((host_->peer_id_asks - before) / 2, waits + 1) << "it spins";
   }
 
   std::filesystem::path data_dir_;
@@ -1928,6 +1996,218 @@ TEST_F(CallDirectPathTest, EnsureReachResolvesAccountToMeshPeerId) {
   OnCallsOwner([&] { bridge_->PrepareForTeardown(0); });
 }
 
+// A call reaches its peer by its PeerId. The peer's is not known yet: the connect starts (its media runs) and reaches
+// nothing, and ends at the connect's own give-up time, with that failure's words.
+TEST_F(CallDirectPathTest, AConnectWithNoPeerIdReachesNothingUntilItsGiveUpTime) {
+  UseManualClock();
+  const std::string call_id = "call:no-peer-id";
+  ASSERT_NO_FATAL_FAILURE(StartWithNoPeerId(call_id, /*offerer=*/true));
+  EXPECT_TRUE(media_->IsActive());
+
+  manual_clock_.Advance(CallDirectPath::kMeshConnectTimeoutMs - 1); // the engine started at the clock's time or later
+  HealthTick();
+  EXPECT_EQ(host_->connect_failed_reports, 0) << "the PeerId can still arrive";
+  EXPECT_TRUE(bridge_->IsConnectWorkerInflight());
+  EXPECT_NO_FATAL_FAILURE(ExpectNothingReached());
+
+  manual_clock_.Advance(60'000);
+  HealthTick();
+  EXPECT_EQ(host_->connect_failed_reports, 1);
+  ASSERT_TRUE(host_->last_failure);
+  EXPECT_EQ(host_->last_failure->kind, CallMediaErrorKind::ConnectTimeout);
+  EXPECT_FALSE(media_->IsActive());
+  EXPECT_FALSE(bridge_->IsConnectWorkerInflight());
+  EXPECT_NO_FATAL_FAILURE(ExpectNothingReached());
+}
+
+// The PeerId learned while the call still connects starts the reach, once, by the path policy of that moment.
+TEST_F(CallDirectPathTest, APeerIdLearnedWhileConnectingStartsTheReachOnceByThePolicyOfThatMoment) {
+  const std::string call_id = "call:peer-id-late";
+  std::atomic<bool> relay_only{false};
+  std::atomic<int> policy_asks{0};
+  live_policy_.path_policy = [&](const std::string&) {
+    ++policy_asks;
+    return relay_only.load() ? RelayOnlyPolicy(LivePathPolicy{}) : LivePathPolicy{};
+  };
+  transport_->link_kind = LiveLinkKind::Relayed;
+  transport_->hang_first_n_connects = 1; // the first bundle stays in its handshake: a second reach would open another
+  dial_->endpoints["12D3KooWLate"] = "/ip4/203.0.113.9/udp/4001/adp/2/p2p/12D3KooWLate";
+  ASSERT_NO_FATAL_FAILURE(StartWithNoPeerId(call_id, /*offerer=*/true));
+
+  relay_only = true;
+  const int asks_before = policy_asks.load();
+  LearnPeerId("12D3KooWLate");
+  EXPECT_GT(policy_asks.load(), asks_before) << "started when told, not at the next health tick";
+  ASSERT_TRUE(PumpUntil([&] { return transport_->connect_async_calls > 0; }));
+  EXPECT_EQ(transport_->last_params.peer_key, "12D3KooWLate");
+  EXPECT_TRUE(transport_->last_params.relay_only);
+  EXPECT_EQ(circuit_->LastPeer(), "12D3KooWLate");
+  EXPECT_GE(circuit_->relayed_calls.load(), 1);
+  EXPECT_EQ(dial_->ensure_association_calls, 0) << "relay only by now";
+
+  LearnPeerId("12D3KooWLate"); // told again
+  HealthTick();
+  PumpFor(200);
+  EXPECT_EQ(transport_->connect_async_calls, 1);
+  EXPECT_EQ(host_->connect_failed_reports, 0);
+}
+
+// The answerer's connect waits the same way, and once it knows the caller's PeerId it dials the caller beside its wait.
+TEST_F(CallDirectPathTest, AnAnswererThatLearnsTheCallersPeerIdDialsItBesideItsWait) {
+  const std::string call_id = "call:peer-id-late-answerer";
+  dial_->ensure_result = false;                       // no direct path
+  live_policy_.path_policy = [](const std::string&) { // a mobile pair: the wait does not punch
+    return DecideCallPathPolicy(MobilityClass::Mobile, MobilityClass::Stationary);
+  };
+  ASSERT_NO_FATAL_FAILURE(StartWithNoPeerId(call_id, /*offerer=*/false));
+  LearnPeerId("12D3KooWLateCaller");
+  ASSERT_TRUE(PumpUntil([&] { return transport_->connect_async_calls > 0; }));
+  EXPECT_EQ(circuit_->LastPeer(), "12D3KooWLateCaller");
+  EXPECT_EQ(transport_->last_params.peer_key, "12D3KooWLateCaller");
+  EXPECT_EQ(host_->connect_failed_reports, 0);
+}
+
+// The peer's contact got its PeerId, with no word to the call: the next health tick starts the reach.
+TEST_F(CallDirectPathTest, APeerIdFoundAtAHealthTickStartsTheReach) {
+  const std::string call_id = "call:peer-id-at-tick";
+  ASSERT_NO_FATAL_FAILURE(StartWithNoPeerId(call_id, /*offerer=*/true));
+  host_->account_to_peer["account:peer"] = "12D3KooWAtTick";
+  HealthTick();
+  ASSERT_TRUE(PumpUntil([&] { return transport_->connect_async_calls > 0; }));
+  EXPECT_EQ(transport_->last_params.peer_key, "12D3KooWAtTick");
+}
+
+// A PeerId learned after the call's media stopped starts nothing.
+TEST_F(CallDirectPathTest, APeerIdLearnedAfterTheMediaStoppedReachesNothing) {
+  const std::string call_id = "call:peer-id-after-stop";
+  ASSERT_NO_FATAL_FAILURE(StartWithNoPeerId(call_id, /*offerer=*/true));
+  OnCallsOwner([&] { bridge_->StopMeshMedia(call_id); });
+  EXPECT_FALSE(bridge_->IsConnectWorkerInflight());
+  LearnPeerId("12D3KooWTooLate");
+  PumpFor(200);
+  EXPECT_NO_FATAL_FAILURE(ExpectNothingReached());
+}
+
+// The caller arrives on the link while the answerer waits for its PeerId: the call is up, and the wait is over (the
+// caller's give-up, crossing it, ends nothing).
+TEST_F(CallDirectPathTest, APeerThatArrivesConnectsTheCallThatWaitsForItsPeerId) {
+  const std::string call_id = "call:peer-id-arrives";
+  ASSERT_NO_FATAL_FAILURE(StartWithNoPeerId(call_id, /*offerer=*/false));
+  LivePairConnectParams params;
+  params.session_id = call_id;
+  params.media_epoch = 1;
+  params.peer_key = "12D3KooWArrives";
+  auto answer = transport_->inbound.Deliver(params);
+  AppRuntime::RunUIAndOwnerTasks();
+  ASSERT_TRUE(answer);
+  ASSERT_TRUE(test::InboundHelloFake::Answered(answer));
+  transport_->active = true;
+  answer->cbs.on_connected();
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_TRUE(bridge_->Path().Is(LiveSessionPath::State::Live));
+  EXPECT_FALSE(bridge_->IsConnectWorkerInflight());
+
+  OnCallsOwner([&] { bridge_->OnPeerGaveUpReaching(call_id); });
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(host_->connect_failed_reports, 0);
+  EXPECT_TRUE(bridge_->Path().Is(LiveSessionPath::State::Live));
+  EXPECT_NO_FATAL_FAILURE(ExpectNothingReached());
+}
+
+// H013: the caller's give-up ends an answerer that waits for the caller's PeerId, as it ends one that waits for its link.
+TEST_F(CallDirectPathTest, TheCallersGiveUpEndsAWaitForItsPeerId) {
+  const std::string call_id = "call:peer-id-gave-up";
+  ASSERT_NO_FATAL_FAILURE(StartWithNoPeerId(call_id, /*offerer=*/false));
+  OnCallsOwner([&] { bridge_->OnPeerGaveUpReaching(call_id); });
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(host_->connect_failed_reports, 1);
+  EXPECT_FALSE(media_->IsActive());
+  EXPECT_FALSE(bridge_->IsConnectWorkerInflight());
+}
+
+// The direct upgrade with no PeerId to punch toward: it asks again after its wait, spends none of its few attempts, and
+// punches once the PeerId is known.
+TEST_F(CallDirectPathTest, AnUpgradeWithNoPeerIdSpendsNoAttempt) {
+  const std::string call_id = "call:upgrade-no-peer-id";
+  transport_->link_kind = LiveLinkKind::Relayed;
+  ASSERT_NO_FATAL_FAILURE(ConnectThenForgetPeerId(call_id));
+  ExpectAskedAtPace([&] {
+    bridge_->SetDirectUpgradeDelayMsForTest(kSkipWaitMs);
+    bridge_->OnLocalNetworkChanged(); // the upgrade starts over, at that wait
+  });
+  EXPECT_EQ(circuit_->upgrade_calls.load(), 0);
+  host_->account_to_peer["account:peer"] = "12D3KooWKnownAgain";
+  EXPECT_TRUE(PumpUntil([&] {
+    return circuit_->upgrade_calls.load() == static_cast<int>(std::size(kDirectUpgradeDelaysMs));
+  })) << "all of its attempts: "
+      << circuit_->upgrade_calls.load();
+  EXPECT_EQ(circuit_->LastUpgradePeer(), "12D3KooWKnownAgain");
+}
+
+// The relayed standby: the same.
+TEST_F(CallDirectPathTest, AStandbyWithNoPeerIdSpendsNoAttempt) {
+  const std::string call_id = "call:standby-no-peer-id";
+  transport_->link_kind = LiveLinkKind::Direct;
+  transport_->standby_ok = false; // every ask is refused: each is one attempt
+  std::atomic<bool> standby{false};
+  live_policy_.path_policy = [&](const std::string&) {
+    LivePathPolicy policy;
+    policy.want_relay_standby = standby.load();
+    return policy;
+  };
+  ASSERT_NO_FATAL_FAILURE(ConnectThenForgetPeerId(call_id));
+  ExpectAskedAtPace([&] {
+    bridge_->SetRelayStandbyDelayMsForTest(kSkipWaitMs);
+    standby = true;
+    bridge_->OnPathPolicyChanged(call_id); // the standby is armed now, at that wait
+  });
+  EXPECT_EQ(transport_->add_standby_calls.load(), 0);
+  host_->account_to_peer["account:peer"] = "12D3KooWKnownAgain";
+  EXPECT_TRUE(PumpUntil([&] {
+    return transport_->add_standby_calls.load() == static_cast<int>(std::size(kRelayStandbyDelaysMs));
+  })) << "all of its attempts: "
+      << transport_->add_standby_calls.load();
+}
+
+// The reconnect: it asks again at its pace while the call reconnects, and reaches the peer once the PeerId is known.
+TEST_F(CallDirectPathTest, AReconnectWithNoPeerIdAsksAgainAtItsPace) {
+  const std::string call_id = "call:reconnect-no-peer-id";
+  transport_->link_kind = LiveLinkKind::Direct;
+  ASSERT_NO_FATAL_FAILURE(ConnectThenForgetPeerId(call_id));
+  ExpectAskedAtPace([&] {
+    bridge_->SetReanchorRetryMsForTest(kSkipWaitMs);
+    transport_->last_callbacks.on_path_lost();
+  });
+  EXPECT_EQ(transport_->migrate_calls.load(), 0);
+  EXPECT_EQ(host_->live.Status(), CallMediaStatus::Reconnecting);
+  host_->account_to_peer["account:peer"] = "12D3KooWKnownAgain";
+  EXPECT_TRUE(PumpUntil([&] { return host_->live.Status() == CallMediaStatus::Live; }));
+  EXPECT_EQ(transport_->migrate_calls.load(), 1);
+}
+
+// The TX-only move happens once a call. With no PeerId to build a circuit to, the call goes on as it is and the one move
+// is kept until the PeerId is known.
+TEST_F(CallDirectPathTest, ATxOnlyCallWithNoPeerIdKeepsItsOneMove) {
+  UseManualClock();
+  const std::string call_id = "call:tx-only-no-peer-id";
+  transport_->link_kind = LiveLinkKind::Direct;
+  ASSERT_NO_FATAL_FAILURE(ConnectThenForgetPeerId(call_id));
+  ASSERT_TRUE(PumpUntil([&] { return media_->HealthSnapshot().tx_audio_frames >= kLiveTxOnlyEscalateMinTxFrames; }));
+  const int detaches = transport_->detach_calls;
+  manual_clock_.Advance(kLiveTxOnlyEscalateGraceMs);
+  for (int i = 0; i < 3; ++i) {
+    HealthTick();
+  }
+  EXPECT_TRUE(bridge_->Path().Is(LiveSessionPath::State::Live));
+  EXPECT_EQ(transport_->migrate_calls.load(), 0);
+  EXPECT_EQ(transport_->detach_calls, detaches) << "the running call is not restarted";
+
+  host_->account_to_peer["account:peer"] = "12D3KooWKnownAgain";
+  HealthTick();
+  EXPECT_TRUE(PumpUntil([&] { return transport_->migrate_calls.load() == 1; }));
+  EXPECT_EQ(transport_->detach_calls, detaches);
+}
+
 TEST_F(CallDirectPathTest, StaleConnectedLinkIsDroppedAndRedialed) {
   // Amp still reports the old link Connected after the peer changed network — the first ConnectAsync hits a dead link
   // ("transport failed"); the bridge must DropLink and redial instead of reusing the same stale link on every attempt.
@@ -1935,7 +2215,7 @@ TEST_F(CallDirectPathTest, StaleConnectedLinkIsDroppedAndRedialed) {
   SeedActiveCall(call_id);
   ASSERT_TRUE(keys_->PutEpochKey(call_id, 1, TestMediaKey()));
 
-  dial_->connected["account:peer"] = true;
+  dial_->connected["12D3KooWPeer"] = true;
   // After DropLink resets connected=false, the redial's Ensure should fall back to circuit fast
   // (short budget) rather than loop the "ok but not connected" backoff.
   dial_->ensure_result = false;
@@ -1959,7 +2239,7 @@ TEST_F(CallDirectPathTest, StaleConnectedLinkIsDroppedAndRedialed) {
   }
 
   EXPECT_EQ(dial_->drop_link_calls, 1);
-  EXPECT_EQ(dial_->last_drop_link_peer, "account:peer");
+  EXPECT_EQ(dial_->last_drop_link_peer, "12D3KooWPeer");
   EXPECT_EQ(transport_->connect_async_calls, 2);
   // Answerer + private Preferred skips EnsureAssociation and goes straight to circuit (existing
   // behavior) — the signal that attempt 2 actually redialed (rather than short-circuiting on the

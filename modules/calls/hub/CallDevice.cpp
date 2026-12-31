@@ -121,26 +121,27 @@ CallHopPath::HostPorts CallDevice::MakeTopologyHostPorts() {
   };
   ports.send_direct = [this](const std::string& peer, CallControlType type, const std::string& detail,
                              const std::string& display) { return SendDirect(peer, type, detail, display); };
-  ports.reach_peer = [this](const std::string& identity, std::function<void(bool)> done) {
+  ports.reach_peer = [this](const std::string& identity, std::function<void(std::optional<bool>)> done) {
     ReachPeer(identity, std::move(done));
   };
   return ports;
 }
 
-void CallDevice::ReachPeer(const std::string& identity, std::function<void(bool)> done) {
+void CallDevice::ReachPeer(const std::string& identity, std::function<void(std::optional<bool>)> done) {
   if (!direct_deps_.IsUsable()) {
-    done(false); // no mesh to probe through: nothing is concluded from it
+    done(std::nullopt); // no mesh to probe through
+    return;
+  }
+  auto peer_id = MeshPeerIdForAccount(identity);
+  if (!peer_id || !peer_id->has_value() || (*peer_id)->empty()) {
+    done(std::nullopt); // a device is reached by its PeerId
     return;
   }
   if (!peer_probe_) {
     peer_probe_ = std::make_unique<LivePeerProbe>(direct_deps_.reach);
   }
-  std::string key = identity;
-  if (auto mapped = MeshPeerIdForAccount(identity); mapped && mapped->has_value() && !(*mapped)->empty()) {
-    key = **mapped;
-  }
   const bool relay_only = node_.may_learn_our_address && !node_.may_learn_our_address(identity);
-  peer_probe_->Probe(key, relay_only, std::move(done)); // answers within the round's budget (kOwnerProbeBudgetMs)
+  peer_probe_->Probe(**peer_id, relay_only, std::move(done)); // answers within the round's budget (kOwnerProbeBudgetMs)
 }
 
 void CallDevice::OnHopReport(const HopReport& report) {

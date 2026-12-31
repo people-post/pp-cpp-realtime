@@ -32,10 +32,10 @@ protected:
     BuildStackSide(answer_, "answer", 0xb0);
 
     // Each side treats the other as already connected for EnsurePeerReachable.
-    offer_.dial->connected[answer_.local_identity] = true;
-    offer_.dial->endpoints[answer_.local_identity] = "/ip4/127.0.0.1/udp/47101/adp/2/p2p/12D3KooWAnswer";
-    answer_.dial->connected[offer_.local_identity] = true;
-    answer_.dial->endpoints[offer_.local_identity] = "/ip4/127.0.0.1/udp/47100/adp/2/p2p/12D3KooWOffer";
+    offer_.dial->connected[answer_.mesh_peer_id] = true;
+    offer_.dial->endpoints[answer_.mesh_peer_id] = "/ip4/127.0.0.1/udp/47101/adp/2/p2p/" + answer_.mesh_peer_id;
+    answer_.dial->connected[offer_.mesh_peer_id] = true;
+    answer_.dial->endpoints[offer_.mesh_peer_id] = "/ip4/127.0.0.1/udp/47100/adp/2/p2p/" + offer_.mesh_peer_id;
 
     // Answerer reverse-dial arms offerer inbound (product: stream lands on offerer before dial).
     answer_.transport->peer_inbound = [this](LivePairConnectParams params) {

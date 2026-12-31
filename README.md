@@ -67,6 +67,9 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v1.12.1**: a call reaches its peer by its PeerId. Without one it waits, to the connect's give-up time, for the peer
+  to arrive or for its PeerId; later moves skip their turn, which counts as no attempt. In a group call, a probe round in
+  which a device's PeerId is not known concludes nothing. No API change, nothing new on the wire.
 - **v1.12.0**: on pp-cpp-mesh v16.29.0, pp-cpp-amp v9.30.0 and pp-cpp-core v9.3.0. The mesh's own reaches toward a
   person's device follow the host's "Direct connections" audience, asked by PeerId. A reach refused for it is named
   `outside_audience` in the call's diagnostic line. No API change, nothing new on the wire.

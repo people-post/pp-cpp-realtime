@@ -224,8 +224,8 @@ protected:
 
     transport_ = std::make_unique<FakeCallMediaTransport>();
     dial_ = std::make_unique<FakeDialRegistry>();
-    dial_->connected["account:peer"] = true;
-    dial_->endpoints["account:peer"] = "/ip4/127.0.0.1/udp/47100/adp/2/p2p/12D3KooWPeer";
+    dial_->connected["12D3KooWPeer"] = true;
+    dial_->endpoints["12D3KooWPeer"] = "/ip4/127.0.0.1/udp/47100/adp/2/p2p/12D3KooWPeer";
     BindTestPath();
   }
 
@@ -268,6 +268,7 @@ protected:
     invite.inviter_identity = "account:peer";
     invite.invitee_identity = local_identity_;
     invite.media_mode = CallMediaMode::Voice;
+    invite.libp2p_peer_id = "12D3KooWPeer";
     invite.video_allowed = false;
     invite.media_epoch = 1;
     invite.media_key_id = "mk:1";
@@ -730,18 +731,21 @@ TEST_F(CallUiBackendStackTest, PeerOutsideTheAudienceGetsARelayOnlyCall) {
   EXPECT_FALSE(policy.relay_only) << "a contact may learn our address";
 }
 
-// A link that is up answers for its peer, in the audience or not. With none, a peer outside the audience is asked over a
-// relay only.
+// A peer is asked by its PeerId: with none known it is not asked, and that is no answer. A link that is up answers for its
+// peer, in the audience or not. With none, a peer outside the audience is asked over a relay only.
 TEST_F(CallUiBackendStackTest, APeerOutsideTheAudienceIsProbedOverARelayOnly) {
   live::live_testing::FakePairDial dial;
   live::live_testing::FakePairCircuitReach circuit(dial);
-  dial.connected.insert("account:peer");
+  dial.connected.insert("12D3KooWProbed");
   mesh_.connectivity.BindTestPath(&dial, &circuit, lane_);
   stack_->BindTestTransport(transport_.get());
+  constexpr int kNotAsked = 2;
   const auto answers = [this]() {
     auto answer = std::make_shared<std::atomic<int>>(-1);
     OnCallsOwner([&] {
-      stack_->Device()->ReachPeer("account:peer", [answer](const bool reached) { *answer = reached ? 1 : 0; });
+      stack_->Device()->ReachPeer("account:peer", [answer](const std::optional<bool> reached) {
+        *answer = !reached ? kNotAsked : *reached ? 1 : 0;
+      });
     });
     DrainUntil([&] { return answer->load() >= 0; }, 30'000);
     return answer->load();
@@ -750,6 +754,10 @@ TEST_F(CallUiBackendStackTest, APeerOutsideTheAudienceIsProbedOverARelayOnly) {
   contacts_only.audience = mesh::DirectAudience::Contacts;
   contacts_only.contacts.insert("account:peer");
   mesh_.disclosure.Publish(contacts_only);
+  EXPECT_EQ(answers(), kNotAsked);
+  EXPECT_EQ(circuit.relayed_calls.load() + circuit.reach_calls.load() + dial.ensure_calls.load(), 0);
+
+  OnCallsOwner([&] { stack_->Device()->NoteMeshPeerIdForRelay("account:peer", "12D3KooWProbed"); });
   EXPECT_EQ(answers(), 1);
   EXPECT_EQ(circuit.relayed_calls.load(), 0);
   contacts_only.contacts.clear();

@@ -706,7 +706,7 @@ protected:
       return {};
     };
     // S5e 6d's probe of a member's device: reached unless the test says otherwise (noted when it does).
-    ports.reach_peer = [this](const std::string& identity, std::function<void(bool)> done) {
+    ports.reach_peer = [this](const std::string& identity, std::function<void(std::optional<bool>)> done) {
       if (!probe_answer_) {
         done(true);
         return;
@@ -715,8 +715,8 @@ protected:
         sim_.Note("C", "probe " + identity + " (no answer)"); // a dead device's reach runs on past the probe's budget
         return;
       }
-      const bool reached = probe_answer_(identity);
-      sim_.Note("C", "probe " + identity + (reached ? " reached" : " unreachable"));
+      const std::optional<bool> reached = probe_answer_(identity);
+      sim_.Note("C", "probe " + identity + (!reached ? " not asked" : *reached ? " reached" : " unreachable"));
       done(reached);
     };
     return ports;
@@ -860,8 +860,8 @@ protected:
   std::function<void(CallControlType, const std::string& detail_json)> on_fan_out_;
   std::function<void(const std::string& peer_identity, CallControlType, const std::string& detail_json)>
       on_send_direct_;
-  /** Whether a probe of `identity`'s device reaches it (S5e 6d); unset: every probe reaches, unnoted. */
-  std::function<bool(const std::string& identity)> probe_answer_;
+  /** Whether a probe of `identity`'s device reaches it (S5e 6d; none: not askable); unset: every probe reaches, unnoted. */
+  std::function<std::optional<bool>(const std::string& identity)> probe_answer_;
   /** Devices whose probe never answers (their reach outlives the probe's budget). */
   std::set<std::string> probe_silent_;
   std::unique_ptr<SimSender> c_send_;

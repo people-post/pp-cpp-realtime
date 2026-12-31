@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -138,12 +139,15 @@ struct Continue {
 struct SeatLostLong {
   uint64_t armed = 0;
 };
-/** A probe of `identity`'s device answered (S5e 6d), for the loss `armed` and its probe `round`. */
+/**
+ * A probe of `identity`'s device answered (S5e 6d), for the loss `armed` and its probe `round`; `reached` none: the
+ * device could not be asked.
+ */
 struct PeerProbed {
   uint64_t armed = 0;
   uint64_t round = 0;
   std::string identity;
-  bool reached = false;
+  std::optional<bool> reached;
 };
 /** A probe round's budget ran out (kOwnerProbeBudgetMs): a device not reached by then counts as unreachable. */
 struct ProbeDue {

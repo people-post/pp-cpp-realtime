@@ -603,8 +603,12 @@ void CallDirectPath::OnDirectUpgradeFire() {
     CancelDirectUpgrade();
     return;
   }
-  const int attempt = pair_.BeginUpgradeAttempt();
   const std::string peer_id = CallPeerMeshId();
+  if (peer_id.empty()) {
+    ScheduleDirectUpgrade(); // no PeerId to punch toward: no attempt spent, the same wait again
+    return;
+  }
+  const int attempt = pair_.BeginUpgradeAttempt();
   log().info << "direct upgrade attempt=" << attempt << " call_id=" << pp::logging::LogId(call_id)
              << " peer=" << pp::logging::LogId(peer_id);
   pair_.PunchForDirect(peer_id, OnOwner<LiveTransportRoe>([this, call_id](LiveTransportRoe result) {
@@ -663,8 +667,12 @@ void CallDirectPath::OnRelayStandbyFire() {
     CancelRelayStandby();
     return;
   }
-  const int attempt = pair_.BeginStandbyAttempt();
   const std::string peer_id = CallPeerMeshId();
+  if (peer_id.empty()) {
+    ScheduleRelayStandby(); // no PeerId to build a circuit to: no attempt spent, the same wait again
+    return;
+  }
+  const int attempt = pair_.BeginStandbyAttempt();
   // A circuit, beside the direct link the call is on (live builds it: LivePairReachCase::Standby).
   LivePairIntent intent;
   intent.peer_keys = {peer_id};
@@ -771,6 +779,11 @@ void CallDirectPath::Reanchor(const std::string& call_id) {
     return;
   }
   const std::string peer_id = CallPeerMeshId();
+  if (peer_id.empty()) {
+    log().debug << "reconnect: no PeerId for the peer yet call_id=" << pp::logging::LogId(call_id);
+    ScheduleReanchor(LivePairPath::ReanchorWhen::AfterMiss); // asked again at K014's pace, for the window
+    return;
+  }
   // The same pair policy and H013 relays as the first connect (a relay-only pair stays relay-only).
   const LivePairIntent intent = IntentFor(call_id, {peer_id}, /*offerer=*/true);
   const LivePathPolicy policy = PathPolicyFor(call_id);
@@ -827,7 +840,7 @@ void CallDirectPath::CancelEscalateReach() {
 void CallDirectPath::DialCallerAtAccept(const std::string& call_id, const std::string& peer_identity) {
   CancelAnswererDial();
   const std::string peer_id = ReachPeerIdFor(peer_identity);
-  if (peer_id.empty() || peer_id.rfind("account:", 0) == 0) {
+  if (peer_id.empty()) {
     log().info << "callee dial: no PeerId for the caller yet — waiting for its dial call_id="
                << pp::logging::LogId(call_id);
     return;
@@ -864,6 +877,7 @@ void CallDirectPath::OnDirectHealthTimerFire() {
     CancelDirectHealthTimer();
     return;
   }
+  StartWaitingConnect(); // the peer's contact may have its PeerId by now, with no word to this path
   PollMeshConnectHealth();
   StepPeerLiveness();
 }
@@ -909,6 +923,7 @@ void CallDirectPath::CommitDirectConnected(const std::string& call_id) {
     log().info << "call-media connected after the path stopped call_id=" << pp::logging::LogId(call_id) << " — ignored";
     return;
   }
+  connect_waits_for_peer_id_ = false; // the peer arrived: nothing left to reach
   ClearMediaFailure();
   if (direct_connected_at_ms_ <= 0) {
     direct_connected_at_ms_ = clock_.NowMs();
@@ -1113,8 +1128,8 @@ void CallDirectPath::MaybeEscalateTxOnlyDirect() {
   in.direct_connected_at_ms = direct_connected_at_ms_;
   in.now_ms = clock_.NowMs();
   in.peer_nonempty = !peer.empty();
-  if (!ShouldEscalateTxOnlyPair(in)) {
-    return;
+  if (!ShouldEscalateTxOnlyPair(in) || CallPeerMeshId().empty()) {
+    return; // with no PeerId to build a circuit to, the one escalation is kept: asked again at the next health tick
   }
   pair_.NoteTxOnlyEscalated();
   log().warning << "Call-media TX-only on path=" << (in.media_path_kind.empty() ? "unknown" : in.media_path_kind)
@@ -1197,6 +1212,7 @@ void CallDirectPath::RestartAfterEscalate(const std::string& call_id, const std:
 
 void CallDirectPath::AbortConnectSequence() {
   connect_generation_.fetch_add(1, std::memory_order_acq_rel);
+  connect_waits_for_peer_id_ = false;
   session_.AbortPair();
 }
 
@@ -1268,7 +1284,7 @@ void CallDirectPath::StopFailedMedia(const std::string& call_id, const bool stop
 
 void CallDirectPath::OnPeerGaveUpReaching(const std::string& call_id) {
   if (call_id != call_id_ || !PairPath().Runs() || session_offerer_ || media_failure_ != MediaFailure::None ||
-      !pair_.InFlight()) {
+      !IsConnectWorkerInflight()) {
     log().info << "peer gave up reaching us; not waiting for it call_id=" << pp::logging::LogId(call_id);
     return;
   }
@@ -1292,14 +1308,15 @@ std::string CallDirectPath::CallPeerMeshId() {
 std::string CallDirectPath::ReachPeerIdFor(const std::string& key) {
   // Circuit / punch / OpenChannel keys are Amp PeerIds. Invite/Accept may pass account: —
   // resolve here (call roster knowledge).
-  if (key.rfind("account:", 0) == 0) {
-    if (auto mapped = host_.MeshPeerIdForAccount(key); mapped && mapped->has_value() && !mapped->value().empty()) {
-      log().info << "CallMedia reach account→PeerId account=" << pp::logging::LogId(key)
-                 << " peer_id=" << mapped->value();
-      return mapped->value();
-    }
+  if (key.rfind("account:", 0) != 0) {
+    return key;
   }
-  return key;
+  auto mapped = host_.MeshPeerIdForAccount(key);
+  if (!mapped || !mapped->has_value() || mapped->value().empty()) {
+    return {};
+  }
+  log().info << "CallMedia reach account→PeerId account=" << pp::logging::LogId(key) << " peer_id=" << mapped->value();
+  return mapped->value();
 }
 
 LivePairIntent CallDirectPath::IntentFor(const std::string& call_id, std::vector<std::string> keys,
@@ -1492,33 +1509,54 @@ Roe<void> CallDirectPath::StartDirectEngine(const std::string& call_id) {
 
 void CallDirectPath::StartDirectConnect(const std::string& call_id, const std::string& peer_identity, bool offerer,
                                         uint32_t media_epoch, const ByteVector& media_key) {
+  ApplyPathPolicyToTransport(call_id);
+  const std::string peer_id = ReachPeerIdFor(peer_identity);
+  connect_waits_for_peer_id_ = peer_id.empty() && !peer_identity.empty();
+  if (connect_waits_for_peer_id_) {
+    log().info << "connect: no PeerId for the peer yet — waiting for it, or for the peer to arrive call_id="
+               << pp::logging::LogId(call_id) << " peer=" << pp::logging::LogId(peer_identity);
+    return;
+  }
   LivePairConnectParams params;
-  params.peer_key = peer_identity;
+  // Prefer mesh PeerId for OpenChannel. Account: may be "dialable" via a stale alias while the
+  // Connected PeerLink lives under PeerId (dogfood 7bd62: AssociationNotReady forever).
+  // Account → PeerId is roster knowledge (here); which key the mesh can dial is link knowledge.
+  params.peer_key = peer_id == peer_identity ? peer_identity : pair_.DialKeyFor(peer_identity, peer_id);
   params.session_id = call_id;
   params.media_epoch = media_epoch;
   params.media_key = media_key;
   params.frame_context = CallMediaPairContext(call_id); // calls' wire: live's bundle seals under it
   params.offerer = offerer;
   params.relay_only = PathPolicyFor(call_id).relay_only; // the live paths hold it on every path
-  // Prefer mesh PeerId for OpenChannel. Account: may be "dialable" via a stale alias while the
-  // Connected PeerLink lives under PeerId (dogfood 7bd62: AssociationNotReady forever).
-  if (peer_identity.rfind("account:", 0) == 0) {
-    // Account → PeerId is roster knowledge (here); which key the mesh can dial is link knowledge.
-    if (auto mapped = host_.MeshPeerIdForAccount(peer_identity);
-        mapped && mapped->has_value() && !mapped->value().empty()) {
-      params.peer_key = pair_.DialKeyFor(peer_identity, **mapped);
-    } else {
-      log().info << "CallMedia dial key account (no PeerId map) account=" << pp::logging::LogId(peer_identity);
-    }
-  }
   // V049 / B31: both roles dial immediately (simultaneous open). CallMediaDirect claims one
   // stream and elects under A026; inbound still wins if it lands first (keep_inbound).
-  ApplyPathPolicyToTransport(call_id);
   const LivePairIntent intent = ConnectIntent(params);
   // The session's pair, as calls asked; live builds the connect's reach from the intent.
   session_.ConnectPair(std::move(params),
                        MakeBundleCallbacks(call_id, session_.StreamIdOf(peer_identity), "Call-media"), intent,
                        MakeConnectHooks(call_id));
+}
+
+void CallDirectPath::StartWaitingConnect() {
+  if (!connect_waits_for_peer_id_ || !PairPath().Is(LiveSessionPath::State::Connecting) || !engine_->Runs() ||
+      DirectMediaReady() || ReachPeerIdFor(media_peer_identity_).empty()) {
+    return;
+  }
+  // Everything as it is now: the call's key and epoch, the pair's path policy, the peer's relays. Once: with a PeerId,
+  // StartDirectConnect ends the wait.
+  auto key = LoadActiveMediaKey(call_id_);
+  auto session = sessions_.LoadSession(call_id_);
+  if (!key || !session || !session->has_value()) {
+    SurfaceConnectFailed(call_id_, key ? "call session not found" : key.error().message, /*stop_media=*/true);
+    return;
+  }
+  log().info << "connect: the peer's PeerId is known now call_id=" << pp::logging::LogId(call_id_)
+             << " role=" << (session_offerer_ ? "offerer" : "answerer");
+  const std::string peer_identity = media_peer_identity_;
+  StartDirectConnect(call_id_, peer_identity, session_offerer_, (*session)->media_epoch, *key);
+  if (!session_offerer_) {
+    DialCallerAtAccept(call_id_, peer_identity);
+  }
 }
 
 Roe<void> CallDirectPath::StartMediaAsOfferer(const std::string& call_id, const std::string& peer_identity) {
@@ -1757,6 +1795,9 @@ void CallDirectPath::ReleaseDirectTransportBody() {
 void CallDirectPath::NotePeerIdRelayMapping(const std::string& peer_id, const std::string& relay_identity) {
   if (peer_id.empty() || relay_identity.rfind("account:", 0) != 0) {
     return;
+  }
+  if (relay_identity == media_peer_identity_) {
+    StartWaitingConnect();
   }
   if (inbound_deferred_peer_id_.empty() || inbound_deferred_peer_id_ != peer_id) {
     return;

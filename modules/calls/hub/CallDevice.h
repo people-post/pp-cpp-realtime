@@ -145,8 +145,11 @@ public:
    * PreferLocal dogfood: Moto contact had only relay: so inbound hashed PeerId ≠ SFU stream).
    */
   void NoteMeshPeerIdForRelay(const std::string& relay_identity, const std::string& peer_id);
-  /** Does a device of `identity` answer now (the group path asks)? Over a relay only when they may not learn our address. */
-  void ReachPeer(const std::string& identity, std::function<void(bool)> done);
+  /**
+   * Does a device of `identity` answer now (the group path asks)? Over a relay only when they may not learn our address.
+   * It is asked by its PeerId: `done` gets none when that is not known (or no mesh runs).
+   */
+  void ReachPeer(const std::string& identity, std::function<void(std::optional<bool> reached)> done);
   bool PeerHasMediaRelayCap(const std::string& peer_id) const;
   std::vector<std::string> ListMediaRelayCapablePeerIds() const;
 

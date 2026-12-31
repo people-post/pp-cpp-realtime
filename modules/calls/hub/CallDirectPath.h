@@ -184,8 +184,8 @@ public:
    */
   void StopMeshMedia(const std::string& call_id);
   /**
-   * CallAccept/Invite taught PeerId→relay: (works for non-contacts). Rebind deferred inbound
-   * on_audio stream_id when it matches the pending inbound PeerId.
+   * CallAccept/Invite taught PeerId→relay: (works for non-contacts). Starts a connect that waited for the peer's
+   * PeerId, and rebinds deferred inbound on_audio stream_id when it matches the pending inbound PeerId.
    */
   void NotePeerIdRelayMapping(const std::string& peer_id, const std::string& relay_identity);
 
@@ -201,8 +201,8 @@ public:
   void AttachReach(const CallDirectPathDeps& deps);
   CallDirectPathStatus Status() const;
 
-  /** True while an async Connect sequence is in flight (shutdown measurement). */
-  bool IsConnectWorkerInflight() const { return pair_.InFlight(); }
+  /** True while an async Connect sequence is in flight (shutdown measurement), or one waits for the peer's PeerId. */
+  bool IsConnectWorkerInflight() const { return pair_.InFlight() || connect_waits_for_peer_id_; }
 
   /** Fire-and-forget bootstrap seed warm (CallStack::WarmBootstrapSeedSessions). */
   void SetSeedWarm(std::function<void()> warm);
@@ -236,8 +236,14 @@ private:
   bool StopPriorDirectAttempt(bool offerer);
   void ParkOnBootstrapSeed();
   Roe<void> StartDirectEngine(const std::string& call_id);
+  /**
+   * Reach the peer by its PeerId and open the bundle. With none known it reaches nothing: the connect waits, to the
+   * connect's own give-up time (`kMeshConnectTimeoutMs`), for the peer to arrive or for its PeerId.
+   */
   void StartDirectConnect(const std::string& call_id, const std::string& peer_identity, bool offerer,
                           uint32_t media_epoch, const ByteVector& media_key);
+  /** The peer's PeerId may be known now: a connect that waits for it starts, once, while the call still connects. */
+  void StartWaitingConnect();
   Roe<void> StartMediaAsOfferer(const std::string& call_id, const std::string& peer_identity);
   Roe<void> StartMediaAsAnswerer(const std::string& call_id, const std::string& peer_identity);
   /** Link to reach for this session's Connect (call roster → mesh keys, offerer → Reach). */
@@ -359,7 +365,7 @@ private:
   LivePathPolicy PathPolicyFor(const std::string& call_id) const {
     return live_policy_ ? live_policy_->PathPolicy(call_id) : LivePathPolicy{};
   }
-  /** Amp PeerId for a call roster key (account: → PeerId); unchanged otherwise. */
+  /** Amp PeerId for a call roster key (account: → PeerId, empty when not known); any other key unchanged. */
   std::string ReachPeerIdFor(const std::string& key);
   /** `call_id`'s `CallMedia`; null (quietly) for a call not admitted here. */
   CallMedia* CallMediaFor(const std::string& call_id);
@@ -371,7 +377,7 @@ private:
   void StopOwnEngine(const char* why);
   /** `call_id` is this path's call; else logs `what` and says no (a mis-routed call). */
   bool ForThisCall(const std::string& call_id, const char* what) const;
-  /** The call peer's mesh PeerId for reach / circuit / upgrade (never a local dial alias). */
+  /** The call peer's mesh PeerId for reach / circuit / upgrade (never an account); empty when not known. */
   std::string CallPeerMeshId();
   void OnDirectHealthTimerFire();
 
@@ -408,6 +414,8 @@ private:
   /** Next connect sequence must insist on a relayed link (TX-only escalate). */
   bool force_circuit_ensure_ = false;
   bool session_offerer_ = false;
+  /** The connect started and reaches nothing yet: the peer's PeerId is not known (`StartWaitingConnect`). */
+  bool connect_waits_for_peer_id_ = false;
   int64_t direct_connected_at_ms_ = 0;
   /** K014: when the health tick first saw the connected stream gone (on `clock_`; 0: not gone). */
   int64_t stream_gone_since_ms_ = 0;
