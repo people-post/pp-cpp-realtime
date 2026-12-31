@@ -83,6 +83,7 @@ public:
   void ClearInboundHandler() override { inbound.Clear(); }
   bool IsActive() const override { return active; }
   LivePairConnectParams ActiveParams() const override { return active_params; }
+  std::string ActiveRemotePeerId() const override { return active ? remote_peer_id : std::string{}; }
   LivePairSessionPhase Phase() const override {
     return active ? LivePairSessionPhase::MediaReady : LivePairSessionPhase::Idle;
   }
@@ -147,6 +148,8 @@ public:
   LivePairCallbacks last_callbacks;
   LivePairConnectParams last_params;
   LivePairConnectParams active_params;
+  /** The device the active leg's link proved; empty: not said. */
+  std::string remote_peer_id;
   InboundHelloFake inbound;
   /** Reverse dial: deliver a hello to the peer; its answer connects the peer's side. */
   std::function<void(LivePairConnectParams)> peer_inbound;

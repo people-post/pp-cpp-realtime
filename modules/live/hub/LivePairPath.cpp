@@ -255,9 +255,12 @@ void LivePairPath::BeginAttempt(const int attempt) {
     return;
   }
   mesh::PeerReachRequest reach = request_.reach;
+  // Asked of the policy at each attempt: a pair that may not go direct stays on relays in every one.
+  const bool relay_only = request_.params.relay_only || PathPolicy().relay_only;
   if (attempt > 1) {
-    reach.exclude_direct = false; // one escalation per sequence
+    reach.exclude_direct = false; // one escalation per sequence, inside what the policy allows
   }
+  reach.exclude_direct = reach.exclude_direct || relay_only;
   reach.fresh_link = std::exchange(fresh_link_next_, false);
   attempt_reused_link_ = false;
   reach_id_ = reach_.Ensure(std::move(reach), [outbox = connect_outbox_, epoch = epoch_,

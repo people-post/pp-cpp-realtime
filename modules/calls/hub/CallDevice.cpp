@@ -139,7 +139,8 @@ void CallDevice::ReachPeer(const std::string& identity, std::function<void(bool)
   if (auto mapped = MeshPeerIdForAccount(identity); mapped && mapped->has_value() && !(*mapped)->empty()) {
     key = **mapped;
   }
-  peer_probe_->Probe(key, std::move(done)); // answers within the round's budget (kOwnerProbeBudgetMs)
+  const bool relay_only = node_.may_learn_our_address && !node_.may_learn_our_address(identity);
+  peer_probe_->Probe(key, relay_only, std::move(done)); // answers within the round's budget (kOwnerProbeBudgetMs)
 }
 
 void CallDevice::OnHopReport(const HopReport& report) {
@@ -333,6 +334,10 @@ void CallDevice::BindReachSignalPorts() {
     return (*active)->call_id;
   };
   ports.pair_participant = [this](const std::string& call_id) { return PairParticipant(call_id); };
+  ports.is_participants_device = [this](const std::string& call_id, const std::string& participant,
+                                        const std::string& peer_id) {
+    return IsParticipantsDevice(call_id, participant, peer_id);
+  };
   ports.local_identity = [this]() -> std::string {
     auto local = LocalIdentity();
     return local ? *local : std::string{};
@@ -857,6 +862,16 @@ std::optional<std::string> CallDevice::PairParticipant(const std::string& call_i
     return std::nullopt;
   }
   return **peer;
+}
+
+bool CallDevice::IsParticipantsDevice(const std::string& call_id, const std::string& participant,
+                                      const std::string& peer_id) const {
+  if (auto account = peer_accounts_.AccountForPeerId(peer_id, {participant}); account && *account == participant) {
+    return true;
+  }
+  // Not learned yet (a first call): the device the call's own link is with.
+  const CallMedia* call = call_media_.Peek(call_id);
+  return call && call->DirectIfBuilt() && call->DirectIfBuilt()->RemotePeerId() == peer_id;
 }
 
 LiveSessionView CallDevice::SessionView() const {

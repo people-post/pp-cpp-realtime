@@ -1459,6 +1459,34 @@ TEST_F(CallDirectPathTest, ARelayOnlyCallReanchorsOnlyOverARelay) {
   OnCallsOwner([&] { bridge_->PrepareForTeardown(0); });
 }
 
+// A relay-only pair stays on relays in every connect attempt: the relayed link that broke is built anew, and the peer's
+// address, known here, is not dialed.
+TEST_F(CallDirectPathTest, ARelayOnlyCallsLaterAttemptsDialNoAddress) {
+  const std::string call_id = "call:retry-relay-only";
+  const std::string peer = "12D3KooWRetryRelayOnly";
+  SeedActiveCall(call_id);
+  ASSERT_TRUE(keys_->PutEpochKey(call_id, 1, TestMediaKey()));
+  host_->account_to_peer["account:peer"] = peer;
+  dial_->endpoints[peer] = "/ip4/203.0.113.10/udp/4001/adp/2/p2p/" + peer;
+  transport_->link_kind = LiveLinkKind::Relayed;
+  live_policy_.path_policy = [](const std::string&) { return RelayOnlyPolicy(LivePathPolicy{}); };
+  transport_->fail_first_n_connects = 1;
+  transport_->connect_fail_code = LiveTransportErr::StaleLink; // the relayed link died under the first attempt
+  Placed(call_id);
+  host_->live.NotePath(call_id, CallMediaPath::Direct);
+  OnCallsOwner([&] { return bridge_->ScheduleStartMediaAsOfferer(call_id, "account:peer"); });
+  for (int i = 0; i < 1000 && host_->live.Status() != CallMediaStatus::Live; ++i) {
+    AppRuntime::RunUIAndOwnerTasks();
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  EXPECT_EQ(dial_->ensure_association_calls, 0) << "the peer may not learn our address";
+  ASSERT_EQ(host_->live.Status(), CallMediaStatus::Live);
+  EXPECT_EQ(transport_->connect_async_calls, 2);
+  EXPECT_TRUE(circuit_->ViaAdvertised().empty()) << "no direct / punch reach for a relay-only pair";
+  EXPECT_EQ(circuit_->relayed_calls.load(), 2);
+  OnCallsOwner([&] { bridge_->PrepareForTeardown(0); });
+}
+
 // k4: the peer is reached again on the very link the call's stream rides (the lost path was another
 // one, e.g. a dual-dial duplicate): the migrate has nothing to move. The call is connected — not left
 // Reconnecting, which refused a group call's hop (lab group_call_three).
@@ -1629,6 +1657,39 @@ TEST_F(CallDirectPathTest, MobilePairStaysOnTheRelayUntilThePolicyAllowsAnUpgrad
   }
   EXPECT_GE(circuit_->upgrade_calls.load(), 1) << "both stationary: punch for a direct path";
   EXPECT_TRUE(transport_->auto_migrate_to_direct.load());
+  OnCallsOwner([&] { bridge_->PrepareForTeardown(0); });
+}
+
+// An armed upgrade asks the policy when its wait ends: a pair that may not go direct by then is not punched for, though
+// nothing told the path that its policy changed.
+TEST_F(CallDirectPathTest, AnArmedUpgradeAsksThePolicyWhenItFires) {
+  const std::string call_id = "call:upgrade-policy";
+  SeedActiveCall(call_id);
+  ASSERT_TRUE(keys_->PutEpochKey(call_id, 1, TestMediaKey()));
+  host_->account_to_peer["account:peer"] = "12D3KooWUpgradePolicy";
+  transport_->link_kind = LiveLinkKind::Relayed;
+  bridge_->SetDirectUpgradeDelayMsForTest(20);
+  std::atomic<bool> relay_only{false};
+  live_policy_.path_policy = [&](const std::string&) {
+    return relay_only.load() ? RelayOnlyPolicy(LivePathPolicy{}) : LivePathPolicy{};
+  };
+  Placed(call_id);
+  host_->live.NotePath(call_id, CallMediaPath::Direct); // the call's pick arms its path (LS009 change 8)
+  OnCallsOwner([&] { return bridge_->ScheduleStartMediaAsOfferer(call_id, "account:peer"); });
+  for (int i = 0; i < 400 && circuit_->upgrade_calls.load() < 1; ++i) {
+    AppRuntime::RunUIAndOwnerTasks();
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  ASSERT_GE(circuit_->upgrade_calls.load(), 1) << "armed: a miss is retried";
+
+  relay_only = true;
+  int calls = 0;
+  OnCallsOwner([&] { calls = circuit_->upgrade_calls.load(); });
+  for (int i = 0; i < 30; ++i) {
+    AppRuntime::RunUIAndOwnerTasks();
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  EXPECT_EQ(circuit_->upgrade_calls.load(), calls);
   OnCallsOwner([&] { bridge_->PrepareForTeardown(0); });
 }
 

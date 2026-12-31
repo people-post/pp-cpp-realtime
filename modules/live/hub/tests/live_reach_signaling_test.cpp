@@ -14,6 +14,9 @@ namespace {
 class FakeCarrier final : public ILiveReachCarrier {
 public:
   std::optional<LiveSessionId> ActiveSession() const override { return session; }
+  std::optional<std::string> PairParticipantAt(const std::string& peer_id) const override {
+    return session && peer_id == device ? std::optional<std::string>(participant) : std::nullopt;
+  }
   Roe<void> SendPunch(const bool offer, const LivePunchSignal& signal) override {
     (offer ? offers : answers).push_back(signal);
     return {};
@@ -27,6 +30,9 @@ public:
   }
 
   std::optional<LiveSessionId> session = std::string("call:1");
+  /** Who the session's pair is with, and their device. */
+  std::string participant = "account:peer";
+  std::string device = "12D3KooWPeer";
   std::vector<LivePunchSignal> offers;
   std::vector<LivePunchSignal> answers;
   std::vector<std::string> hints;
@@ -74,6 +80,34 @@ TEST_F(LiveReachSignalingTest, APunchIsOfferedThroughTheCarrierAndEndsOnTheAnswe
   EXPECT_EQ(bursts[0], answer.addrs);
   ASSERT_TRUE(done.has_value());
   EXPECT_TRUE(*done);
+}
+
+// Our candidates are our addresses: they go only to the session's peer, for a punch toward its device, and only when the
+// peer may learn them. Any other request is answered with an error, and leaves the punch in flight as it is.
+TEST_F(LiveReachSignalingTest, APunchIsOfferedOnlyForThePairsDeviceAndOnlyWhenItMayLearnOurAddress) {
+  std::optional<bool> first;
+  std::optional<bool> done;
+  const auto note = [](std::optional<bool>& out) { return [&out](Roe<void> r) { out = static_cast<bool>(r); }; };
+  const std::vector<std::string> ours{"/ip4/192.0.2.1/udp/4001"};
+  signals.RequestPunch("12D3KooWPeer", ours, note(first));
+  ASSERT_EQ(carrier.offers.size(), 1u);
+
+  signals.RequestPunch("12D3KooWSomeoneElse", ours, note(done));
+  EXPECT_EQ(done, std::optional<bool>(false));
+  EXPECT_EQ(carrier.offers.size(), 1u);
+
+  carrier.participant = "account:stranger";
+  done.reset();
+  signals.RequestPunch("12D3KooWPeer", ours, note(done));
+  EXPECT_EQ(done, std::optional<bool>(false));
+  EXPECT_EQ(carrier.offers.size(), 1u);
+  EXPECT_FALSE(first.has_value());
+
+  carrier.session.reset();
+  done.reset();
+  signals.RequestPunch("12D3KooWPeer", ours, note(done));
+  EXPECT_EQ(done, std::optional<bool>(false));
+  EXPECT_EQ(carrier.offers.size(), 1u);
 }
 
 // The peer's offer is answered with our candidates, only to a sender who may learn our address.

@@ -656,6 +656,7 @@ TEST_F(CallDualStackComposeTest, ReachSignalsTravelOverCallControl) {
     side->stack->Device()->ReachSignals().SetMeshPorts(std::move(ports));
   }
 
+  offer_.transport->remote_peer_id = "12D3KooWAnswer"; // the call's link proved the peer's device
   std::optional<bool> punched;
   offer_.stack->Device()->ReachSignals().RequestSignalingPunch("12D3KooWAnswer", offer_mesh.candidates,
                                                                [&](Roe<void> r) { punched = static_cast<bool>(r); });
@@ -670,6 +671,49 @@ TEST_F(CallDualStackComposeTest, ReachSignalsTravelOverCallControl) {
   offer_.stack->Device()->ReachSignals().AnnounceCircuitR1("12D3KooWR1");
   PumpWire();
   EXPECT_EQ(answer_mesh.preferred, std::vector<std::string>{"12D3KooWR1"});
+  FinishAnswerLeaveExpectBothIdle(call_id);
+}
+
+// A punch asked for toward a device that is not the call peer's sends the call's peer nothing; one toward a device the
+// peer announced is offered to it.
+TEST_F(CallDualStackComposeTest, APunchForAnotherPeerIsNotOfferedToTheCallsPeer) {
+  CallChat thread;
+  thread.id = "thread-dual-punch-other";
+  thread.kind = CallChatKind::Direct;
+  offer_.chats->Put(thread);
+  const std::string call_id = RunOfferAnswerToInCall(thread.id);
+  ASSERT_FALSE(call_id.empty());
+
+  size_t offer_bursts = 0;
+  size_t answer_bursts = 0;
+  for (auto [side, bursts] : {std::pair{&offer_, &offer_bursts}, std::pair{&answer_, &answer_bursts}}) {
+    CallReachSignals::MeshPorts ports;
+    ports.local_punch_addrs = []() { return std::vector<std::string>{"/ip4/2.2.2.2/udp/2"}; };
+    ports.punch_burst = [count = bursts](const std::vector<std::string>&, int, std::function<void(Roe<void>)> done) {
+      ++*count;
+      done(Roe<void>{});
+    };
+    side->stack->Device()->ReachSignals().SetMeshPorts(std::move(ports));
+  }
+
+  std::optional<bool> punched;
+  offer_.transport->remote_peer_id = "12D3KooWAnswer";
+  offer_.stack->Device()->ReachSignals().RequestSignalingPunch("12D3KooWSomeoneElse", {"/ip4/1.1.1.1/udp/1"},
+                                                               [&](Roe<void> r) { punched = static_cast<bool>(r); });
+  PumpWire();
+  EXPECT_EQ(answer_bursts, 0u) << "the call's peer was offered someone else's punch";
+  EXPECT_EQ(offer_bursts, 0u);
+  ASSERT_TRUE(punched);
+  EXPECT_FALSE(*punched) << "nobody carried it to that device";
+
+  offer_.stack->Device()->NoteMeshPeerIdForRelay(answer_.local_identity, "12D3KooWAnnounced");
+  punched.reset();
+  offer_.stack->Device()->ReachSignals().RequestSignalingPunch("12D3KooWAnnounced", {"/ip4/1.1.1.1/udp/1"},
+                                                               [&](Roe<void> r) { punched = static_cast<bool>(r); });
+  PumpWire();
+  EXPECT_EQ(answer_bursts, 1u);
+  ASSERT_TRUE(punched);
+  EXPECT_TRUE(*punched);
   FinishAnswerLeaveExpectBothIdle(call_id);
 }
 

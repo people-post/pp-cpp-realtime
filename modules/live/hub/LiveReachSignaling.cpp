@@ -37,6 +37,20 @@ void LiveReachSignaling::FlushRelayHint() {
 
 void LiveReachSignaling::RequestPunch(const std::string& target_peer_id, const std::vector<std::string>& my_addrs,
                                       std::function<void(Roe<void>)> done) {
+  if (!done) {
+    return;
+  }
+  const std::optional<std::string> participant = carrier_.PairParticipantAt(target_peer_id);
+  if (!participant) {
+    done(Error("signaling punch: the target is not the session's peer"));
+    return;
+  }
+  if (device_.may_learn_our_address && !device_.may_learn_our_address(*participant)) {
+    log().info << "signaling punch not offered (peer outside the direct-connections audience) target="
+               << logging::LogId(target_peer_id);
+    done(Error("signaling punch: not offered (address not disclosed to this peer)"));
+    return;
+  }
   mesh_->punch.Request(target_peer_id, my_addrs, std::move(done));
 }
 

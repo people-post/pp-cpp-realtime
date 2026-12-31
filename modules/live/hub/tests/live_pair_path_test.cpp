@@ -422,6 +422,25 @@ TEST_F(LivePairPathTest, AReachBesideTheConnectSettlesInLivesWords) {
   EXPECT_EQ((*reached)->kind, LiveLinkKind::Direct);
 }
 
+// Each attempt of a connect asks the policy: once the pair may not go direct, the next attempt reaches over a relay only.
+TEST_F(LivePairPathTest, ALaterAttemptAsksThePolicyAnew) {
+  std::atomic<bool> relay_only{false};
+  policy_.path_policy = [&](const LiveSessionId&) {
+    return relay_only.load() ? RelayOnlyPolicy(LivePathPolicy{}) : LivePathPolicy{};
+  };
+  transport_->fail_first_n = 1;
+  transport_->fail_code = LiveTransportErr::StaleLink;
+  transport_->after_fail = [&](int /*attempt*/) { relay_only = true; };
+  dial_->dialable = true;
+  OnMediaSessionsOwner([&] { Connect(Request()); });
+  ASSERT_TRUE(PumpUntil([&] { return finished_ == 1; }, std::chrono::seconds(20)));
+  EXPECT_TRUE(result_ && *result_);
+  EXPECT_EQ(transport_->connect_calls, 2);
+  EXPECT_EQ(circuit_->relayed_calls.load(), 1);
+  EXPECT_EQ(circuit_->reach_calls.load(), 0);
+  EXPECT_EQ(dial_->ensure_calls.load(), 0);
+}
+
 // A cancelled reach ends at once, Aborted, as a connect's reach does.
 TEST_F(LivePairPathTest, ACancelledReachEndsAborted) {
   {
@@ -554,13 +573,26 @@ TEST_F(LivePairPathTest, AProbeSaysWhetherThePeersDeviceAnswers) {
   std::atomic<int> no{0};
   const auto count = [&](const bool reached) { ++(reached ? yes : no); };
   LivePeerProbe probe(Reach(*circuit_));
-  probe.Probe(kPeer, count);
+  probe.Probe(kPeer, false, count);
   ASSERT_TRUE(PumpUntil([&] { return yes == 1; }, std::chrono::seconds(5)));
   EXPECT_EQ(no, 0);
 
   LivePeerProbe no_mesh(LivePairReachDeps{});
-  no_mesh.Probe(kPeer, count);
+  no_mesh.Probe(kPeer, false, count);
   EXPECT_EQ(no, 1) << "no mesh to probe through: at once";
+}
+
+// A peer that may not learn our address is probed over a relay only: a direct link that is up is no answer, no address is
+// dialed and no punch is asked for.
+TEST_F(LivePairPathTest, ARelayOnlyProbeAsksOverARelay) {
+  dial_->dialable = true;
+  std::atomic<int> yes{0};
+  LivePeerProbe probe(Reach(*circuit_));
+  probe.Probe(kPeer, true, [&](const bool reached) { yes += reached ? 1 : 0; });
+  ASSERT_TRUE(PumpUntil([&] { return yes == 1; }, std::chrono::seconds(20)));
+  EXPECT_EQ(circuit_->relayed_calls.load(), 1);
+  EXPECT_EQ(circuit_->reach_calls.load(), 0);
+  EXPECT_EQ(dial_->ensure_calls.load(), 0);
 }
 
 // --- The receive side, on the transport's I/O (DESIGN § Threads rules 1–2) ------------------------------------------

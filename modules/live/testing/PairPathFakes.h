@@ -4,11 +4,13 @@
 #include "live/testing/InboundHelloFake.h"
 #include "mesh/reach/MeshReachPorts.h"
 
+#include <atomic>
 #include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 #include "live/types/Names.h"
 
@@ -20,10 +22,23 @@ namespace pp::live::live_testing {
 class FakePairDial final : public mesh::IDialRegistry {
 public:
   Roe<void> RegisterEndpoint(const std::string& /*peer*/, const std::string& /*ma*/) override { return {}; }
-  bool IsDialable(const std::string& /*peer*/) const override { return false; }
+  bool IsDialable(const std::string& /*peer*/) const override { return dialable; }
+  /** A dial of ours: counted, and it does not get through. */
+  void EnsureAssociation(const std::string& peer_key, mesh::DialCb on_done) override {
+    ++ensure_calls;
+    IDialRegistry::EnsureAssociation(peer_key, std::move(on_done));
+  }
   bool IsConnected(const std::string& peer_key) const override {
     std::lock_guard lock(mu);
     return connected.count(peer_key) > 0;
+  }
+  bool IsConnectedRelayed(const std::string& peer_key) const override {
+    std::lock_guard lock(mu);
+    return relayed.count(peer_key) > 0;
+  }
+  bool IsConnectedDirect(const std::string& peer_key) const override {
+    std::lock_guard lock(mu);
+    return connected.count(peer_key) > 0 && relayed.count(peer_key) == 0;
   }
   std::optional<std::string> PreferredMultiaddr(const std::string& /*peer*/) const override { return std::nullopt; }
   void ClearDialBackoff(const std::string& /*peer*/) override {}
@@ -32,13 +47,19 @@ public:
     std::lock_guard lock(mu);
     ++drop_calls;
     connected.erase(peer_key);
+    relayed.erase(peer_key);
   }
   void ClearPeerCircuitHop(const std::string& /*peer*/) override {}
 
   mutable std::mutex mu;
   std::unordered_set<std::string> connected;
+  /** Of `connected`, those over a relay. */
+  std::unordered_set<std::string> relayed;
   int drop_calls = 0;
   int abort_calls = 0;
+  /** An address is known for every peer. */
+  bool dialable = false;
+  std::atomic<int> ensure_calls{0};
 };
 
 /** Punch/circuit that re-establishes the link, so a fresh-link redial can succeed. */
@@ -49,12 +70,27 @@ public:
   mesh::CircuitReachRoe TryEnsurePeerReachable(const std::string& /*peer*/) override { return {}; }
   void TryEnsurePeerReachableAsync(const std::string& peer_key, mesh::CircuitReachDone on_done,
                                    bool /*allow_circuit*/) override {
+    ++reach_calls;
     {
       std::lock_guard lock(dial_.mu);
       dial_.connected.insert(peer_key);
     }
     on_done({});
   }
+  void TryEnsureRelayedAsync(const std::string& peer_key, mesh::CircuitReachDone on_done,
+                             mesh::CircuitStandbyPriority /*priority*/) override {
+    ++relayed_calls;
+    {
+      std::lock_guard lock(dial_.mu);
+      dial_.connected.insert(peer_key);
+      dial_.relayed.insert(peer_key);
+    }
+    on_done({});
+  }
+
+  /** Reaches that may punch, and those over a relay only. */
+  std::atomic<int> reach_calls{0};
+  std::atomic<int> relayed_calls{0};
 
 private:
   FakePairDial& dial_;

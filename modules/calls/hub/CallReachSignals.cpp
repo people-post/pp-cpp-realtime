@@ -36,6 +36,17 @@ std::optional<LiveSessionId> CallReachSignals::ActiveSession() const {
   return std::nullopt;
 }
 
+std::optional<std::string> CallReachSignals::PairParticipantAt(const std::string& peer_id) const {
+  const auto active = ActivePairParticipant();
+  if (!active || peer_id.empty()) {
+    return std::nullopt;
+  }
+  const auto& [call_id, participant] = *active;
+  const bool theirs = peer_id == participant ||
+                      (call_.is_participants_device && call_.is_participants_device(call_id, participant, peer_id));
+  return theirs ? std::optional<std::string>(participant) : std::nullopt;
+}
+
 bool CallReachSignals::SendRelayHint(const LiveRelayHint& hint) {
   auto target = ActivePairParticipant();
   if (!target) {

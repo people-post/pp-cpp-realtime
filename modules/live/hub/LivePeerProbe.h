@@ -21,8 +21,11 @@ class LivePeerProbe {
 public:
   explicit LivePeerProbe(const LivePairReachDeps& deps);
 
-  /** Is the device `peer_key` names reachable now? */
-  void Probe(const std::string& peer_key, std::function<void(bool reached)> done);
+  /**
+   * Is the device `peer_key` names reachable now? `relay_only`: it may not learn our address, so it is asked over a
+   * relay, or a relayed link that is up, never by a dial or a punch.
+   */
+  void Probe(const std::string& peer_key, bool relay_only, std::function<void(bool reached)> done);
 
 private:
   mesh::PeerReachCoordinator reach_;

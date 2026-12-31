@@ -597,7 +597,9 @@ void CallDirectPath::CancelDirectUpgrade() {
 
 void CallDirectPath::OnDirectUpgradeFire() {
   const std::string call_id = pair_.UpgradeArmed() ? call_id_ : std::string{};
-  if (call_id.empty() || !PairPath().Is(LiveSessionPath::State::Live) || MediaPathKind() != "circuit") {
+  // The policy is asked again here: it may have changed since the upgrade was armed.
+  if (call_id.empty() || !PairPath().Is(LiveSessionPath::State::Live) || MediaPathKind() != "circuit" ||
+      !PathPolicyFor(call_id).upgrade_to_direct) {
     CancelDirectUpgrade();
     return;
   }

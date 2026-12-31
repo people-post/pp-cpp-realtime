@@ -145,6 +145,8 @@ public:
    * PreferLocal dogfood: Moto contact had only relay: so inbound hashed PeerId ≠ SFU stream).
    */
   void NoteMeshPeerIdForRelay(const std::string& relay_identity, const std::string& peer_id);
+  /** Does a device of `identity` answer now (the group path asks)? Over a relay only when they may not learn our address. */
+  void ReachPeer(const std::string& identity, std::function<void(bool)> done);
   bool PeerHasMediaRelayCap(const std::string& peer_id) const;
   std::vector<std::string> ListMediaRelayCapablePeerIds() const;
 
@@ -211,6 +213,10 @@ public:
   bool IsSfuAttached() const;
 
 private:
+  /** Whether `peer_id` names a device of `participant`, the one `call_id`'s pair is with. */
+  bool IsParticipantsDevice(const std::string& call_id, const std::string& participant,
+                            const std::string& peer_id) const;
+
   // Effects the owned parts ask for (topology / workflow host ports, CallMediaHost): one body each
   Roe<void> TopologyLeaveCall(const std::string& call_id);
   Roe<void> TopologyFanOutToJoined(const std::string& call_id, CallControlType type, const std::string& detail_json,
@@ -331,7 +337,6 @@ private:
   CallDirectPathDeps direct_deps_;
   /** The probes the group path asks for (S5e 6d), on the same reach deps as the 1:1 paths; rebuilt when they change. */
   std::unique_ptr<LivePeerProbe> peer_probe_;
-  void ReachPeer(const std::string& identity, std::function<void(bool)> done);
 };
 
 } // namespace pp::calls
