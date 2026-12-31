@@ -607,9 +607,9 @@ Roe<void> CallSessionManager::ApplyInboundControl(const InboundCallControl& rece
     case CallControlType::CallCapsUpdate:
       return reach_signals_.HandleInboundCapsUpdate(detail_json, sender_identity);
     case CallControlType::CallPunchOffer:
-      return reach_signals_.HandleInboundPunchOffer(detail_json, sender_identity);
+      return reach_signals_.HandleInboundPunchOffer(received);
     case CallControlType::CallPunchAnswer:
-      return reach_signals_.HandleInboundPunchAnswer(detail_json);
+      return reach_signals_.HandleInboundPunchAnswer(received);
     case CallControlType::CallEnded:
       return HandleInboundEnded(detail_json, sender_identity, *local);
     case CallControlType::CallAnsweredElsewhere:

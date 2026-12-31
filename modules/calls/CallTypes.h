@@ -542,7 +542,7 @@ struct CallPunchDetail {
   std::string epoch_id;
   int window_ms = 2000;
   std::vector<std::string> addrs;
-  /** Mesh PeerId of the sender (offer: initiator; answer: target). */
+  /** Mesh PeerId of the sender (offer: initiator; answer: target), as it states it; a reader goes by from_device. */
   std::string peer_id;
 };
 
