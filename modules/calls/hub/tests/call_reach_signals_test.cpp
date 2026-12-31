@@ -107,6 +107,17 @@ TEST_F(CallReachSignalsTest, AnAnswersCandidatesAreItsSendersDevicesAlone) {
   EXPECT_EQ(done, std::optional<bool>(true)) << "the answer is taken: the punch ends with its burst";
 }
 
+// With no offer gone out there is nothing to answer, whoever the answer says it is from.
+TEST_F(CallReachSignalsTest, AnAnswerIsRefusedWhileNoOfferHasGoneOut) {
+  for (const std::string from : {"account:peer", ""}) {
+    EXPECT_FALSE(signals_.HandleInboundPunchAnswer(
+        From(CallControlType::CallPunchAnswer, PunchStatingAnother("an-epoch"), from)))
+        << "from='" << from << "'";
+  }
+  EXPECT_TRUE(registered_.empty());
+  EXPECT_TRUE(bursts_.empty());
+}
+
 // The epoch alone does not make an answer ours: it comes from the participant the offer went to.
 TEST_F(CallReachSignalsTest, OnlyTheOneTheOfferWentToAnswersIt) {
   std::optional<bool> done;

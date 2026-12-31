@@ -214,6 +214,9 @@ Roe<void> CallReachSignals::HandleInboundPunchAnswer(const InboundCallControl& r
   if (!decoded) {
     return decoded.error();
   }
+  if (offered_to_.empty()) {
+    return Error("signaling punch: an answer refused, no offer of ours has gone out");
+  }
   if (received.control.from != offered_to_) {
     log().info << "CallPunchAnswer ignored; our offer did not go to its sender call_id="
                << pp::logging::LogId(decoded->call_id) << " from=" << pp::logging::LogId(received.control.from);
