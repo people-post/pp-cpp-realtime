@@ -576,9 +576,28 @@ TEST(LiveHopRankingTest, AGuestDialsNoLoopbackAddressAnotherNames) {
   rig.deps.local_advertise_multiaddrs = {"/ip4/10.1.0.3/udp/4001/adp/2/p2p/" + kPeers[1]};
   rig.deps.peer_lan_confirmed = [](const std::string&) { return true; };
   using Ma = std::optional<std::string>;
-  for (const std::string host : {"/ip4/127.0.0.1", "/ip4/127.0.1.1", "/ip4/0127.0.0.1", "/ip4/0.0.0.0", "/ip6/::1",
-                                 "/ip6/::", "/ip6/[::1]", "/ip6/0:0:0:0:0:0:0:1", "/ip6/::ffff:127.0.0.1",
-                                 "/ip6/::ffff:0.0.0.0", "/dns4/localhost", "/dns/LocalHost", "/dns/a.localhost"}) {
+  for (const std::string host : {"/ip4/127.0.0.1",
+                                 "/ip4/127.0.1.1",
+                                 "/ip4/0127.0.0.1",
+                                 "/ip4/0.0.0.0",
+                                 "/ip6/::1",
+                                 "/ip6/::",
+                                 "/ip6/[::1]",
+                                 "/ip6/0:0:0:0:0:0:0:1",
+                                 "/ip6/::ffff:127.0.0.1",
+                                 "/ip6/::ffff:0.0.0.0",
+                                 "/dns4/localhost",
+                                 "/dns/LocalHost",
+                                 "/dns/a.localhost",
+                                 "/dns4/127.0.0.1",
+                                 "/dns/127.1",
+                                 "/dns4/2130706433",
+                                 "/dns4/0x7f.0.0.1",
+                                 "/dns6/0177.0.0.1",
+                                 "/dns/0",
+                                 "/dns4/192.168.1.5",
+                                 "/dns4/0xc0a80105",
+                                 "/dns/10.1"}) {
     rig.deps.own_relays = nullptr;
     EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], host + at), std::nullopt) << host;
     rig.deps.effective_seeds = nullptr;
@@ -594,8 +613,9 @@ TEST(LiveHopRankingTest, AGuestDialsNoLoopbackAddressAnotherNames) {
     rig.deps.own_relays = [&] { return std::vector<std::string>{set}; };
     EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], host + at), Ma(set)) << "where the person set it";
   }
-  for (const std::string host : {"/ip4/203.0.113.9", "/ip6/2001:db8::1", "/ip6/fd00::1", "/ip6/::ffff:203.0.113.9",
-                                 "/dns4/relay.example.org", "/dns/localhost.example.org"}) {
+  for (const std::string host :
+       {"/ip4/203.0.113.9", "/ip6/2001:db8::1", "/ip6/::ffff:203.0.113.9", "/dns4/relay.example.org",
+        "/dns/localhost.example.org", "/dns4/7.example.org", "/dns/relay"}) {
     EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], host + at), Ma(host + at)) << "another computer's";
   }
   const std::string here = "/ip4/127.0.0.1" + at;
@@ -603,6 +623,29 @@ TEST(LiveHopRankingTest, AGuestDialsNoLoopbackAddressAnotherNames) {
   EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], here), Ma(here)) << "set on this very computer";
   EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[1], "/ip4/127.0.0.1/udp/4001/adp/2/p2p/" + kPeers[1]), std::nullopt)
       << "another relay";
+}
+
+// A private IPv4 address written as an IPv6 one is taken from nobody, on a LAN confirmed or not.
+TEST(LiveHopRankingTest, AGuestDialsNoPrivateAddressWrittenAsIPv6) {
+  Rig rig({});
+  const std::string at = "/udp/4001/adp/2/p2p/" + kPeers[0];
+  const std::string set = "/ip4/10.1.0.10" + at;
+  rig.deps.local_advertise_multiaddrs = {"/ip4/10.1.0.3/udp/4001/adp/2/p2p/" + kPeers[1]};
+  bool on_lan = false;
+  rig.deps.peer_lan_confirmed = [&](const std::string&) { return on_lan; };
+  using Ma = std::optional<std::string>;
+  for (const std::string host :
+       {"/ip6/::ffff:192.168.1.5", "/ip6/::ffff:10.1.0.10", "/ip6/::FFFF:ac10:1", "/ip6/[::ffff:10.1.0.10]"}) {
+    for (const bool lan : {false, true}) {
+      on_lan = lan;
+      rig.deps.own_relays = nullptr;
+      EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], host + at), std::nullopt) << host << " lan=" << lan;
+      rig.deps.own_relays = [&] { return std::vector<std::string>{host + at}; };
+      EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], host + at), std::nullopt) << "its subnet is not known: " << host;
+      rig.deps.own_relays = [&] { return std::vector<std::string>{set}; };
+      EXPECT_EQ(rig.ranking.GuestHopMa(kPeers[0], host + at), Ma(set)) << "where the person set it";
+    }
+  }
 }
 
 /** The contacts by account; the rest of the book is empty. */
@@ -773,7 +816,8 @@ TEST(OwnNodesTest, ANodeOnThisComputerIsNamedAtItsNetworksAddress) {
   own.nodes = {OwnNodesRig::Node("own1", {"127.0.0.1"})};
   own.on_lan = {"own1"};
   EXPECT_TRUE(own.Order(LiveHopScope::Wide, false).empty()) << "nobody else can dial it";
-  for (const std::string host : {"/ip6/::1", "/ip4/127.0.1.1", "/dns4/localhost"}) {
+  for (const std::string host :
+       {"/ip6/::1", "/ip4/127.0.1.1", "/dns4/localhost", "/dns4/10.1.0.10", "/ip6/::ffff:10.1.0.10"}) {
     own.nodes[0].multiaddrs = {host + "/udp/4001/adp/2/p2p/own1"};
     EXPECT_TRUE(own.Order(LiveHopScope::Wide, false).empty()) << host;
   }
