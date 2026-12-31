@@ -101,6 +101,8 @@ logging::ShareWord ReachErrWord(const mesh::PeerReachCoordinator::Err code) {
       return "not_connected";
     case E::VersionMismatch:
       return "version_mismatch";
+    case E::OutsideAudience:
+      return "outside_audience";
     case E::Generic:
       break;
   }

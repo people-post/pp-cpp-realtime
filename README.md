@@ -67,6 +67,9 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v1.12.0**: on pp-cpp-mesh v16.29.0, pp-cpp-amp v9.30.0 and pp-cpp-core v9.3.0. The mesh's own reaches toward a
+  person's device follow the host's "Direct connections" audience, asked by PeerId. A reach refused for it is named
+  `outside_audience` in the call's diagnostic line. No API change, nothing new on the wire.
 - **v1.11.0**: each step of a call's reach asks the "Direct connections" audience where the step is taken: every attempt,
   a signalled punch, a group's member probe and an upgrade. New `CallStack::OnAddressDisclosureChanged()`: the app calls
   it after it published a new audience, and the active call's policy is judged again; a link that is up stays.
