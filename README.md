@@ -67,11 +67,6 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
-- **v2.0.0**: a call takes its peer for the device its messages came from. The host says which:
-  `InboundCallControl::from_device`, the PeerId of the device whose key signed the message (`calls/CallControl.h`); a
-  host that does not say it does not build. A PeerId or an address of another device in a message is not used, and a
-  punch answer counts only from the participant the offer went to. PeerIds learned from calls stay in memory. On
-  pp-cpp-core v9.5.0. Nothing new on the wire.
 - **v1.12.1**: a call reaches its peer by its PeerId. Without one it waits, to the connect's give-up time, for the peer
   to arrive or for its PeerId; later moves skip their turn, which counts as no attempt. In a group call, a probe round in
   which a device's PeerId is not known concludes nothing. No API change, nothing new on the wire.
