@@ -18,6 +18,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include "live/types/Names.h"
 
@@ -55,6 +56,11 @@ struct LiveHopRelayDeps {
   bool prefer_contacts = true;
   /** Privacy: only org seeds and Friendly contacts' nodes carry call media. */
   bool trusted_relays_only = false;
+  /**
+   * The devices trusted as a Friendly contact's, by PeerId, as the address-disclosure policy has them now (it may hold
+   * account ids too; they name no relay). Null = none.
+   */
+  std::function<std::unordered_set<std::string>()> friendly_devices;
   /** Cached mesh_node listings (n-dir). */
   std::function<std::vector<mesh::MeshDirectoryNode>()> list_directory_nodes;
   /** This profile's verdicts on mesh nodes (the media hop ranking demotes what it distrusts). */

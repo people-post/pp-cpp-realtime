@@ -309,6 +309,9 @@ LiveHopRelayDeps LiveMeshNetwork::HopRelay(const LiveDevice& device) const {
   deps.own_nodes = [users = users_, list = deps_.list_own_nodes]() {
     return users->Open() && list ? list() : std::vector<LiveOwnNode>{};
   };
+  deps.friendly_devices = [users = users_, gate = deps_.address_disclosure]() {
+    return users->Open() && gate ? gate->Snapshot()->friendly : std::unordered_set<std::string>{};
+  };
   deps.effective_seeds = deps_.effective_seeds;
   if (!deps.effective_seeds) {
     deps.effective_seeds = [host_of = deps_.host]() {

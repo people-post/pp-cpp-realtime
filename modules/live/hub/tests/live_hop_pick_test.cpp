@@ -29,6 +29,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include "live/types/Names.h"
 
@@ -651,7 +652,7 @@ TEST(LiveHopRankingTest, AGuestDialsNoPrivateAddressWrittenAsIPv6) {
 /** The contacts by account; the rest of the book is empty. */
 class Accounts final : public IContactBook {
 public:
-  Roe<std::vector<Contact>> List() const override { return std::vector<Contact>{}; }
+  Roe<std::vector<Contact>> List() const override { return rows; }
   Roe<std::optional<Contact>> FindByIdentity(const std::string& identity,
                                              std::optional<core::ContactIdKind> /*kind*/) const override {
     const auto it = trust.find(identity);
@@ -665,6 +666,7 @@ public:
   Roe<Contact> Upsert(const Contact& /*contact*/) override { return Error("read only"); }
 
   std::map<std::string, TrustLevel> trust;
+  std::vector<Contact> rows;
 };
 
 /** V071: a device at 10.1.0.3 whose person has nodes; two seeds beside them. */
@@ -771,6 +773,51 @@ TEST(OwnNodesTest, UnderTrustedRelaysOnlyANodeCountsByItsProvedOwner) {
   EXPECT_EQ(own.Order(LiveHopScope::Wide, false), (std::vector<std::string>{"own1", "own2"}));
   own.rig.deps.trusted_relays_only = false;
   EXPECT_EQ(own.Order(LiveHopScope::Wide, false).size(), 4u) << "any of them otherwise, four at most";
+}
+
+// Whose nodes are trusted as a Friendly contact's: the published list says it, and a contact's own row does not.
+TEST(FriendlyDevicesTest, UnderTrustedRelaysOnlyTheListSaysWhoseNodesCarryACall) {
+  OwnNodesRig own;
+  own.rig.deps.effective_seeds = nullptr;
+  own.rig.deps.trusted_relays_only = true;
+  own.rig.deps.list_media_relay_peers = [] { return kPeers; };
+  Contact row;
+  row.trust = TrustLevel::Friendly;
+  row.ids.push_back({core::ContactIdKind::PeerId, kPeers[0], true});
+  own.accounts.rows = {row};
+  EXPECT_TRUE(own.Order(LiveHopScope::Wide, false).empty()) << "no list: nobody's";
+
+  std::unordered_set<std::string> friends = {kPeers[1], "account:friend"};
+  own.rig.deps.friendly_devices = [&friends] { return friends; };
+  EXPECT_EQ(own.Order(LiveHopScope::Wide, false), std::vector<std::string>{kPeers[1]}) << "the list, not the row";
+  friends.clear();
+  EXPECT_TRUE(own.Order(LiveHopScope::Wide, false).empty()) << "read again at each ranking";
+  own.rig.deps.trusted_relays_only = false;
+  EXPECT_EQ(own.Order(LiveHopScope::Wide, false).size(), kPeers.size());
+}
+
+TEST(FriendlyDevicesTest, AFriendsNodeIsNoOperatorsRepeat) {
+  OwnNodesRig own;
+  own.rig.deps.effective_seeds = nullptr;
+  own.rig.deps.list_media_relay_peers = [] { return kPeers; };
+  own.rig.deps.list_directory_nodes = [] {
+    std::vector<mesh::MeshDirectoryNode> nodes;
+    for (size_t i = 0; i < kPeers.size(); ++i) {
+      mesh::MeshDirectoryNode node;
+      node.peer_id = kPeers[i];
+      node.media_relay = true;
+      node.multiaddrs = {SeedAddr(kPeers[i])};
+      node.account_id = i < 2 ? "account:operator" : "account:other";
+      nodes.push_back(std::move(node));
+    }
+    return nodes;
+  };
+  const std::vector<std::string> repeat_last = own.Order(LiveHopScope::Wide, false);
+  ASSERT_EQ(repeat_last.size(), 3u);
+  const std::string repeat = repeat_last.back(); // the operator's second node goes after the others
+  ASSERT_NE(repeat, kPeers[2]);
+  own.rig.deps.friendly_devices = [&repeat] { return std::unordered_set<std::string>{repeat}; };
+  EXPECT_NE(own.Order(LiveHopScope::Wide, false).back(), repeat);
 }
 
 TEST(OwnNodesTest, PrivateAddressesAloneServeTheNetworkTheyAreOn) {

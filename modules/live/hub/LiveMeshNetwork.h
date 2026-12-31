@@ -95,7 +95,11 @@ public:
      * Required: the binding never takes the slot itself, so it cannot replace the owner's.
      */
     std::function<void(RelayChosenFn hook)> set_on_relay_chosen;
-    /** Who may learn our address (privacy). Null: anyone. */
+    /**
+     * Who may learn our address (privacy). Null: anyone. Its `friendly` set also says whose nodes are trusted relays, by
+     * PeerId: what carries a session's media when only trusted relays may, read from its snapshot at each ranking. Null:
+     * no contact's node is one.
+     */
     const mesh::AddressDisclosureGate* address_disclosure = nullptr;
     /** The app's mesh config as last published. */
     std::function<std::shared_ptr<const MeshConfig>()> mesh_config;

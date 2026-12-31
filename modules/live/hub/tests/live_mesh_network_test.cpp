@@ -34,6 +34,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 #include "live/types/Names.h"
@@ -327,6 +328,14 @@ TEST_F(LiveMeshNetworkTest, ARelayIsWhoSaidSoOrWhoTheDirectoryLists) {
   };
   deps.list_dht_nodes = [row] { return std::vector<mesh::MeshDirectoryNode>{row("found", true)}; };
   std::vector<std::string> set = {"/ip4/10.1.0.10/udp/4001/adp/2/p2p/set"};
+  mesh::AddressDisclosureGate gate;
+  const auto publish = [&gate](std::unordered_set<std::string> friendly) {
+    mesh::AddressDisclosurePolicy policy;
+    policy.audience = mesh::DirectAudience::Nobody; // who may learn our address says nothing of whom we trust
+    policy.friendly = std::move(friendly);
+    gate.Publish(std::move(policy));
+  };
+  deps.address_disclosure = &gate;
   deps.mesh_config = [&set] {
     MeshConfig config;
     config.trusted_relays_only = true;
@@ -341,6 +350,10 @@ TEST_F(LiveMeshNetworkTest, ARelayIsWhoSaidSoOrWhoTheDirectoryLists) {
   EXPECT_EQ(hops.own_relays(), set) << "the settings' alone, no directory's row";
   set.push_back("/ip4/10.1.0.11/udp/4001/adp/2/p2p/later");
   EXPECT_EQ(hops.own_relays(), set) << "as the settings say now";
+  EXPECT_TRUE(hops.friendly_devices().empty()) << "nothing published yet";
+  const std::unordered_set<std::string> friends = {"friend1", "friend2"};
+  publish(friends);
+  EXPECT_EQ(hops.friendly_devices(), friends) << "as published now";
   EXPECT_TRUE(hops.peer_has_media_relay("listed"));
   EXPECT_TRUE(hops.peer_has_media_relay("found"));
   EXPECT_FALSE(hops.peer_has_media_relay("no"));
@@ -350,6 +363,7 @@ TEST_F(LiveMeshNetworkTest, ARelayIsWhoSaidSoOrWhoTheDirectoryLists) {
   EXPECT_EQ(hops.list_media_relay_peers().size(), 3u);
   (*network)->Close();
   EXPECT_TRUE(hops.own_relays().empty()) << "closed: the settings are not asked";
+  EXPECT_TRUE(hops.friendly_devices().empty()) << "nor the policy";
 }
 
 /** A running mesh of one device, on a network in memory. */
