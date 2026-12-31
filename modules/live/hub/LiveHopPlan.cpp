@@ -1,8 +1,10 @@
 #include "live/hub/LiveHopPlan.h"
 
+#include "amp/link/AdpMultiaddr.h"
 #include "mesh/types/MeshHopDial.h"
 
 #include <algorithm>
+#include <cctype>
 #include <iterator>
 #include "live/types/Names.h"
 
@@ -170,6 +172,48 @@ bool PreferLocalAllowedForScope(LiveHopScope scope, bool prefer_local_as_hop, co
 
 bool IsPrivateHopMa(const std::string& hop_multiaddr) {
   return !hop_multiaddr.empty() && mesh::MultiaddrHasPrivateIpv4Host(hop_multiaddr);
+}
+
+/** An IPv4 address carried in IPv6 (::ffff:a.b.c.d): in the last four bytes. */
+static bool CarriesIp4(const adp::IpEndpoint& endpoint) {
+  const auto& addr = endpoint.addr;
+  return endpoint.family == adp::IpEndpoint::Family::V6 &&
+         std::all_of(addr.begin(), addr.begin() + 10, [](const uint8_t b) { return b == 0; }) && addr[10] == 0xff &&
+         addr[11] == 0xff;
+}
+
+bool IsOwnComputerHopMa(const std::string& hop_multiaddr) {
+  const auto parsed = amp::ParseAdpMultiaddr(hop_multiaddr); // as the dial reads it, however it is written
+  if (!parsed) {
+    return false;
+  }
+  if (parsed->IsHostname()) {
+    std::string name = parsed->hostname;
+    std::transform(name.begin(), name.end(), name.begin(),
+                   [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    // A last label that begins with a digit is no name's: a resolver reads it as a number, one of ours too.
+    const char last = name[name.rfind('.') + 1]; // without a dot: its first (npos + 1 is 0)
+    return name == "localhost" || name.ends_with(".localhost") || (last >= '0' && last <= '9');
+  }
+  const auto& addr = parsed->endpoint.addr;
+  const auto in_ip4 = [&](const size_t at) { return addr[at] == 127 || addr[at] == 0; };
+  if (parsed->endpoint.family == adp::IpEndpoint::Family::V4) {
+    return in_ip4(0);
+  }
+  if (CarriesIp4(parsed->endpoint)) {
+    return in_ip4(12);
+  }
+  return std::all_of(addr.begin(), addr.end() - 1, [](const uint8_t b) { return b == 0; }) && addr.back() <= 1;
+}
+
+bool IsPrivateIp4InIp6HopMa(const std::string& hop_multiaddr) {
+  const auto parsed = amp::ParseAdpMultiaddr(hop_multiaddr);
+  if (!parsed || !CarriesIp4(parsed->endpoint)) {
+    return false;
+  }
+  const auto& addr = parsed->endpoint.addr;
+  return mesh::MultiaddrHasPrivateIpv4Host("/ip4/" + std::to_string(addr[12]) + "." + std::to_string(addr[13]) + "." +
+                                           std::to_string(addr[14]) + "." + std::to_string(addr[15]) + "/");
 }
 
 bool GuestMayDialPrivateHopMa(const std::string& hop_multiaddr, const std::vector<std::string>& local_mas) {

@@ -13,7 +13,8 @@ struct LiveOwnNode {
   std::string peer_id;
   /**
    * Where the records say it is, best first, each with /p2p/ and its PeerId; may be empty (reached by circuit). A
-   * loopback one is passed over; with none but those the node is no candidate.
+   * loopback one is never named to others: this device alone dials it, as a guest. With none but those the node is no
+   * candidate.
    */
   std::vector<std::string> multiaddrs;
   /** The person's own; false: they are registered at it. */

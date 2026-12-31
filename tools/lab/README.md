@@ -155,6 +155,8 @@ counters and fails on hearing is a finding.
 | C55 | C53's LAN; the node runs on the caller's computer, on another port: the caller's records name that computer's LAN address, then the loopback one, at which its device is parked; the two others know it at the LAN one | All three on the node |
 | C56 | C47, but no device has a link to the node (`--own-nodes-cold`) | As C47: the caller asks it at the address of its own record, in its own subnet |
 | C57 | C56, the third answering after 6 s | As C48 |
+| C58 | C45, but the node stops hearing the third device while it rings | The third dials the node three times of 5 s at most, and is told within 18 s that it cannot be in the call; the two others are on the node all that while, hearing each other |
+| C59 | C58, but the node never heard the third device, which has no link to it | As C58 |
 
 Versions (`VERSIONS` in `lab.py`): C1 with either device older, C7 with the joiner older or the two others older, C9
 with the rejoiner or the one who stayed older, C10 with an answerer or the owner older, C16 with the device that missed
