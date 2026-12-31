@@ -67,9 +67,6 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
-- **v1.10.1**: a guest of a group call takes no loopback address, and no private one written as IPv6, for the group's
-  relay from anyone else: it dials the address its own device has for that relay, or does not dial (V035). No API change,
-  nothing new on the wire.
 - **v1.10.0**: a person's own nodes, owned or registered at, can carry their group calls (V071). The app gives them in
   `LiveMeshNetwork::Deps::list_own_nodes` (`LiveOwnNode`), optional and answered from memory. The owner of a group call
   asks its relays for a quote while it rings, takes no seat then, and tries one that failed after the rest. New text key
