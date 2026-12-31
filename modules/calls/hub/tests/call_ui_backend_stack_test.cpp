@@ -1,7 +1,9 @@
 #include "live/testing/LiveTestMesh.h"
+#include "calls/hub/tests/calls_on_owner.h"
 #include "calls/testing/InMemoryCallStores.h"
 #include "calls/hub/CallStack.h"
 #include "calls/hub/CallUiBackend.h"
+#include "live/testing/PairPathFakes.h"
 #include "live/hub/LiveHopRelayDeps.h"
 
 #include "live/types/ILiveTransport.h"
@@ -85,6 +87,7 @@ public:
   void ClearInboundHandler() override { inbound.Clear(); }
   bool IsActive() const override { return active; }
   LivePairConnectParams ActiveParams() const override { return active_params; }
+  void SetAutoMigrateToDirect(const bool allow) override { auto_migrate_to_direct = allow; }
   LivePairSessionPhase Phase() const override {
     return active ? LivePairSessionPhase::MediaReady : LivePairSessionPhase::Idle;
   }
@@ -121,6 +124,8 @@ public:
   bool active = false;
   int connect_async_calls = 0;
   int detach_calls = 0;
+  /** What the call last said of moving onto a direct link by itself. */
+  std::optional<bool> auto_migrate_to_direct;
   LivePairConnectParams last_params;
   LivePairConnectParams active_params;
   test::InboundHelloFake inbound;
@@ -723,6 +728,71 @@ TEST_F(CallUiBackendStackTest, PeerOutsideTheAudienceGetsARelayOnlyCall) {
   mesh_.disclosure.Publish(contacts_only);
   policy = stack_->PathPolicyFor(call_id);
   EXPECT_FALSE(policy.relay_only) << "a contact may learn our address";
+}
+
+// A link that is up answers for its peer, in the audience or not. With none, a peer outside the audience is asked over a
+// relay only.
+TEST_F(CallUiBackendStackTest, APeerOutsideTheAudienceIsProbedOverARelayOnly) {
+  live::live_testing::FakePairDial dial;
+  live::live_testing::FakePairCircuitReach circuit(dial);
+  dial.connected.insert("account:peer");
+  mesh_.connectivity.BindTestPath(&dial, &circuit, lane_);
+  stack_->BindTestTransport(transport_.get());
+  const auto answers = [this]() {
+    auto answer = std::make_shared<std::atomic<int>>(-1);
+    OnCallsOwner([&] {
+      stack_->Device()->ReachPeer("account:peer", [answer](const bool reached) { *answer = reached ? 1 : 0; });
+    });
+    DrainUntil([&] { return answer->load() >= 0; }, 30'000);
+    return answer->load();
+  };
+  mesh::AddressDisclosurePolicy contacts_only;
+  contacts_only.audience = mesh::DirectAudience::Contacts;
+  contacts_only.contacts.insert("account:peer");
+  mesh_.disclosure.Publish(contacts_only);
+  EXPECT_EQ(answers(), 1);
+  EXPECT_EQ(circuit.relayed_calls.load(), 0);
+  contacts_only.contacts.clear();
+  mesh_.disclosure.Publish(contacts_only);
+  EXPECT_EQ(answers(), 1);
+  EXPECT_EQ(circuit.relayed_calls.load(), 0);
+  {
+    std::lock_guard lock(dial.mu);
+    dial.connected.clear();
+  }
+  EXPECT_EQ(answers(), 1);
+  EXPECT_EQ(circuit.relayed_calls.load(), 1);
+  EXPECT_EQ(circuit.reach_calls.load(), 0);
+  EXPECT_EQ(dial.ensure_calls.load(), 0);
+  BindTestPath(); // the fixture's again, before these go
+}
+
+// The setting changed during a call: the call's policy is judged again, and its link may no longer move onto a direct
+// one; it may again once the peer is back in the audience.
+TEST_F(CallUiBackendStackTest, AnAudienceChangedDuringACallReachesTheCall) {
+  const std::string call_id = "call:audience-changes";
+  ASSERT_TRUE(IngestInvite(call_id));
+  ASSERT_TRUE(stack_->MediaKeys()->PutEpochKey(call_id, 1, TestMediaKey()));
+  ui_->Apply(CallLifecycleEvent::InviteSeen, call_id);
+  ui_->Apply(CallLifecycleEvent::AcceptClicked, call_id);
+  DrainUntil([&] { return transport_->auto_migrate_to_direct.has_value(); });
+  ASSERT_EQ(transport_->auto_migrate_to_direct, std::optional<bool>(true));
+
+  mesh::AddressDisclosurePolicy contacts_only;
+  contacts_only.audience = mesh::DirectAudience::Contacts;
+  mesh_.disclosure.Publish(contacts_only);
+  stack_->OnAddressDisclosureChanged();
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(transport_->auto_migrate_to_direct, std::optional<bool>(false));
+
+  contacts_only.contacts.insert("account:peer");
+  mesh_.disclosure.Publish(contacts_only);
+  stack_->OnAddressDisclosureChanged();
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(transport_->auto_migrate_to_direct, std::optional<bool>(true));
+
+  ui_->Apply(CallLifecycleEvent::LeaveClicked, call_id);
+  EXPECT_TRUE(AppRuntime::DrainWorkersThenUI(std::chrono::milliseconds(2000)));
 }
 
 // V070 5: the caller's direct-or-relay answer is judged, before any answer, on whom it called (the account) — the same

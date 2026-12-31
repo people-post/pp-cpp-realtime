@@ -28,6 +28,8 @@ const char* CallStackEventName(const CallStackEvent& event) {
           return "ObservedAddressChanged";
         } else if constexpr (std::is_same_v<E, calls_event::MobilityOverrideChanged>) {
           return "MobilityOverrideChanged";
+        } else if constexpr (std::is_same_v<E, calls_event::AddressDisclosureChanged>) {
+          return "AddressDisclosureChanged";
         } else if constexpr (std::is_same_v<E, calls_event::MobilityWake>) {
           return "MobilityWake";
         } else if constexpr (std::is_same_v<E, calls_event::CallControlReceived>) {

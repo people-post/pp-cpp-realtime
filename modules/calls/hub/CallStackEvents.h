@@ -34,6 +34,8 @@ struct LocalNetworkChanged {
 struct ObservedAddressChanged {};
 /** Config `mesh.mobility` / `--mobility=` may have changed. */
 struct MobilityOverrideChanged {};
+/** Who may learn this device's address changed ("Direct connections"). */
+struct AddressDisclosureChanged {};
 /** The deadline LivePathMobility reported came. */
 struct MobilityWake {};
 
@@ -82,10 +84,10 @@ struct ForSessions {
 
 using CallStackEvent =
     std::variant<calls_event::LocalNetworkChanged, calls_event::ObservedAddressChanged,
-                 calls_event::MobilityOverrideChanged, calls_event::MobilityWake, calls_event::CallControlReceived,
-                 calls_event::RelayChosen, calls_event::SignalingPunchRequested, calls_event::MeshPeerIdLearned,
-                 calls_event::GroupMembersGone, calls_event::AccountDevicesRemoved, calls_event::SessionsCommand,
-                 calls_event::ForSessions>;
+                 calls_event::MobilityOverrideChanged, calls_event::AddressDisclosureChanged, calls_event::MobilityWake,
+                 calls_event::CallControlReceived, calls_event::RelayChosen, calls_event::SignalingPunchRequested,
+                 calls_event::MeshPeerIdLearned, calls_event::GroupMembersGone, calls_event::AccountDevicesRemoved,
+                 calls_event::SessionsCommand, calls_event::ForSessions>;
 
 /** For logs: the event's name. */
 const char* CallStackEventName(const CallStackEvent& event);

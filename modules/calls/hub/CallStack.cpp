@@ -59,6 +59,10 @@ void CallStack::OnObservedAddressChanged() {
   loop_.Enqueue(calls_event::ObservedAddressChanged{});
 }
 
+void CallStack::OnAddressDisclosureChanged() {
+  loop_.Enqueue(calls_event::AddressDisclosureChanged{});
+}
+
 void CallStack::OnGroupMembersGone(const std::string& group_id, std::optional<std::string> identity) {
   loop_.Enqueue(calls_event::GroupMembersGone{group_id, std::move(identity)});
 }
@@ -87,6 +91,8 @@ void CallStack::Dispatch(CallStackEvent& event) {
           AfterMobilityEvent(mobility_.OnObservedAddressChanged(now));
         } else if constexpr (std::is_same_v<E, calls_event::MobilityOverrideChanged>) {
           ApplyMobilityOverrideOnOwner();
+        } else if constexpr (std::is_same_v<E, calls_event::AddressDisclosureChanged>) {
+          ReplanActiveCallOnOwner();
         } else if constexpr (std::is_same_v<E, calls_event::MobilityWake>) {
           mobility_wake_.Fired();
           AfterMobilityEvent(mobility_.OnWake(now));
@@ -146,6 +152,15 @@ void CallStack::AfterMobilityEvent(const bool local_class_changed) {
   // Our class flipped mid-call: tell the peer (caps_update) and re-plan the live call.
   if (auto active = reads_->ActiveLocalCall(); active && active->has_value()) {
     call_device_->ReachSignals().AnnounceCapsUpdate();
+    NotifyPathPolicyChangedOnOwner((*active)->call_id);
+  }
+}
+
+void CallStack::ReplanActiveCallOnOwner() {
+  if (!call_sessions_) {
+    return;
+  }
+  if (auto active = reads_->ActiveLocalCall(); active && active->has_value()) {
     NotifyPathPolicyChangedOnOwner((*active)->call_id);
   }
 }

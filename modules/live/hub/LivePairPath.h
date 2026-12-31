@@ -300,7 +300,10 @@ private:
   struct ConnectRequest {
     LivePairConnectParams params;
     LivePairCallbacks callbacks;
-    /** Link for the first attempt; later attempts drop exclude_direct and set fresh_link as needed. */
+    /**
+     * Link for the first attempt; later ones set fresh_link as needed, and drop an exclude_direct the pair's policy
+     * does not ask for (a relay-only pair keeps it).
+     */
     mesh::PeerReachRequest reach;
   };
   /**

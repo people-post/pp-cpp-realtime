@@ -125,6 +125,11 @@ public:
   void FinishMeshStop();
   /** k6 (any thread): our observed public address moved without a local change (NAT rebind). */
   void OnObservedAddressChanged();
+  /**
+   * The "Direct connections" audience changed (any thread; after the gate has the new one): the active call's path
+   * policy is judged again. Outside the audience it stops trying for a direct path; a link that is up stays.
+   */
+  void OnAddressDisclosureChanged();
   /** V058 3 (any thread): `identity` is no longer in the group (`nullopt`: the group ended); its call drops them. */
   void OnGroupMembersGone(const std::string& group_id, std::optional<std::string> identity);
   /** (any thread): a device of `identity` was unlinked; each of its live calls moves its key on. */
@@ -313,6 +318,8 @@ private:
   /** After a mobility event: re-arm its wake; a flipped class re-plans the active call. */
   void AfterMobilityEvent(bool local_class_changed);
   void NotifyPathPolicyChangedOnOwner(const std::string& call_id);
+  /** The active call's path policy is judged again (calls owner). */
+  void ReplanActiveCallOnOwner();
   SharedPorts<CallUiState> ui_state_;
   std::function<void(CallUiState&)> ui_state_tap_;
   RuntimeOwnerExecutor::HookId publish_hook_ = 0;

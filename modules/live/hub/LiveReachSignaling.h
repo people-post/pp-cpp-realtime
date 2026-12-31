@@ -24,6 +24,8 @@ public:
   virtual ~ILiveReachCarrier() = default;
   /** The session the signals are for now (none: nobody to send to). */
   virtual std::optional<LiveSessionId> ActiveSession() const = 0;
+  /** The active session's pair participant, when `peer_id` names a device of theirs; none for any other device. */
+  virtual std::optional<std::string> PairParticipantAt(const std::string& peer_id) const = 0;
   /** Send a punch offer (`offer`) or answer to the active session's pair participant. */
   virtual Roe<void> SendPunch(bool offer, const LivePunchSignal& signal) = 0;
   /** Send our relay hint; false: nobody to send it to yet (live keeps it for the next flush). */
@@ -48,8 +50,8 @@ public:
   struct DevicePorts {
     std::function<std::vector<std::string>()> local_listen_addrs;
     std::function<std::string()> local_peer_id;
-    /** Privacy: answer a signalled punch only from senders this allows (unset: all). */
-    std::function<bool(const std::string& sender)> may_learn_our_address;
+    /** Privacy: offer a signalled punch to, and answer one from, only the participants this allows (unset: all). */
+    std::function<bool(const std::string& participant)> may_learn_our_address;
     std::function<void(const std::string& key, const std::vector<std::string>& addrs)> register_listen;
   };
 
@@ -67,7 +69,11 @@ public:
   void AnnounceRelay(const std::string& relay);
   /** H011: send a kept relay hint now that there may be someone to send it to. */
   void FlushRelayHint();
-  /** H012: exchange punch candidates with the active session's pair participant; `done` once the burst ends. */
+  /**
+   * H012: exchange punch candidates with the active session's pair participant; `done` once the burst ends. The
+   * candidates are our addresses: they go out only when `target_peer_id` is that participant's device and the
+   * participant may learn them; else `done` gets an error and nothing is sent.
+   */
   void RequestPunch(const std::string& target_peer_id, const std::vector<std::string>& my_addrs,
                     std::function<void(Roe<void>)> done);
 

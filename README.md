@@ -67,6 +67,10 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v1.11.0**: each step of a call's reach asks the "Direct connections" audience where the step is taken: every attempt,
+  a signalled punch, a group's member probe and an upgrade. New `CallStack::OnAddressDisclosureChanged()`: the app calls
+  it after it published a new audience, and the active call's policy is judged again; a link that is up stays.
+  `ILiveReachCarrier` gains `PairParticipantAt`. Nothing new on the wire.
 - **v1.10.1**: a guest of a group call takes no loopback address, and no private one written as IPv6, for the group's
   relay from anyone else: it dials the address its own device has for that relay, or does not dial (V035). No API change,
   nothing new on the wire.

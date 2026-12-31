@@ -31,11 +31,14 @@ public:
      * participant; calls: the one other participant of the call's live session).
      */
     std::function<std::optional<std::string>(const std::string& call_id)> pair_participant;
+    /** Whether `peer_id` names a device of `participant`, the one `call_id`'s pair is with. */
+    std::function<bool(const std::string& call_id, const std::string& participant, const std::string& peer_id)>
+        is_participants_device;
     std::function<std::string()> local_identity;
     std::function<std::optional<CallPeerCaps>()> local_caps;
     std::function<std::vector<std::string>()> local_listen_addrs;
     std::function<std::string()> local_peer_id;
-    /** Privacy: answer a signalling punch only from peers this allows (unset = all). */
+    /** Privacy: offer a signalling punch to, and answer one from, only the peers this allows (unset = all). */
     std::function<bool(const std::string& peer)> may_learn_our_address;
     std::function<void(const std::string& key, const std::vector<std::string>& addrs)> register_listen;
     /** A participant's caps changed mid-call. */
@@ -52,7 +55,7 @@ public:
   /** H011: tell the active call's pair participant our R1 (kept until there is one). */
   void AnnounceCircuitR1(const std::string& r1) { signals_.AnnounceRelay(r1); }
   void FlushCircuitR1() { signals_.FlushRelayHint(); }
-  /** H012: exchange punch candidates with the active call's pair participant. */
+  /** H012: exchange punch candidates with the active call's pair participant, when the target is their device. */
   void RequestSignalingPunch(const std::string& target_peer_id, const std::vector<std::string>& my_addrs,
                              std::function<void(Roe<void>)> done) {
     signals_.RequestPunch(target_peer_id, my_addrs, std::move(done));
@@ -67,6 +70,7 @@ public:
 
   // --- ILiveReachCarrier: live's signals on calls' wire ------------------------------------------------------------
   std::optional<LiveSessionId> ActiveSession() const override;
+  std::optional<std::string> PairParticipantAt(const std::string& peer_id) const override;
   Roe<void> SendPunch(bool offer, const LivePunchSignal& signal) override;
   bool SendRelayHint(const LiveRelayHint& hint) override;
 

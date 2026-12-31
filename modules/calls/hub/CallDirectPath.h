@@ -88,6 +88,8 @@ public:
   ~CallDirectPath();
 
   std::string PairPeer() const { return media_peer_identity_; }
+  /** The device at the other end of the pair's link, as the link proved it; empty while there is none. */
+  std::string RemotePeerId() const { return direct_.ActiveRemotePeerId(); }
   bool MeshConnectMissingMic() const;
   /** The last bootstrap seed park for this connect timed out: no seed reachable (VPN / firewall). */
   bool MeshConnectSeedUnreachable() const;
