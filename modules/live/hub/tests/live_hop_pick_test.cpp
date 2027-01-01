@@ -14,6 +14,7 @@
 #include "live/testing/FakeParticipantsOwner.h"
 #include "live/testing/FakeRelayClient.h"
 #include "live/testing/FakeSessionEngine.h"
+#include "live/testing/LiveTestMesh.h"
 
 #include "core/people/IContactBook.h"
 
@@ -61,6 +62,9 @@ public:
     if (no_address.count(peer) > 0) {
       return std::nullopt;
     }
+    if (const auto it = address.find(peer); it != address.end()) {
+      return it->second;
+    }
     return "/ip4/198.51.100.7/udp/4001/quic-v1/p2p/" + peer;
   }
   void ClearDialBackoff(const std::string& /*peer*/) override {}
@@ -69,6 +73,7 @@ public:
 
   std::set<std::string> dialable;
   std::set<std::string> no_address;
+  std::map<std::string, std::string> address; // by peer; another one's is made up
   std::vector<std::string> registered;
 };
 
@@ -676,8 +681,8 @@ TEST(LiveHopRankingTest, TheRelayOnOurSubnetNowGoesFirst) {
   for (const auto& [peer, host] : {std::pair{kPeers[0], "10.1.0.10"}, std::pair{kPeers[1], "10.2.0.10"}}) {
     Contact contact;
     contact.ids = {core::ContactId{.kind = core::ContactIdKind::PeerId, .value = peer, .primary = true}};
-    contact.multiaddrs = {"/ip4/" + std::string(host) + "/udp/4001/adp/2/p2p/" + peer};
     accounts.rows.push_back(contact);
+    rig.dial.address[peer] = "/ip4/" + std::string(host) + "/udp/4001/adp/2/p2p/" + peer;
     rig.dial.dialable.insert(peer);
   }
   LiveHopRanking ranking{accounts};
@@ -693,6 +698,71 @@ TEST(LiveHopRankingTest, TheRelayOnOurSubnetNowGoesFirst) {
   EXPECT_EQ(first(), kPeers[0]);
   listen = "/ip4/10.2.0.3/udp/4001/adp/2/p2p/12D3KooWSelf";
   EXPECT_EQ(first(), kPeers[1]);
+}
+
+/** One contact whose row names a relay at an address of its own; every relay carries media. */
+class LiveHopContactAddressTest : public ::testing::Test {
+protected:
+  static std::string At(const char* host) { return "/ip4/" + std::string(host) + "/udp/4001/adp/2/p2p/" + kPeers[0]; }
+  static mesh::MeshDirectoryNode Listed(const char* host) {
+    mesh::MeshDirectoryNode node;
+    node.peer_id = kPeers[0];
+    node.multiaddrs = {At(host)};
+    node.media_relay = true;
+    return node;
+  }
+  void SetUp() override {
+    Contact contact;
+    contact.ids = {core::ContactId{.kind = core::ContactIdKind::Account, .value = "account:carol", .primary = true}};
+    contact.remote.endpoints = {core::DirectoryDevice{.peer_id = kPeers[0], .multiaddrs = {At("198.51.100.9")}}};
+    contact.multiaddrs = {At("198.51.100.9")};
+    accounts_.rows.push_back(contact);
+    rig_.deps.prefer_contacts = true;
+    rig_.deps.peer_has_media_relay = [](const std::string&) { return true; };
+    rig_.dial.no_address = {kPeers[0]};
+    ranking_.SetMediaRelayDeps(&rig_.deps);
+  }
+  /** The one ranked hop's address. */
+  std::string RankedAt() const {
+    const auto ranked = ranking_.Ranked();
+    EXPECT_EQ(ranked.size(), 1U);
+    if (ranked.size() != 1) {
+      return "(none)";
+    }
+    EXPECT_EQ(ranked.front().peer_id, kPeers[0]);
+    EXPECT_EQ(ranked.front().affinity, mesh::MeshHopAffinity::Contact) << "the row gives the place";
+    return ranked.front().multiaddr;
+  }
+
+  Rig rig_{{}};
+  Accounts accounts_;
+  LiveHopRanking ranking_{accounts_};
+};
+
+TEST_F(LiveHopContactAddressTest, TheDialRegistrySaysWhereTheRelayIs) {
+  rig_.dial.no_address.clear();
+  rig_.dial.address[kPeers[0]] = At("203.0.113.8");
+  rig_.deps.list_directory_nodes = [] { return std::vector<mesh::MeshDirectoryNode>{Listed("203.0.113.5")}; };
+  EXPECT_EQ(RankedAt(), At("203.0.113.8"));
+}
+
+TEST_F(LiveHopContactAddressTest, WithoutOneTheListingThatNamesTheRelayDoes) {
+  rig_.deps.effective_seeds = [] { return live_testing::LiveTestMesh::SeedsOf({At("203.0.113.7")}); };
+  EXPECT_EQ(RankedAt(), At("203.0.113.7")) << "a seed";
+  rig_.deps.list_dht_nodes = [] { return std::vector<mesh::MeshDirectoryNode>{Listed("203.0.113.6")}; };
+  EXPECT_EQ(RankedAt(), At("203.0.113.6")) << "the DHT";
+  rig_.deps.list_directory_nodes = [] { return std::vector<mesh::MeshDirectoryNode>{Listed("203.0.113.5")}; };
+  EXPECT_EQ(RankedAt(), At("203.0.113.5")) << "the directory";
+}
+
+TEST_F(LiveHopContactAddressTest, NamedByNobodyElseItHasNone) {
+  EXPECT_EQ(RankedAt(), "");
+}
+
+TEST_F(LiveHopContactAddressTest, ASeedLeftOutSaysNothing) {
+  rig_.deps.effective_seeds = [] { return live_testing::LiveTestMesh::SeedsOf({At("203.0.113.7")}); };
+  rig_.deps.seed_dial_ok = [] { return false; };
+  EXPECT_EQ(RankedAt(), "");
 }
 
 /** V071: a device at 10.1.0.3 whose person has nodes; two seeds beside them. */
