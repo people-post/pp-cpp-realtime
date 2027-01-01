@@ -67,6 +67,10 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v2.2.0**: the joins of a call are ordered by a count: who lets someone in stamps their join above every stamp seen in
+  the call. A ring, a missed group call and a call the audience setting drops are of when the invite came by this
+  device's clock, less how long the relay says it held it; `BlockedCallInvite::created_at_ms` is always set. New:
+  `CallSessionLogic::InviteMadeAtMs` and `kLatestStatedMs` (`calls/CallTypes.h`). Nothing new on the wire.
 - **v2.1.1**: an address is registered for a relay when it is a whole one that names that relay; a contact's row only
   ranks it. No API change, nothing new on the wire.
 - **v2.1.0**: on pp-cpp-mesh v16.33.1, pp-cpp-amp v10.0.2, pp-cpp-core v9.6.0 and pp-cpp-common v1.18.0. Where this
