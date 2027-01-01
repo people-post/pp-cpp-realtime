@@ -206,6 +206,12 @@ public:
     return {};
   }
 
+  Roe<mesh::DialBooking> BookBehind(const std::string& peer_id, const std::string& multiaddr,
+                                    std::chrono::milliseconds /*most*/) override {
+    booked.push_back(peer_id + " " + multiaddr);
+    return mesh::DialBooking();
+  }
+
   bool IsDialable(const std::string& peer_key) const override {
     return endpoints.find(peer_key) != endpoints.end() || force_dialable.count(peer_key) > 0;
   }
@@ -224,6 +230,7 @@ public:
 
   std::unordered_map<std::string, std::string> endpoints;
   std::unordered_map<std::string, bool> force_dialable;
+  std::vector<std::string> booked; // behind, on another participant's word
 };
 
 /** The rows' writer as the topology sees it (the session workflow in the product): writes the store. */
@@ -1919,6 +1926,34 @@ TEST_F(CallHopPathTest, GroupAttachAsksForAPublishingAndSubscribingSeat) {
   EXPECT_EQ(relay_->last_quote.video_parallel, 1);
 }
 
+// The address an attach names is its sender's word, unless this device has it for the relay itself (the seed's, here):
+// it is booked behind, at each attach, and what this device has stays as it is.
+TEST_F(CallHopPathTest, AnAddressNamedByAnotherParticipantIsBookedBehindOurOwn) {
+  const std::string call_id = "call:named";
+  SeedJoinedCall(call_id, {"account:A", "account:B", "account:C"}, 1000);
+  host_->local_identity = "account:B";
+  const std::string relay = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
+  const std::string ours = "/ip4/1.2.3.4/udp/443/adp/2/p2p/" + relay;
+  const std::string named = "/ip4/5.6.7.8/udp/443/adp/2/p2p/" + relay;
+  CallSfuAttachDetail attach;
+  attach.call_id = call_id;
+  attach.hop_peer_id = relay;
+  attach.hop_multiaddr = named;
+  relay_->attach_ok = false;
+  for (size_t attaches = 1; attaches <= 2; ++attaches) {
+    topo_->BeginSfuAttachWait(call_id);
+    EXPECT_FALSE(AttachToHop(call_id, attach));
+    EXPECT_EQ(dial_->booked, std::vector<std::string>(attaches, relay + " " + named));
+  }
+  EXPECT_TRUE(dial_->endpoints.empty());
+
+  attach.hop_multiaddr = ours;
+  topo_->BeginSfuAttachWait(call_id);
+  EXPECT_FALSE(AttachToHop(call_id, attach));
+  EXPECT_EQ(dial_->booked.size(), 2u);
+  EXPECT_EQ(dial_->endpoints[relay], ours);
+}
+
 TEST_F(CallHopPathTest, GroupAttachWithVideoAsksForAudioAndLowVideoEachWay) {
   const std::string call_id = "call:seat-video";
   SeedJoinedCall(call_id, {"account:A", "account:B", "account:C", "account:D"}, 1000);
@@ -2675,17 +2710,31 @@ protected:
     EXPECT_EQ(relay_->quote_calls, quotes);
     EXPECT_EQ(relay_->attach_calls, attaches);
     EXPECT_EQ(dial_->endpoints.count(room_hop), 0u) << "the address is not even kept for a dial";
+    EXPECT_TRUE(dial_->booked.empty());
   }
 
-  void ExpectFollowedAt(const std::string& ma) {
+  void ExpectFollowed() {
     for (int i = 0; i < 200 && relay_->last_attach_hop != room_hop; ++i) {
       AppRuntime::RunUIAndOwnerTasks();
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     AppRuntime::RunUIAndOwnerTasks();
     EXPECT_EQ(relay_->last_attach_hop, room_hop);
-    EXPECT_EQ(dial_->endpoints[room_hop], ma);
     EXPECT_TRUE(Reports().empty());
+  }
+
+  /** At an address this device has itself: registered. */
+  void ExpectFollowedAt(const std::string& ma) {
+    ExpectFollowed();
+    EXPECT_EQ(dial_->endpoints[room_hop], ma);
+    EXPECT_TRUE(dial_->booked.empty());
+  }
+
+  /** At the address `from` named, this device having none: booked for the attach, not registered. */
+  void ExpectFollowedWhereNamed() {
+    ExpectFollowed();
+    EXPECT_EQ(dial_->endpoints.count(room_hop), 0u);
+    EXPECT_EQ(dial_->booked, std::vector<std::string>{room_hop + " " + named_ma});
   }
 
   std::vector<std::string> Reports() const {
@@ -2726,7 +2775,7 @@ TEST_P(MovedGuestTest, ARelayConfirmedOnItsLanIsFollowed) {
   confirmed = true;
   SeatGuest();
   Name("account:A", GetParam());
-  ExpectFollowedAt(named_ma);
+  ExpectFollowedWhereNamed();
 }
 
 TEST_P(MovedGuestTest, ARelaySetOnThisDeviceIsFollowedWhereItWasSet) {

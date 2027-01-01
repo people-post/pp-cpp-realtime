@@ -2198,7 +2198,7 @@ Roe<CallSession> CallSessionWorkflow::StoreRingingInvite(const CallInviteDetail&
   session.planned_hop = invite.planned_hop;
   (void)sessions_.UpsertSession(session);
   if (session.planned_hop) {
-    hops_.Planning().ProbeInvite(session.call_id); // V050 gt4: check the planned hop while ringing
+    hops_.Planning().ProbeInvite(session.call_id, inviter); // V050 gt4: check the planned hop while ringing
   }
   return session;
 }

@@ -1,5 +1,7 @@
 #include "live/hub/LiveHopPlanning.h"
 
+#include "live/transport/RelayAddress.h"
+
 #include "mesh/types/MeshHopDial.h"
 
 #include <algorithm>
@@ -116,7 +118,7 @@ void LiveHopPlanning::AskWhileRinging(const std::string& call_id, const std::vec
   questions_.Ask(call_id, asked);
 }
 
-void LiveHopPlanning::ProbeInvite(const std::string& call_id) {
+void LiveHopPlanning::ProbeInvite(const std::string& call_id, const std::string& inviter) {
   const std::optional<LivePlannedHop> plan = planned_hop_ ? planned_hop_(call_id) : std::nullopt;
   if (!plan || !deps_ || !deps_->relay) {
     return;
@@ -133,7 +135,8 @@ void LiveHopPlanning::ProbeInvite(const std::string& call_id) {
   probe_planned_hop_[call_id] = planned.peer_id;
   not_asked_.erase(call_id);
   if (const std::optional<std::string> dial_ma = ranking_.GuestHopMa(planned.peer_id, planned.multiaddr)) {
-    QuoteProbe(call_id, planned.peer_id, *dial_ma);
+    QuoteProbe(call_id, planned.peer_id, *dial_ma,
+               ranking_.HoldsAddress(planned.peer_id, *dial_ma) ? std::string() : inviter);
   } else {
     probes_[call_id][planned.peer_id] = std::nullopt;
     not_asked_[call_id] = planned;
@@ -152,17 +155,37 @@ void LiveHopPlanning::ProbeInvite(const std::string& call_id) {
   }
 }
 
-void LiveHopPlanning::QuoteProbe(const std::string& call_id, const std::string& hop_peer_id,
-                                 const std::string& hop_multiaddr) {
+std::shared_ptr<void> LiveHopPlanning::TakeStatedPlace(const std::string& inviter) {
+  std::erase_if(stated_, [](auto& of) {
+    std::erase_if(of.second, [](const std::weak_ptr<void>& place) { return place.expired(); });
+    return of.second.empty();
+  });
+  std::vector<std::weak_ptr<void>>& places = stated_[inviter];
+  if (places.size() >= kStatedAddressesPerInviter) {
+    return nullptr;
+  }
+  auto place = std::make_shared<char>();
+  places.push_back(place);
+  return place;
+}
+
+void LiveHopPlanning::QuoteProbe(const std::string& call_id, const std::string& hop_peer_id, std::string hop_multiaddr,
+                                 const std::string& stated_by) {
+  const bool stated = !stated_by.empty() && !hop_multiaddr.empty();
+  const bool booked = stated && IsIpAddress(hop_multiaddr);
+  const std::shared_ptr<void> place = booked ? TakeStatedPlace(stated_by) : nullptr;
+  if (booked && !place) {
+    hop_multiaddr.clear();
+  }
   probes_[call_id][hop_peer_id] = std::nullopt;
   // Edge: the quote answers on a worker / I/O — it only reports.
-  auto done = [outbox = outbox_, call_id, round = probe_round_[call_id],
-               hop_peer_id](mesh::MediaRelayRoe<mesh::MediaRelayQuote> quote) {
+  auto done = [outbox = outbox_, call_id, round = probe_round_[call_id], hop_peer_id,
+               place](mesh::MediaRelayRoe<mesh::MediaRelayQuote> quote) {
     const bool ok = quote && quote->ok;
     outbox.Emit(live_hop_planning_event::ProbeAnswered{
         call_id, round, hop_peer_id, ok, ok ? std::string() : (quote ? quote->error : quote.error().message)});
   };
-  QuoteHopForGroup(*deps_, call_id, {hop_peer_id, hop_multiaddr}, std::move(done));
+  QuoteHopForGroup(*deps_, call_id, {hop_peer_id, std::move(hop_multiaddr)}, std::move(done), stated);
 }
 
 LiveHopReport LiveHopPlanning::ReportForAccept(const std::string& call_id) const {

@@ -52,9 +52,12 @@ struct TimeOver {
 
 using LiveHopQuestionEvent = std::variant<live_hop_question_event::Answered, live_hop_question_event::TimeOver>;
 
-/** Quote `hop` for a group in `session`, over the reach steps of a real attach; `done` runs on a worker or the I/O. */
+/**
+ * Quote `hop` for a group in `session`, over the reach steps of a real attach; `done` runs on a worker or the I/O.
+ * `stated`: its address is another participant's word (`MediaRelayAttachRequest::hop_multiaddr_stated`).
+ */
 void QuoteHopForGroup(const LiveHopRelayDeps& deps, const LiveSessionId& session, const LivePlannedHop& hop,
-                      std::function<void(mesh::MediaRelayRoe<mesh::MediaRelayQuote>)> done);
+                      std::function<void(mesh::MediaRelayRoe<mesh::MediaRelayQuote>)> done, bool stated = false);
 
 /**
  * V071 § 4: what a group's owner asked the relays it may use, and what they said: a quote each, no seat taken. The

@@ -41,12 +41,12 @@ public:
   bool IsOwnNode(const std::string& peer_id) const;
   /** A hop we could move to now (or we host one). */
   bool HasCandidates() const;
-  /** The ranked hops this device can dial now, best first, by peer id. */
+  /** The ranked hops this device can dial now, best first, by peer id: linked, or at an address of its own for them. */
   std::vector<std::string> DialableHopIds() const;
   bool IsDialable(const mesh::MeshHopCandidate& hop) const;
   /** The durable relays (seed, directory, DHT) it ranks now. */
   std::set<std::string> DurableHopIds() const;
-  /** `hop_peer_id` can be dialled, or has an address to dial. */
+  /** `hop_peer_id` is linked, or this device has an address of its own for it. */
   bool CanReach(const std::string& hop_peer_id) const;
   /** `peer_id` is on this device's LAN (V035: seen there, not only by its address). */
   bool OnOurLan(const std::string& peer_id) const;
@@ -58,6 +58,16 @@ public:
    * none, and the relay is reached by its PeerId, as the mesh can.
    */
   std::optional<std::string> GuestHopMa(const std::string& hop_peer_id, const std::string& named_ma) const;
+  /**
+   * This device itself has `multiaddr` for `hop_peer_id`, in any spelling: the dial book, a listing, a seed, a relay the
+   * person set or a record of a node of theirs says so. Else it is the word of whoever stated it.
+   */
+  bool HoldsAddress(const std::string& hop_peer_id, const std::string& multiaddr) const;
+  /**
+   * The address the dial registry holds for `peer_id` as its own, never one booked behind on another's word; empty:
+   * none. Live's one read of it for an address of ours.
+   */
+  std::string HeldAddress(const std::string& peer_id) const;
   /** A dialable multiaddr for `hop_peer_id` (ranked candidates, then the dial registry); empty if none. */
   std::string HopMultiaddr(const std::string& hop_peer_id) const;
 
@@ -92,8 +102,6 @@ private:
   std::vector<mesh::MeshHopCandidate> OwnCandidates(const std::vector<std::string>& peers) const;
   /** What did not answer lately after the rest, what the mesh holds down after that; the order otherwise kept. */
   std::vector<mesh::MeshHopCandidate> MissedLast(std::vector<mesh::MeshHopCandidate> ranked) const;
-  /** The address the dial registry tries first for `peer_id` now; empty: it holds none. */
-  std::string HeldAddress(const std::string& peer_id) const;
   void FillDialInfo(std::vector<mesh::MeshHopCandidate>& ranked, bool published_ma_is_dialable) const;
 
   const IContactBook& contacts_;

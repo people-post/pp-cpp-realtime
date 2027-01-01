@@ -20,10 +20,11 @@ constexpr size_t kMaxTrackedSessions = 4;
 } // namespace
 
 void QuoteHopForGroup(const LiveHopRelayDeps& deps, const LiveSessionId& session, const LivePlannedHop& hop,
-                      std::function<void(mesh::MediaRelayRoe<mesh::MediaRelayQuote>)> done) {
+                      std::function<void(mesh::MediaRelayRoe<mesh::MediaRelayQuote>)> done, const bool stated) {
   MediaRelayAttachRequest request;
   request.hop_peer_id = hop.peer_id;
   request.hop_multiaddr = hop.multiaddr;
+  request.hop_multiaddr_stated = stated;
   request.session_id = session;
   request.quote.session_id = session;
   request.quote.participants = 3; // a group is what this hop would serve

@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <variant>
 #include <optional>
 #include <set>
@@ -94,8 +95,13 @@ public:
    * Invitee, ringing: quote the planned hop and up to two other ranked hops; the results feed
    * `ReportForAccept`. A private planned-hop MA off our LAN is not asked (the same rule a guest applies
    * to a seat notice). No-op without a planned hop.
+   *
+   * The plan is `inviter`'s word: an IP address this device does not itself have for the hop is booked behind what the dial
+   * book holds while the quote runs, at most `kStatedAddressesPerInviter` at once for one inviter; past that the hop is
+   * quoted without the address.
    */
-  void ProbeInvite(const std::string& call_id);
+  void ProbeInvite(const std::string& call_id, const std::string& inviter);
+  static constexpr size_t kStatedAddressesPerInviter = 8;
   /**
    * Planned-hop reachability + reached hops for our answer (unknown while pending). A planned hop that was not asked is
    * unreachable if it is off our LAN now too; else it is unknown: the link that confirms our LAN may come up after the
@@ -143,7 +149,11 @@ public:
   }
 
 private:
-  void QuoteProbe(const std::string& call_id, const std::string& hop_peer_id, const std::string& hop_multiaddr);
+  /** `stated_by`: who stated the address (empty: this device has it itself). */
+  void QuoteProbe(const std::string& call_id, const std::string& hop_peer_id, std::string hop_multiaddr,
+                  const std::string& stated_by = {});
+  /** A place among `inviter`'s stated addresses, held until the last copy goes; null when all are taken. */
+  std::shared_ptr<void> TakeStatedPlace(const std::string& inviter);
   void OnProbeAnswered(const live_hop_planning_event::ProbeAnswered& answer);
 
   PlannedHopOf planned_hop_;
@@ -164,6 +174,8 @@ private:
   std::unordered_set<std::string> resolved_;
   /** Per call: the invite's probe round (an answer from an earlier round is stale). */
   std::unordered_map<std::string, uint64_t> probe_round_;
+  /** Invitee: the quotes open at an address an inviter stated, per inviter (an ended one is gone). */
+  std::unordered_map<std::string, std::vector<std::weak_ptr<void>>> stated_;
   LiveHopQuestions questions_;
   OwnerOutbox<LiveHopPlanningEvent> outbox_;
 };

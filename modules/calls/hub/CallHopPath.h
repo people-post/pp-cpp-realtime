@@ -474,6 +474,7 @@ private:
   Roe<void> LoadKey(LiveSeatAttach& at) override;
   LiveRelaySeatRequest SeatAsk(const LiveSeatNotice& target) override;
   std::string RelayAddr(const std::string& relay) override;
+  bool HoldsRelayAddr(const std::string& relay, const std::string& addr) override;
   bool MayHostSeats() override;
   int64_t OwnRelayUpBps() override;
   uint32_t LocalStream() override;

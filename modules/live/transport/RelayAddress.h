@@ -1,5 +1,6 @@
 #pragma once
 
+#include "amp/link/AdpMultiaddr.h"
 #include "mesh/host/MeshPorts.h"
 
 #include <string>
@@ -13,6 +14,12 @@ namespace pp::live {
  */
 inline bool IsAddressOfRelay(const std::string& multiaddr, const std::string& peer_id) {
   return mesh::PeerIdFromAdpMultiaddr(multiaddr) == peer_id;
+}
+
+/** `multiaddr` is a whole address with an IP as its host, by what it parses to. */
+inline bool IsIpAddress(const std::string& multiaddr) {
+  const auto parsed = amp::ParseAdpMultiaddr(multiaddr);
+  return parsed && !parsed->IsHostname();
 }
 
 } // namespace pp::live

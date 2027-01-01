@@ -155,7 +155,7 @@ bool LiveHopPick::TakeOwnNode(Walking& walk) {
     const LiveHopAnswer answer = questions_.Of(session, peer_id, walk.gate);
     // One that answered well and whose link has gone since: a new way to it could take longer than the turn has.
     return answer == LiveHopAnswer::Failed ||
-           (answer == LiveHopAnswer::Good && (!deps_.dial || !deps_.dial->IsDialable(peer_id)));
+           (answer == LiveHopAnswer::Good && (!deps_.dial || !deps_.dial->IsDialableByOwnAddress(peer_id)));
   };
   const auto first = std::find_if_not(walk.left.begin(), end, passed_over);
   const bool taken = first != end;
@@ -195,12 +195,13 @@ void LiveHopPick::Try(const std::shared_ptr<Walking>& walk) {
   const mesh::MeshHopCandidate& hop = walk->trying.hop;
   const bool self_hop = !walk->local_peer_id.empty() && hop.peer_id == walk->local_peer_id;
   // Directory/org seeds publish MAs before Amp address-book learn — register then dial.
-  if (!self_hop && deps_.dial && IsAddressOfRelay(hop.multiaddr, hop.peer_id) && !deps_.dial->IsDialable(hop.peer_id)) {
+  if (!self_hop && deps_.dial && IsAddressOfRelay(hop.multiaddr, hop.peer_id) &&
+      !deps_.dial->IsDialableByOwnAddress(hop.peer_id)) {
     (void)deps_.dial->RegisterEndpoint(hop.peer_id, hop.multiaddr);
   }
   // An own node's bounded try has no time for a new way to it (TakeOwnNode saw its link).
   if (!self_hop && walk->within.count() == 0 && deps_.circuit_reach && deps_.dial &&
-      !deps_.dial->IsDialable(hop.peer_id)) {
+      !deps_.dial->IsDialableByOwnAddress(hop.peer_id)) {
     // Edge: the reach answers on another thread — it only reports; the pick goes on as the next event.
     const uint64_t id = steps_.Store([this, walk]() { Attach(walk); });
     deps_.circuit_reach->TryEnsureHopReachableAsync(
@@ -213,16 +214,14 @@ void LiveHopPick::Try(const std::shared_ptr<Walking>& walk) {
 void LiveHopPick::Attach(const std::shared_ptr<Walking>& walk) {
   const mesh::MeshHopCandidate& hop = walk->trying.hop;
   const bool self_hop = !walk->local_peer_id.empty() && hop.peer_id == walk->local_peer_id;
-  if (!self_hop && (!deps_.dial || !deps_.dial->IsDialable(hop.peer_id))) {
+  if (!self_hop && (!deps_.dial || !deps_.dial->IsDialableByOwnAddress(hop.peer_id))) {
     Failed(*walk, "hop not dialable");
     Try(walk);
     return;
   }
   std::string hop_ma = hop.multiaddr;
-  if (hop_ma.empty() && deps_.dial) {
-    if (auto ma = deps_.dial->PreferredMultiaddr(hop.peer_id)) {
-      hop_ma = *ma;
-    }
+  if (hop_ma.empty()) {
+    hop_ma = ranking_.HeldAddress(hop.peer_id);
   }
   log().info << "SoftMigrate try hop=" << pp::logging::LogId(hop.peer_id)
              << " affinity=" << static_cast<int>(hop.affinity) << " ma=" << (hop_ma.empty() ? "(circuit)" : hop_ma);

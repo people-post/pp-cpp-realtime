@@ -51,16 +51,37 @@ SimDial::~SimDial() {
 
 Roe<void> SimDial::RegisterEndpoint(const std::string& peer_key, const std::string& multiaddr) {
   registered_[peer_key] = multiaddr;
+  booked_.erase(peer_key);
   return {};
+}
+
+Roe<mesh::DialBooking> SimDial::BookBehind(const std::string& peer_id, const std::string& multiaddr,
+                                           std::chrono::milliseconds /*most*/) {
+  if (!registered_.emplace(peer_id, multiaddr).second) {
+    return mesh::DialBooking();
+  }
+  booked_.insert(peer_id);
+  return mesh::DialBooking([this, alive = std::weak_ptr<bool>(alive_), peer_id]() {
+    const auto held = alive.lock();
+    if (!held || booked_.erase(peer_id) == 0 || IsConnectedDirect(peer_id)) {
+      return; // gone, registered meanwhile, or kept as the peer's own: the link stands at it
+    }
+    registered_.erase(peer_id);
+  });
 }
 
 void SimDial::SetDialable(const std::string& peer_key) {
   const std::string peer = net_.EndpointOf(peer_key);
+  booked_.erase(peer_key);
   registered_[peer_key] = "/ip4/" + net_.AddressOf(peer) + "/udp/4001/adp/2/p2p/" + net_.PeerIdOf(peer);
 }
 
 bool SimDial::IsDialable(const std::string& peer_key) const {
   return registered_.count(peer_key) > 0 || IsConnected(peer_key);
+}
+
+bool SimDial::IsDialableByOwnAddress(const std::string& peer_key) const {
+  return (registered_.count(peer_key) > 0 && booked_.count(peer_key) == 0) || IsConnected(peer_key);
 }
 
 bool SimDial::IsConnected(const std::string& peer_key) const {
@@ -136,6 +157,10 @@ std::optional<std::string> SimDial::PreferredMultiaddr(const std::string& peer_k
     return std::nullopt;
   }
   return "/ip4/" + net_.AddressOf(peer) + "/udp/4001/adp/2/p2p/" + net_.PeerIdOf(peer);
+}
+
+std::optional<std::string> SimDial::HeldMultiaddr(const std::string& peer_key) const {
+  return booked_.count(peer_key) > 0 ? std::nullopt : PreferredMultiaddr(peer_key);
 }
 
 void SimDial::DropLink(const std::string& peer_key) {

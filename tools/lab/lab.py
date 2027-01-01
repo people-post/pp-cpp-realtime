@@ -1328,6 +1328,36 @@ def own_node_alone_on_the_internet(s):
     own_node_on_the_internet(s, seed=False)
 
 
+def own_node_at_a_hostname(s, without=("c",)):
+    """C61 — C51, the person's node set by a hostname, which every device can look up; the third device does not know the
+    node, and learns of it from the call. The three are in the call on the node."""
+    names = ["a", "b", "c"]
+    _, ips = behind_nats(s, names, "cone", relays=0)
+    s.net.host("own", "inet0", "11.0.0.50/24")
+    own = s.node("own", "own", "--serve")
+    with open("/etc/hosts", "a", encoding="utf-8") as hosts:  # the container's: every namespace reads it
+        hosts.write("11.0.0.50 node.lab\n")
+    named = s.addr(own, "11.0.0.50").replace("/ip4/11.0.0.50/", "/dns4/node.lab/")
+    a, b, c = devices(s, names, [], own=[named], without={name: [named] for name in without})
+    linked_to_their_node(s, [n for n in (a, b, c) if n.name not in without])
+    introduce([(a, ips["a"]), (b, ips["b"]), (c, ips["c"])])
+    for node in (a, b, c):
+        node.group("g1", [a, b, c])
+    placed = a.call(b, c, group_id="g1")
+    s.expect("the group call is placed", placed.get("ok"), placed)
+    until([b, c], lambda st: all(x.get("ringing") for x in st.values()), 20)
+    b.accept()
+    until([a, b], lambda st: all(in_call(x) for x in st.values()), 45)
+    c.accept()
+    began = time.monotonic()
+    three = until([a, b, c], lambda st: all(in_call(x) and x.get("media_path") == "hop" and len(publishers(x)) >= 2
+                                            for x in st.values()), 60)
+    s.results["on_the_relay_after_s"] = round(time.monotonic() - began, 1)
+    for name, state in three.items():
+        s.expect(f"{name}: in the call on the relay", in_call(state) and state.get("media_path") == "hop", state)
+    steady(s, [a, b, c], seconds=5, publishers=2)
+
+
 def group_moves_to_a_relay_in_the_room(s, without=()):
     """C43 — a group call of three on one LAN, on the relay outside; the caller stops hearing that relay, and the two
     others still do. The caller moves the call to a node on the devices' own LAN, and the two leave the seats they hold
@@ -1934,6 +1964,7 @@ SCENARIOS = {
     "C58": own_node_that_answers_no_guest,
     "C59": own_node_that_never_answers_a_guest,
     "C60": call_by_account_alone,
+    "C61": own_node_at_a_hostname,
 }
 
 # Run again between versions (CL004): which devices take the older build, each way round.
@@ -1955,6 +1986,7 @@ VERSIONS = {
     "C52": [{"b": "old"}],
     "C47": [{"b": "old", "c": "old"}],
     "C50": [{"b": "old", "c": "old"}],
+    "C61": [{"a": "old", "b": "old"}, {"c": "old"}],
 }
 
 
