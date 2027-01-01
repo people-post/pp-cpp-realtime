@@ -363,18 +363,22 @@ LiveHopRelayDeps LiveMeshNetwork::HopRelay(const LiveDevice& device) const {
     return connectivity->PeerLanConfirmed(peer_id);
   };
 
-  // Our own addresses, when this device hosts the hop.
-  deps.local_advertise_multiaddrs = LocalListenAddrs();
+  // Our own addresses, when this device hosts the hop: as they are at the pick, never a copy (the port changes when the
+  // socket is opened again, the addresses with the network).
   deps.resolve_local_advertise = [this]() { return LocalListenAddrs(); };
-  if (!deps.local_advertise_multiaddrs.empty()) {
-    deps.local_listen_multiaddr = deps.local_advertise_multiaddrs.front();
-  } else if (mesh::MeshHost* host = Host()) {
-    deps.local_listen_multiaddr = host->AmpListenMultiaddr();
-  }
-  if (IsWildcardListen(deps.local_listen_multiaddr)) {
-    deps.local_listen_multiaddr.clear();
-  }
+  deps.resolve_local_listen = [this]() { return LocalListenForRanking(); };
   return deps;
+}
+
+std::string LiveMeshNetwork::LocalListenForRanking() const {
+  std::vector<std::string> advertised = LocalListenAddrs();
+  std::string listen;
+  if (!advertised.empty()) {
+    listen = std::move(advertised.front());
+  } else if (const mesh::MeshConnectivity* connectivity = Connectivity()) {
+    listen = connectivity->LocalView()->amp_listen_multiaddr;
+  }
+  return IsWildcardListen(listen) ? std::string{} : listen;
 }
 
 LiveReachSignaling::NetworkPorts LiveMeshNetwork::ReachPorts() const {

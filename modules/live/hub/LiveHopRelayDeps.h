@@ -99,12 +99,17 @@ struct LiveHopRelayDeps {
   /** This device may host a session's hop now: it is one that hosts, and its relay takes work. */
   bool MayHostHop() const { return prefer_local_as_hop && (!serves_media_relay || serves_media_relay()); }
 
-  /** For same-/24 hop ranking only (wildcard bind cleared). */
+  /**
+   * Where this device listens, for same-/24 hop ranking (a wildcard bind is none). Read at each pick when
+   * `resolve_local_listen` is set: a socket opened again, or another network, changes it. The string stands without it.
+   */
+  std::function<std::string()> resolve_local_listen;
   std::string local_listen_multiaddr;
+  std::string LocalListen() const { return resolve_local_listen ? resolve_local_listen() : local_listen_multiaddr; }
   /**
    * Dialable listen multiaddrs for PreferLocalMediaHop seat fan-out
    * (LAN IPs + /p2p/<self>, same shape as call invite listen_multiaddrs).
-   * SoftMigrate prefers `resolve_local_advertise` when set (live listen state).
+   * `resolve_local_advertise`, when set, is read first, at each pick.
    */
   std::vector<std::string> local_advertise_multiaddrs;
   std::function<std::vector<std::string>()> resolve_local_advertise;
