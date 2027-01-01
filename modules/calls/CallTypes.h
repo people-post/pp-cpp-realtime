@@ -167,6 +167,7 @@ struct CallSession {
   /** Initiator policy: participants may publish video when true (V035). */
   bool video_allowed = false;
   CallSessionState state = CallSessionState::Ringing;
+  /** By this device's clock: when the call was started here, or its invite was made (CallSessionLogic::InviteMadeAtMs). */
   int64_t created_at = 0;
   std::optional<int64_t> ended_at;
   uint32_t media_epoch = 1;
@@ -224,7 +225,10 @@ struct CallRosterEntry {
   bool video_paused = false;
   /** V062: a guest in a group's call — who brought them (on the wire as `guest: true` + `brought_by`, only when set). */
   std::string brought_by;
-  /** When the entry joined (sender's clock); sticky SoftMigrate initiator (earliest wins). None until joined. */
+  /**
+   * The entry's join stamp: a count that whoever let them in raised above every one seen in the call (at least their
+   * clock's ms), so it orders the joins; the lowest is the sticky SoftMigrate initiator. None until joined.
+   */
   std::optional<int64_t> joined_at;
 };
 
@@ -331,7 +335,7 @@ struct BlockedCallInvite {
   bool from_group = false;
   /** Too old to ring had it been allowed (the stale-invite rule the workflow applies). */
   bool expired = false;
-  /** When the invite was sent (relay time, else the message's), if known. */
+  /** When the invite was made, by this device's clock: when it came, less how long the relay says it held it. */
   std::optional<int64_t> created_at_ms;
 };
 

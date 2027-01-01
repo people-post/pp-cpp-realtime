@@ -382,6 +382,8 @@ private:
    * say (no media yet: nothing).
    */
   void TellMediaWhoIsIn(const std::string& call_id);
+  /** Rows of the call were written: their join stamps are seen (NoteJoinStamps), and its media is told who is in. */
+  void RowsWritten(const std::string& call_id);
   bool IsGroupCall(const CallSession& session) const;
   /** Every participant the call was offered to but this device (any state), one by one. */
   void SendToEveryoneOffered(const std::string& call_id, CallControlType type, const std::string& detail_json,
@@ -508,8 +510,8 @@ private:
   bool ShouldIgnoreInvite(const CallInviteDetail& invite, const std::string& sender_identity,
                           const std::string& local_identity, std::optional<int64_t> relay_created_at_ms,
                           std::optional<int64_t> relay_server_time_ms);
-  /** The pending invite and the Ringing session (re-armed TTL); probes the planned hop. `sent_at_ms` 0: not said. */
-  Roe<CallSession> StoreRingingInvite(const CallInviteDetail& invite, const std::string& inviter, int64_t sent_at_ms,
+  /** The pending invite and the Ringing session (re-armed TTL), made at `made_at_ms`; probes the planned hop. */
+  Roe<CallSession> StoreRingingInvite(const CallInviteDetail& invite, const std::string& inviter, int64_t made_at_ms,
                                       const std::string& local_identity);
   /** The invite's roster, the inviter Joined, self Ringing. */
   void SeedInviteRoster(const CallInviteDetail& invite, const std::string& inviter, const CallSession& session,
@@ -705,6 +707,13 @@ private:
    * leave from anyone who is not Invited, Ringing or Joined here is dropped before it is read (CallControlGate, InCall).
    */
   std::map<std::string, std::map<std::string, int64_t>> left_sent_ms_;
+  /** The stamps its rows hold now are seen; of an ended call nothing is kept. */
+  void NoteJoinStamps(const std::string& call_id);
+  /**
+   * Per call: the latest join stamp seen in it, which the next join this device records goes above (NextJoinStamp). Kept
+   * beside the rows, since a row that rings again holds none. Gone when this device's part in the call ends.
+   */
+  std::map<std::string, int64_t> latest_join_stamp_;
   /** `who` is in the call now: the key's coordinator sends them its key. */
   void NoteJoined(const std::string& call_id, const std::string& who, const std::string& local_identity);
   /** NoteJoined for everyone joined now who was not in `joined_before` (a roster just applied). */

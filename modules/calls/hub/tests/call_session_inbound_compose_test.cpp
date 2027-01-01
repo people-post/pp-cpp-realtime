@@ -570,25 +570,63 @@ TEST_F(CallSessionInboundComposeTest, StaleInviteDroppedByRelayAge) {
   EXPECT_FALSE(pending->has_value());
 }
 
-// A ring is of when its sender says it called; of now when it does not say.
-TEST_F(CallSessionInboundComposeTest, ARingIsOfWhenItsInviteWasSent) {
-  InboundCallControl msg = MakeInviteMessage("call:when");
-  msg.sent_at_ms = 5'000;
-  ASSERT_TRUE(OnCallsOwner([&] { return csm_->ApplyInboundControl(msg); }));
-  auto pending = sessions_->LoadPendingInvite("call:when", local_identity_);
-  ASSERT_TRUE(pending && pending->has_value());
-  EXPECT_EQ((*pending)->created_at, 5'000);
-  auto session = sessions_->LoadSession("call:when");
-  ASSERT_TRUE(session && session->has_value());
-  EXPECT_EQ((*session)->created_at, 5'000);
+// A ring is of when it came by this device's clock, less how long the relay says it held it; never of a time another
+// clock says.
+TEST_F(CallSessionInboundComposeTest, ARingIsOfWhenItCameLessTheRelaysWait) {
+  constexpr int64_t kMost = std::numeric_limits<int64_t>::max();
+  struct Case {
+    const char* what;
+    int64_t sent;
+    std::optional<std::pair<int64_t, int64_t>> relay; // when it took it, and its clock when it handed it over
+    int64_t age;
+  };
+  const Case cases[] = {
+      {"not said", 0, std::nullopt, 0},
+      {"long ago", 5'000, std::nullopt, 0},
+      {"ahead", kMost, std::nullopt, 0},
+      {"a relay whose clock is slow", kMost, std::pair{int64_t{7'000}, int64_t{37'000}}, 30'000},
+      {"a relay whose clock is ahead", 5'000, std::pair{kMost - 30'000, kMost}, 30'000},
+      {"a relay that handed it over before it took it", 5'000, std::pair{int64_t{37'000}, int64_t{7'000}}, 0},
+      {"a relay that says one of the two", 5'000, std::pair{int64_t{7'000}, int64_t{0}}, 0},
+  };
+  int n = 0;
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.what);
+    const std::string call_id = "call:when-" + std::to_string(n++);
+    InboundCallControl msg = MakeInviteMessage(call_id);
+    msg.sent_at_ms = c.sent;
+    if (c.relay) {
+      msg = Relayed(msg, c.relay->first, c.relay->second);
+    }
+    const int64_t before = util::NowUnixMs();
+    ASSERT_TRUE(OnCallsOwner([&] { return csm_->ApplyInboundControl(msg); }));
+    const int64_t after = util::NowUnixMs();
+    auto pending = sessions_->LoadPendingInvite(call_id, local_identity_);
+    ASSERT_TRUE(pending && pending->has_value());
+    EXPECT_GE((*pending)->created_at, before - c.age);
+    EXPECT_LE((*pending)->created_at, after - c.age);
+    auto session = sessions_->LoadSession(call_id);
+    ASSERT_TRUE(session && session->has_value());
+    EXPECT_EQ((*session)->created_at, (*pending)->created_at);
+  }
+}
 
-  const int64_t before = util::NowUnixMs();
-  msg = MakeInviteMessage("call:when-unsaid");
-  msg.sent_at_ms = 0;
-  ASSERT_TRUE(OnCallsOwner([&] { return csm_->ApplyInboundControl(msg); }));
-  pending = sessions_->LoadPendingInvite("call:when-unsaid", local_identity_);
-  ASSERT_TRUE(pending && pending->has_value());
-  EXPECT_GE((*pending)->created_at, before);
+// A group call missed for its age is of when it was made too, so that it may be joined for as long as any.
+TEST_F(CallSessionInboundComposeTest, AMissedGroupCallIsOfWhenItWasMadeByOurClock) {
+  constexpr int64_t kHour = 3'600'000;
+  for (const int64_t relay_clock : {int64_t{2} * kHour, std::numeric_limits<int64_t>::max()}) {
+    const std::string call_id = "call:missed-" + std::to_string(relay_clock);
+    SCOPED_TRACE(call_id);
+    const InboundCallControl msg =
+        Relayed(MakeInviteMessage(call_id, std::nullopt, std::nullopt, "group:g"), relay_clock - kHour, relay_clock);
+    const int64_t before = util::NowUnixMs();
+    ASSERT_TRUE(OnCallsOwner([&] { return csm_->ApplyInboundControl(msg); }));
+    auto session = sessions_->LoadSession(call_id);
+    ASSERT_TRUE(session && session->has_value());
+    EXPECT_GE((*session)->created_at, before - kHour);
+    EXPECT_LE((*session)->created_at, util::NowUnixMs() - kHour);
+    EXPECT_EQ((*session)->ended_at, (*session)->created_at);
+  }
 }
 
 // An invite read after the call ended here (its leave came first, or a replay) rings nothing.
@@ -2236,6 +2274,34 @@ protected:
     ASSERT_TRUE(sessions_->UpsertParticipant(row));
   }
 
+  int64_t StampOf(const std::string& call_id, const std::string& identity) {
+    auto row = sessions_->FindParticipant(call_id, identity);
+    return row && row->has_value() ? (*row)->joined_at.value_or(0) : 0;
+  }
+
+  /** `who` is rung again and answers us; the stamp their join gets. */
+  int64_t JoinsAnew(const std::string& call_id, const std::string& who) {
+    PutRow(call_id, who, CallParticipantState::Ringing, who == "account:erin" ? "account:peer" : "");
+    const InboundCallControl accept =
+        ControlFrom(CallControlType::CallAccept,
+                    CallControlCodec::EncodeAccept({.call_id = call_id, .identity = who}).value(), who);
+    EXPECT_TRUE(OnCallsOwner([&] { return csm_->ApplyInboundControl(accept); }));
+    EXPECT_EQ(StateOf(call_id, who), CallParticipantState::Joined);
+    return StampOf(call_id, who);
+  }
+
+  /** `from`'s roster, at the key in use: `who` is joined, with that stamp. */
+  void ReceiveJoinedRow(const std::string& call_id, const std::string& who, const int64_t stamp,
+                        const std::string& from) {
+    CallRosterDetail roster;
+    roster.call_id = call_id;
+    roster.media_epoch = 1;
+    roster.participants = {{.identity = who, .state = CallParticipantState::Joined, .joined_at = stamp}};
+    const InboundCallControl msg =
+        ControlFrom(CallControlType::CallRoster, CallControlCodec::EncodeRoster(roster).value(), from);
+    ASSERT_TRUE(OnCallsOwner([&] { return csm_->ApplyInboundControl(msg); }));
+  }
+
   /** `from` leaves, and says it sent that at `sent_at_ms`. */
   void ReceiveLeave(const std::string& call_id, const std::string& from, const int64_t sent_at_ms) {
     auto detail = CallControlCodec::EncodeLeave({call_id, from});
@@ -2272,6 +2338,37 @@ TEST_F(CallGuestComposeTest, SomeonesOwnAttachIsTheirJoin) {
     ReceiveAttach(call_id, "account:bob");
     EXPECT_EQ(StateOf(call_id, "account:bob"), CallParticipantState::Joined) << CallParticipantStateToString(waiting);
     EXPECT_EQ(StateOf(call_id, "account:peer"), CallParticipantState::Ringing) << "about its sender alone";
+  }
+}
+
+// A join is stamped above every join stamp this device has seen in the call, whoever gave it and whatever its clock
+// read: above the one of somebody who left, also once a new ring took its place, and above those this device gave.
+TEST_F(CallGuestComposeTest, AJoinIsStampedAboveEveryStampSeenInTheCall) {
+  const std::string bob = "account:bob";
+  for (const int64_t ahead : {int64_t{3'600'000}, int64_t{365} * 86'400'000}) {
+    for (const bool kept_rows : {false, true}) { // else the stamp comes in a roster
+      const std::string call_id = "call:count-" + std::to_string(ahead) + (kept_rows ? "-kept" : "");
+      SCOPED_TRACE(call_id);
+      SeedGroupCallWithGuest(call_id);
+      const int64_t seen = util::NowUnixMs() + ahead;
+      ReceiveLeave(call_id, bob, util::NowUnixMs());
+      if (kept_rows) {
+        ASSERT_TRUE(sessions_->UpsertParticipant(
+            {.call_id = call_id, .identity = bob, .state = CallParticipantState::Ringing})); // a stay of its own
+        ASSERT_TRUE(sessions_->UpsertParticipant(
+            {.call_id = call_id, .identity = bob, .state = CallParticipantState::Left, .joined_at = seen}));
+        PutRow(call_id, "account:erin", CallParticipantState::Left);
+        EXPECT_GT(JoinsAnew(call_id, "account:erin"), seen) << "above who left";
+      } else {
+        ReceiveJoinedRow(call_id, bob, seen, "account:peer");
+        ASSERT_EQ(StampOf(call_id, bob), seen);
+        PutRow(call_id, bob, CallParticipantState::Left); // his leave, and the new ring below, come in others' rosters
+      }
+      const int64_t again = JoinsAnew(call_id, bob);
+      EXPECT_GT(again, seen) << "above their own last";
+      ReceiveLeave(call_id, bob, util::NowUnixMs());
+      EXPECT_GT(JoinsAnew(call_id, bob), again) << "above the one given here";
+    }
   }
 }
 
@@ -3485,6 +3582,34 @@ TEST_F(CallKeySenderTest, SomeoneBackWithTheKeysRosterIsOwedNoKey) {
   StepTo(now + CallKeyAuthority::kGiveUpMs + 5'000);
   EXPECT_EQ(StateOf(call_id, kCoord), CallParticipantState::Joined);
   EXPECT_EQ(StateOf(call_id, local_identity_), CallParticipantState::Joined);
+}
+
+// The stamps of a roster taken with its key are seen too.
+TEST_F(CallKeySenderTest, AJoinIsStampedAboveThoseOfTheKeysRoster) {
+  const std::string call_id = "call:key-stamps";
+  SeedInLiveGroupCall(call_id, /*coordinator=*/true);
+  const std::string cara = "account:~cara";
+  ASSERT_TRUE(Receive(CallControlType::CallLeave, CallControlCodec::EncodeLeave({call_id, cara}).value(), cara));
+  SetRow(call_id, kCoord,
+         CallParticipantState::Ringing); // their accept was missed here: their roster waits for its key
+  const int64_t seen = util::NowUnixMs() + 3'600'000;
+  CallRosterDetail roster;
+  roster.call_id = call_id;
+  roster.media_epoch = MediaEpoch(call_id) + 1;
+  for (const std::string& who : {std::string(kCoord), local_identity_, std::string("account:~bob"), cara}) {
+    roster.participants.push_back({.identity = who, .state = CallParticipantState::Joined, .joined_at = seen});
+  }
+  ASSERT_TRUE(Receive(CallControlType::CallRoster, CallControlCodec::EncodeRoster(roster).value(), kCoord));
+  ASSERT_TRUE(ReceiveKey(call_id, roster.media_epoch, kCoord));
+  ASSERT_EQ(StateOf(call_id, cara), CallParticipantState::Joined);
+  // Only what was seen says it now: no row does.
+  for (const std::string& who : {std::string(kCoord), local_identity_, std::string("account:~bob"), cara}) {
+    const CallParticipantState then = StateOf(call_id, who);
+    SetRow(call_id, who, CallParticipantState::Left);
+    SetRow(call_id, who, CallParticipantState::Ringing);
+    SetRow(call_id, who, who == cara ? CallParticipantState::Ringing : then);
+  }
+  EXPECT_GT(JoinsAnew(call_id, cara), seen);
 }
 
 // A device that missed every call_remove (it holds the guest as ringing) learns the removal from the key, from any

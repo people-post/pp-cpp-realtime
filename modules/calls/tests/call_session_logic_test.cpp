@@ -4,6 +4,8 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
+
 #include <optional>
 #include <string>
 #include "calls/types/Names.h"
@@ -66,6 +68,31 @@ TEST(CallSessionLogicTest, InviteExpiry) {
   EXPECT_EQ(expired[1].status, "pending");
 }
 
+TEST(CallSessionLogicTest, AnInviteIsMadeWhenItCameLessTheRelaysAge) {
+  constexpr int64_t kMost = std::numeric_limits<int64_t>::max();
+  constexpr int64_t kLeast = std::numeric_limits<int64_t>::min();
+  constexpr int64_t kNow = 1'800'000'000'000;
+  const auto made = [](const std::optional<int64_t> created, const std::optional<int64_t> server) {
+    return CallSessionLogic::InviteMadeAtMs(kNow, created, server);
+  };
+  EXPECT_EQ(made(std::nullopt, std::nullopt), kNow);
+  EXPECT_EQ(made(5'000, 5'000), kNow);
+  EXPECT_EQ(made(5'000, 5'001), kNow - 1);
+  EXPECT_EQ(made(kMost - 7, kMost), kNow - 7) << "its clock says no time of day";
+  EXPECT_EQ(made(1, kNow), 1);
+  EXPECT_EQ(made(1, kNow + 1), 1) << "never before 1";
+  EXPECT_EQ(made(1, kMost), 1);
+  EXPECT_EQ(made(5'001, 5'000), kNow) << "no age under 0";
+  EXPECT_EQ(made(kMost, 1), kNow);
+  for (const int64_t none : {int64_t{0}, int64_t{-1}, kLeast}) {
+    EXPECT_EQ(made(none, kNow), kNow) << none;
+    EXPECT_EQ(made(5'000, none), kNow) << none;
+  }
+  EXPECT_EQ(made(std::nullopt, kNow), kNow);
+  EXPECT_EQ(made(5'000, std::nullopt), kNow);
+  EXPECT_EQ(CallSessionLogic::RelayInviteAgeMs(1060'000, 1000), 0);
+}
+
 TEST(CallSessionLogicTest, RelayAgeAndStaleDrop) {
   EXPECT_EQ(CallSessionLogic::RelayInviteAgeMs(1000, 1060'000), 1059'000);
   EXPECT_EQ(CallSessionLogic::DeltaRelayReceiverMs(2000, 1500), 500);
@@ -76,6 +103,10 @@ TEST(CallSessionLogicTest, RelayAgeAndStaleDrop) {
   EXPECT_TRUE(CallSessionLogic::ShouldDropStaleInvite(invite, 999999, 1000,
                                                       1000 + kDefaultCallInviteTtlMs + kCallInviteRelayAgeSlackMs + 1));
   EXPECT_FALSE(CallSessionLogic::ShouldDropStaleInvite(invite, 999999, 1000, 1000 + kDefaultCallInviteTtlMs));
+
+  // One of the relay's two times is no age: the wire expiry says.
+  EXPECT_TRUE(CallSessionLogic::ShouldDropStaleInvite(invite, 999999, 1000, 0));
+  EXPECT_TRUE(CallSessionLogic::ShouldDropStaleInvite(invite, 999999, 0, 1000));
 
   // Direct path: within skew slack of wire expiry → keep; far past → drop.
   EXPECT_FALSE(

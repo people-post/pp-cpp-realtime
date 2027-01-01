@@ -543,11 +543,8 @@ void CallSessionManager::ReportBlockedInvite(const InboundCallControl& received)
   // The workflow's own rule for an invite too old to ring (ShouldIgnoreInvite).
   blocked.expired = CallSessionLogic::ShouldDropStaleInvite(*invite, util::NowUnixMs(), received.relay_created_at_ms,
                                                             received.relay_server_time_ms);
-  if (received.relay_created_at_ms && *received.relay_created_at_ms > 0) {
-    blocked.created_at_ms = *received.relay_created_at_ms;
-  } else if (received.sent_at_ms > 0) {
-    blocked.created_at_ms = received.sent_at_ms;
-  }
+  blocked.created_at_ms =
+      CallSessionLogic::InviteMadeAtMs(util::NowUnixMs(), received.relay_created_at_ms, received.relay_server_time_ms);
   if (!on_invite_blocked_) {
     unclaimed_blocked_.push_back(std::move(blocked));
     if (unclaimed_blocked_.size() > kUnclaimedBlockedKept) {
