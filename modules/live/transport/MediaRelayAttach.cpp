@@ -42,7 +42,7 @@ Failure HopNotDialable() {
   return Failure::Of(Err::HopNoEndpoint, "hop not dialable");
 }
 
-/** The dial book has a way to the hop: an address of its own, or the one this request `booked`; not another's. */
+/** The dial book has a way to the hop: an address of its own, or any booked for it while this request `booked` one. */
 bool IsDialable(const mesh::MediaRelayReachPorts& ports, const MediaRelayAttachRequest& request, const bool booked) {
   return booked ? ports.dial->IsDialable(request.hop_peer_id) : ports.dial->IsDialableByOwnAddress(request.hop_peer_id);
 }

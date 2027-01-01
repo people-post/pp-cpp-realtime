@@ -209,7 +209,8 @@ public:
   Roe<mesh::DialBooking> BookBehind(const std::string& peer_id, const std::string& multiaddr,
                                     std::chrono::milliseconds /*most*/) override {
     booked.push_back(peer_id + " " + multiaddr);
-    return mesh::DialBooking();
+    most_open = std::max(most_open, ++*open);
+    return mesh::DialBooking([count = open]() { --*count; }); // ends on whatever thread the attach does
   }
 
   bool IsDialable(const std::string& peer_key) const override {
@@ -231,6 +232,8 @@ public:
   std::unordered_map<std::string, std::string> endpoints;
   std::unordered_map<std::string, bool> force_dialable;
   std::vector<std::string> booked; // behind, on another participant's word
+  std::shared_ptr<std::atomic<int>> open = std::make_shared<std::atomic<int>>(0); // the bookings not ended
+  int most_open = 0;
 };
 
 /** The rows' writer as the topology sees it (the session workflow in the product): writes the store. */
@@ -1952,6 +1955,57 @@ TEST_F(CallHopPathTest, AnAddressNamedByAnotherParticipantIsBookedBehindOurOwn) 
   EXPECT_FALSE(AttachToHop(call_id, attach));
   EXPECT_EQ(dial_->booked.size(), 2u);
   EXPECT_EQ(dial_->endpoints[relay], ours);
+}
+
+// However many notices name a relay, a call holds one booking: a notice that comes while an attach is under way neither
+// replaces it nor books its own address.
+TEST_F(CallHopPathTest, ACallHoldsOneBookingHoweverManyNoticesCome) {
+  const std::string call_id = "call:many-notices";
+  SeedJoinedCall(call_id, {"account:A", "account:B", "account:C"}, 1000);
+  host_->local_identity = "account:B";
+  relay_->hold_quotes = true;
+  relay_->attach_ok = false;
+  const std::vector<std::string> relays = {"12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR",
+                                           "12D3KooW9xCm2jWjNVrwh51SWCQBMYdMyeU3NpT85QhLVkF6PcNM",
+                                           "12D3KooWDpJ7As7BWAwRMfu1VU2WCqNjvq387JEYKDBj4kx6nXTN"};
+  std::vector<std::string> named; // each notice's relay and address, as they come
+  const auto notice = [&](size_t n) {
+    CallSfuAttachDetail attach;
+    attach.call_id = call_id;
+    attach.hop_peer_id = relays[n % relays.size()];
+    attach.hop_multiaddr = "/ip4/5.6.7." + std::to_string(n + 1) + "/udp/443/adp/2/p2p/" + attach.hop_peer_id;
+    dial_->force_dialable[attach.hop_peer_id] = true;
+    named.push_back(attach.hop_peer_id + " " + attach.hop_multiaddr);
+    OnCallsOwner([&] { (void)topo_->OnInboundSfuAttach(call_id, attach); });
+  };
+  const auto until = [](const std::function<bool()>& met) {
+    for (int i = 0; i < 2000 && !met(); ++i) {
+      AppRuntime::RunUIAndOwnerTasks();
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return met();
+  };
+  const auto asked = [&](const std::string& hop) { return [&, hop] { return relay_->held_quotes.contains(hop); }; };
+
+  notice(0);
+  ASSERT_TRUE(until(asked(relays[0])));
+  for (size_t n = 1; n <= 20; ++n) {
+    notice(n);
+  }
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(dial_->booked, std::vector<std::string>{named.front()}) << "the others wait, unbooked";
+  EXPECT_EQ(*dial_->open, 1);
+
+  ASSERT_TRUE(relay_->AnswerQuote(relays[0]));
+  ASSERT_TRUE(until([&] { return *dial_->open == 0; })) << "the attach's end is its booking's";
+  ASSERT_TRUE(until([&] { return !topo_->IsSoftMigrateInFlight(); }));
+
+  notice(1);
+  ASSERT_TRUE(until(asked(relays[1])));
+  EXPECT_EQ(dial_->booked, (std::vector<std::string>{named.front(), named.back()}));
+  EXPECT_EQ(dial_->most_open, 1);
+  ASSERT_TRUE(relay_->AnswerQuote(relays[1]));
+  EXPECT_TRUE(until([&] { return *dial_->open == 0; }));
 }
 
 TEST_F(CallHopPathTest, GroupAttachWithVideoAsksForAudioAndLowVideoEachWay) {

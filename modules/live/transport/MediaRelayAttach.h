@@ -23,8 +23,9 @@ struct MediaRelayAttachRequest {
   /**
    * `hop_multiaddr` is another participant's word, not this device's own: an IP address is booked behind what the dial
    * book holds for the hop, for this attach or quote alone and 60 s at most (`IDialRegistry::BookBehind`), and the
-   * hop's backoff stays. A booking refused is no failure: the attach goes on with what the dial book holds. What
-   * another question booked for the hop is no way of this one's.
+   * hop's backoff stays. A booking refused is no failure: the attach goes on with what the dial book holds. While
+   * this request has a booking, whatever is booked for the hop is a way to it; with none, what another question booked
+   * is no way of this one's.
    */
   bool hop_multiaddr_stated = false;
   /** Opaque session id / auth for AcceptAndAttach (a call id today). */

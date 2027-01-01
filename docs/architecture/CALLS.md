@@ -633,8 +633,9 @@ that only a participant states is booked behind what this device holds (`IDialRe
 attach, 60 s at most, and the relay's backoff is kept. While it rings, at most 8 of one inviter's addresses are booked
 at a time; past that the relay is asked without the address. An address that is not booked is no failure: the relay is
 then reached as this device knows it, or over a circuit. Wherever these rules ask whether a relay can be dialled, they
-count this device's own addresses of it and a link that is up; a quote or an attach counts the address it booked itself
-too, never one that another question booked.
+count this device's own addresses of it and a link that is up. A quote or an attach that booked an address counts what
+is booked for the relay then too; one that booked none never counts what another question booked. After the answer a call
+holds one booking at most: it attaches to one relay at a time, and a notice that comes meanwhile books nothing.
 
 **Whose invite may choose what is asked while it rings:** the relay an invite names is asked before the answer only for a
 caller inside the Direct connections audience (the account the invite was signed by; a product that gives calls no gate
