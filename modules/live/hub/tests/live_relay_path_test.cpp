@@ -94,7 +94,7 @@ protected:
   void Seat() {
     bool done = false;
     seat_.Attach(LiveRelaySeat::Request(LiveRole::PublisherAndSubscriber, "session:sim", 3, 32'000, 64'000, "peerRelay",
-                                        "/ip4/1.2.3.4/udp/443/p2p/peerRelay"),
+                                        "/ip4/1.2.3.4/udp/443/adp/2/p2p/peerRelay"),
                  {}, [&](const live_seat_event::Attached& answer) { done = answer.ok; });
     sim_.AdvanceUntil([&] { return done; }, 20'000);
     ASSERT_TRUE(done);
@@ -310,7 +310,7 @@ TEST_F(LiveRelayPathTest, AStopFencesOffAnAttachInFlight) {
   path_.SetHost(&host);
   for (const bool claimed : {false, true}) {
     LiveSeatAttach at;
-    at.target = LiveSeatNotice{"peerRelay", "/ip4/1.2.3.4/udp/443/p2p/peerRelay", 9};
+    at.target = LiveSeatNotice{"peerRelay", "/ip4/1.2.3.4/udp/443/adp/2/p2p/peerRelay", 9};
     at.gen_at_start = claimed ? path_.ClaimFlight() : path_.Generation(); // a flight's attach, or an unfenced one
     ASSERT_TRUE(host.LoadKey(at));
     std::optional<Roe<void>> done;
@@ -333,7 +333,7 @@ TEST_F(LiveRelayPathTest, AnAttachWhoseFlightWasClaimedAgainStillMovesTheMediaOf
   path_.SetHost(&host);
   ASSERT_TRUE(engine_.StartDuplex("session:sim", {})); // on the pair's path
   LiveSeatAttach at;
-  at.target = LiveSeatNotice{"peerRelay", "/ip4/1.2.3.4/udp/443/p2p/peerRelay", 9};
+  at.target = LiveSeatNotice{"peerRelay", "/ip4/1.2.3.4/udp/443/adp/2/p2p/peerRelay", 9};
   at.gen_at_start = path_.BeginTake().gen;
   ASSERT_EQ(path_.BeginAttach(at.target), LiveRelayPath::AttachStart::Started);
   std::optional<Roe<void>> done;
@@ -354,7 +354,7 @@ TEST_F(LiveRelayPathTest, AnAttachTheSessionNoLongerWantsLeavesTheMediaOnThePair
   path_.SetHost(&host);
   ASSERT_TRUE(engine_.StartDuplex("session:sim", {})); // on the pair's path
   LiveSeatAttach at;
-  at.target = LiveSeatNotice{"peerRelay", "/ip4/1.2.3.4/udp/443/p2p/peerRelay", 9};
+  at.target = LiveSeatNotice{"peerRelay", "/ip4/1.2.3.4/udp/443/adp/2/p2p/peerRelay", 9};
   at.gen_at_start = path_.BeginTake().gen;
   ASSERT_EQ(path_.BeginAttach(at.target), LiveRelayPath::AttachStart::Started);
   std::optional<Roe<void>> done;

@@ -65,7 +65,7 @@ public:
     if (const auto it = address.find(peer); it != address.end()) {
       return it->second;
     }
-    return "/ip4/198.51.100.7/udp/4001/quic-v1/p2p/" + peer;
+    return "/ip4/198.51.100.7/udp/4001/adp/2/p2p/" + peer;
   }
   void ClearDialBackoff(const std::string& /*peer*/) override {}
   void AbortInflightDial(const std::string& /*peer*/) override {}
@@ -103,7 +103,7 @@ const std::vector<std::string> kPeers = {"12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRo
                                          "12D3KooWDpJ7As7BWAwRMfu1VU2WCqNjvq387JEYKDBj4kx6nXTN"};
 
 std::string SeedAddr(const std::string& peer) {
-  return "/ip4/203.0.113." + std::to_string(1 + (peer.back() % 50)) + "/udp/4001/quic-v1/p2p/" + peer;
+  return "/ip4/203.0.113." + std::to_string(1 + (peer.back() % 50)) + "/udp/4001/adp/2/p2p/" + peer;
 }
 
 /** A relay path with its lent parts and a pick on it; the pick's events are kept for the test to hand back. */
@@ -216,7 +216,7 @@ TEST(LiveHopPickTest, TheRankingsOrderThenTheNamedOrPlannedHopFirst) {
       << "a re-pick's named hop beats the invite's plan";
 
   ask.prefer_hop.clear();
-  ask.planned_hop = LivePlannedHop{"peerP", "/ip4/203.0.113.9/udp/4001/quic-v1/p2p/peerP"};
+  ask.planned_hop = LivePlannedHop{"peerP", "/ip4/203.0.113.9/udp/4001/adp/2/p2p/peerP"};
   EXPECT_EQ(rig.Order(ask), (std::vector<std::string>{"peerP", base[0], base[1], base[2]}))
       << "a planned hop not among the relays joins them first, by its address";
 
@@ -254,22 +254,30 @@ TEST(LiveHopPickTest, AHopNotDialableIsSkippedAndAFailedAttachTriesTheNext) {
       << "only a hop not dialable has its published address registered";
 }
 
-// A listing whose address names another peer: nothing is registered for the relay, which the circuit reach is asked for.
-TEST(LiveHopPickTest, AnAddressThatNamesAnotherPeerIsNotRegistered) {
-  Rig rig({});
-  rig.deps.peer_has_media_relay = [](const std::string&) { return true; };
-  rig.deps.list_directory_nodes = [] {
-    mesh::MeshDirectoryNode node;
-    node.peer_id = kPeers[0];
-    node.multiaddrs = {SeedAddr(kPeers[1])};
-    node.media_relay = true;
-    return std::vector<mesh::MeshDirectoryNode>{node};
-  };
-  LiveHopAsk ask;
-  ask.session_id = "session:1";
-  rig.pick.Walk(ask, rig.Hooks(), [](LiveHopPick::Result) {});
-  EXPECT_TRUE(rig.dial.registered.empty());
-  EXPECT_EQ(rig.reach.asked, (std::vector<std::string>{kPeers[0]}));
+// A listing whose address does not say where the relay is (another peer's, two peers', nobody's): nothing is registered
+// for the relay, which the circuit reach is asked for.
+TEST(LiveHopPickTest, OnlyAnAddressOfTheRelayIsRegistered) {
+  const std::string host = "/ip4/203.0.113.9/udp/4001/adp/2";
+  const std::string its = "/p2p/" + std::string(kPeers[0]);
+  const std::string others = "/p2p/" + std::string(kPeers[1]);
+  for (const std::string& address :
+       {host + others, host + others + its, host + its + others, host + "/p2p/", host + "/p2p/not a peer id", host}) {
+    SCOPED_TRACE(address);
+    Rig rig({});
+    rig.deps.peer_has_media_relay = [](const std::string&) { return true; };
+    rig.deps.list_directory_nodes = [&address] {
+      mesh::MeshDirectoryNode node;
+      node.peer_id = kPeers[0];
+      node.multiaddrs = {address};
+      node.media_relay = true;
+      return std::vector<mesh::MeshDirectoryNode>{node};
+    };
+    LiveHopAsk ask;
+    ask.session_id = "session:1";
+    rig.pick.Walk(ask, rig.Hooks(), [](LiveHopPick::Result) {});
+    EXPECT_TRUE(rig.dial.registered.empty());
+    EXPECT_EQ(rig.reach.asked, (std::vector<std::string>{kPeers[0]}));
+  }
 }
 
 TEST(LiveHopPickTest, AHopNotDialableIsReachedByCircuitFirst) {

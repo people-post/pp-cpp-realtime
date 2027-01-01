@@ -214,7 +214,7 @@ protected:
     ports.dial = device.dial.get();
     MediaRelayAttachRequest request;
     request.hop_peer_id = "peerRelay";
-    request.hop_multiaddr = "/ip4/1.2.3.4/udp/443/p2p/peerRelay";
+    request.hop_multiaddr = "/ip4/1.2.3.4/udp/443/adp/2/p2p/peerRelay";
     request.session_id = "call:sim";
     request.auth = "call:sim";
     request.quote.session_id = "call:sim";

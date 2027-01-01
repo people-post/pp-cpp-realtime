@@ -47,7 +47,7 @@ protected:
 
   MediaRelayAttachRequest Request() const {
     return LiveRelaySeat::Request(LiveRole::PublisherAndSubscriber, "session:sim", 2, 32'000, 32'000, "peerRelay",
-                                  "/ip4/1.2.3.4/udp/443/p2p/peerRelay");
+                                  "/ip4/1.2.3.4/udp/443/adp/2/p2p/peerRelay");
   }
 
   /** A takes its seat; the answer, as the seat hands it to `done` on the owner. */

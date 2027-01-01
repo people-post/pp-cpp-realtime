@@ -733,7 +733,7 @@ protected:
 
   /** The multiaddr a hop is dialed at (its endpoint's address in the simulation). */
   std::string HopMultiaddr(const std::string& hop_peer_id) {
-    return "/ip4/" + net_.AddressOf(net_.EndpointOf(hop_peer_id)) + "/udp/443/p2p/" + hop_peer_id;
+    return "/ip4/" + net_.AddressOf(net_.EndpointOf(hop_peer_id)) + "/udp/443/adp/2/p2p/" + hop_peer_id;
   }
 
   /** Member `name`'s device: its relay client and dial registry, its key ring and sender; not seated anywhere yet. */
@@ -814,7 +814,7 @@ protected:
     CallSfuAttachDetail attach;
     attach.call_id = kCall;
     attach.hop_peer_id = kHop;
-    attach.hop_multiaddr = std::string("/ip4/1.2.3.4/udp/443/p2p/") + kHop;
+    attach.hop_multiaddr = std::string("/ip4/1.2.3.4/udp/443/adp/2/p2p/") + kHop;
     std::optional<Roe<void>> done;
     OnCallsOwner([&] { topo_->AttachLocalToSfuAsync(kCall, attach, [&](Roe<void> r) { done = std::move(r); }); });
     if (!sim_.AdvanceUntil([&] { return done.has_value(); }, 20'000)) {

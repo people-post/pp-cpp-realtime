@@ -1,16 +1,18 @@
 #pragma once
 
-#include "amp/link/PeerId.h"
+#include "mesh/host/MeshPorts.h"
 
 #include <string>
 #include "live/types/Names.h"
 
 namespace pp::live {
 
-/** `multiaddr` is set and names no other peer than the relay `peer_id`: one that does says nothing of where it is. */
+/**
+ * `multiaddr` says where the relay `peer_id` is: it is a whole address as the dial registry reads one (a host, a UDP
+ * port, ADP's wire and a PeerId, nothing else) and names that relay.
+ */
 inline bool IsAddressOfRelay(const std::string& multiaddr, const std::string& peer_id) {
-  const std::string named = amp::PeerIdFromMultiaddr(multiaddr);
-  return !multiaddr.empty() && (named.empty() || named == peer_id);
+  return mesh::PeerIdFromAdpMultiaddr(multiaddr) == peer_id;
 }
 
 } // namespace pp::live

@@ -1066,7 +1066,7 @@ protected:
       deps.dial = &c_dial_;
       deps.effective_seeds = live::live_testing::ConfiguredSeeds({HopMultiaddr(kHop), HopMultiaddr(kHop2)});
       deps.prefer_local_as_hop = true;
-      deps.local_advertise_multiaddrs = {"/ip4/9.9.9.3/udp/443/p2p/" + net_.PeerIdOf("C")};
+      deps.local_advertise_multiaddrs = {"/ip4/9.9.9.3/udp/443/adp/2/p2p/" + net_.PeerIdOf("C")};
       hops_->SetMediaRelayDeps(std::move(deps));
       topo_->OnRelayDepsChanged();
     });
