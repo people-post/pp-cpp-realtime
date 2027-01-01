@@ -2198,7 +2198,10 @@ Roe<CallSession> CallSessionWorkflow::StoreRingingInvite(const CallInviteDetail&
   session.planned_hop = invite.planned_hop;
   (void)sessions_.UpsertSession(session);
   if (session.planned_hop) {
-    hops_.Planning().ProbeInvite(session.call_id, inviter); // V050 gt4: check the planned hop while ringing
+    // V050 gt4: check the planned hop while ringing. Before the answer a relay is not asked on the word of a caller
+    // outside the audience. `inviter` is whose signature the invite came under, not a field of it.
+    hops_.Planning().ProbeInvite(session.call_id, inviter,
+                                 host_.reach.in_direct_audience && host_.reach.in_direct_audience(inviter));
   }
   return session;
 }

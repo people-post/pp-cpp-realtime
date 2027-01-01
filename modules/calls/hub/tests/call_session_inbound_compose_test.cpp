@@ -2019,6 +2019,35 @@ TEST_F(CallSessionInboundComposeTest, TheOwnerOfAGroupCallAsksItsRelaysWhileItRi
   OnCallsOwner([&] { device_->SetMediaRelayDeps({}); }); // the relay client goes before the device
 }
 
+// The relay a caller names is asked while it rings when the audience port lets the caller in; without a port it is not.
+TEST_F(CallSessionInboundComposeTest, TheNamedRelayIsAskedWhileItRingsWhenTheAudiencePortSaysSo) {
+  const std::string named = "12D3KooW9xCm2jWjNVrwh51SWCQBMYdMyeU3NpT85QhLVkF6PcNM";
+  live::live_testing::FakeMediaRelayClient relay;
+  relay.hold_quotes = true;
+  EveryRelayDialable dial;
+  LiveHopRelayDeps deps;
+  deps.relay = &relay;
+  deps.dial = &dial;
+  OnCallsOwner([&] { device_->SetMediaRelayDeps(std::move(deps)); });
+  const auto asked = [&](const std::string& call_id) {
+    relay.held_quotes.clear();
+    InboundCallControl msg = MakeInviteMessage(call_id);
+    auto invite = CallControlCodec::DecodeInvite(msg.control.detail_json);
+    EXPECT_TRUE(invite);
+    invite->planned_hop = LivePlannedHop{named, "/ip4/203.0.113.9/udp/443/adp/2/p2p/" + named};
+    msg.control.detail_json = *CallControlCodec::EncodeInvite(*invite);
+    EXPECT_TRUE(OnCallsOwner([&] { return csm_->ApplyInboundControl(msg); }));
+    return relay.held_quotes.contains(named);
+  };
+  EXPECT_FALSE(asked("call:no-port"));
+  OnCallsOwner([&] {
+    device_->NodePorts().in_direct_audience = [](const std::string& peer) { return peer == "account:peer"; };
+  });
+  EXPECT_TRUE(asked("call:port"));
+  relay.held_quotes.clear();
+  OnCallsOwner([&] { device_->SetMediaRelayDeps({}); }); // the relay client goes before the device
+}
+
 // The start fails only when nobody could be invited.
 TEST_F(CallSessionInboundComposeTest, AGroupCallNobodyCanBeInvitedToDoesNotStart) {
   CallChat thread;

@@ -96,11 +96,15 @@ public:
    * `ReportForAccept`. A private planned-hop MA off our LAN is not asked (the same rule a guest applies
    * to a seat notice). No-op without a planned hop.
    *
+   * `inside_audience`: `inviter` is one this device may be reached by directly. For one who is not, what is asked does
+   * not depend on the plan: the two hops this device ranks best, where it has them itself. The planned one is asked only
+   * if it is among those, its address in the invite is not used, and our answer says nothing of it if it was not.
+   *
    * The plan is `inviter`'s word: an IP address this device does not itself have for the hop is booked behind what the dial
    * book holds while the quote runs, at most `kStatedAddressesPerInviter` at once for one inviter; past that the hop is
    * quoted without the address.
    */
-  void ProbeInvite(const std::string& call_id, const std::string& inviter);
+  void ProbeInvite(const std::string& call_id, const std::string& inviter, bool inside_audience);
   static constexpr size_t kStatedAddressesPerInviter = 8;
   /**
    * Planned-hop reachability + reached hops for our answer (unknown while pending). A planned hop that was not asked is
@@ -162,7 +166,10 @@ private:
   /** Invitee: hop PeerId → quote ok (nullopt while in flight), per call. */
   std::unordered_map<std::string, std::map<std::string, std::optional<bool>>> probes_;
   std::unordered_map<std::string, std::string> probe_planned_hop_;
-  /** Invitee: the planned hop this device might not dial (`LiveHopRanking::GuestHopMa`) when the invite came, per call. */
+  /**
+   * Invitee: the planned hop that was not asked, per call: this device might not dial it (`LiveHopRanking::GuestHopMa`)
+   * when the invite came, or its inviter is outside the audience.
+   */
   std::unordered_map<std::string, LivePlannedHop> not_asked_;
   /** Initiator: joiner identity → its accept report, per call. */
   std::unordered_map<std::string, std::map<std::string, LiveHopReport>> accept_reports_;

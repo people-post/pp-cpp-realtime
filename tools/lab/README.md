@@ -75,7 +75,8 @@ simulator and its golden traces cannot show. Why and how it was decided: [comms-
 
   Flags: `--port N`, `--seed <multiaddr>` (repeatable), `--own-node <multiaddr>` (repeatable: a serving node this
   device's person owns, V071, its addresses with commas between; the device parks at it at its start, at the last
-  address, unless `--own-nodes-cold`), `--inbox <dir>`, `--serve`, `--live`, `--tone N` (0–7),
+  address, unless `--own-nodes-cold`), `--audience everyone|contacts|friendly|nobody` (the device's Direct connections
+  setting; everyone without it), `--inbox <dir>`, `--serve`, `--live`, `--tone N` (0–7),
   `--phone ios|android` (needs `--tone`), `--rules <variants>` (needs `--phone ios`). Its `ready` line carries
   `identity_key` (hex) in the live mode. It prints
   `{"event":"ready","peer_id":…,"account":…,"listen":[…]}` first; its log (stderr) names each command and teardown step.
@@ -159,6 +160,8 @@ counters and fails on hearing is a finding.
 | C59 | C58, but the node never heard the third device, which has no link to it | As C58 |
 | C60 | C3's shape, and the caller knows the callee by their account alone: no device, no address, nothing learned yet | The call connects and media flows; how long after the accept each side is live |
 | C61 | C51, and the node is set by a hostname, which every device can look up; the third device does not know the node | The three are in the call on the node |
+| C62 | C61, but the third device's person lets nobody connect directly: it asks the node only once it has answered | The three are in the call on the node |
+| C63 | C62, but the node hears nothing of the third device | It is told within 18 s that it cannot be in the call; the two others are on the node all that while, hearing each other |
 
 Versions (`VERSIONS` in `lab.py`): C1 with either device older, C7 with the joiner older or the two others older, C9
 with the rejoiner or the one who stayed older, C10 with an answerer or the owner older, C16 with the device that missed

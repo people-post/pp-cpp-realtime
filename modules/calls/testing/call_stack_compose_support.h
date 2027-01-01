@@ -30,6 +30,7 @@
 #include <chrono>
 #include <filesystem>
 #include <functional>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <memory>
@@ -56,8 +57,19 @@ public:
     endpoints[peer_key] = multiaddr;
     return {};
   }
+  /** Dialable while the booking is held; no endpoint of it is kept. */
+  Roe<mesh::DialBooking> BookBehind(const std::string& peer_key, const std::string& /*multiaddr*/,
+                                    std::chrono::milliseconds /*most*/) override {
+    std::lock_guard lock(booked_->mu);
+    booked_->peers.insert(peer_key);
+    return mesh::DialBooking([booked = booked_, peer_key]() {
+      std::lock_guard ended(booked->mu);
+      booked->peers.erase(booked->peers.find(peer_key));
+    });
+  }
   bool IsDialable(const std::string& peer_key) const override {
-    return endpoints.count(peer_key) > 0 || connected.count(peer_key) > 0;
+    std::lock_guard lock(booked_->mu);
+    return endpoints.count(peer_key) > 0 || connected.count(peer_key) > 0 || booked_->peers.count(peer_key) > 0;
   }
   bool IsConnected(const std::string& peer_key) const override { return connected.count(peer_key) > 0; }
   std::optional<std::string> PreferredMultiaddr(const std::string& peer_key) const override {
@@ -73,6 +85,14 @@ public:
 
   std::unordered_map<std::string, std::string> endpoints;
   std::unordered_map<std::string, bool> connected;
+
+private:
+  /** One entry per booking held, from any thread. */
+  struct Booked {
+    std::mutex mu;
+    std::multiset<std::string> peers;
+  };
+  std::shared_ptr<Booked> booked_ = std::make_shared<Booked>();
 };
 
 class FakeCallMediaTransport final : public ILiveTransport {

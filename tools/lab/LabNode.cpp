@@ -9,11 +9,14 @@
 // link names its own relay as the seat).
 //
 //   pp-realtime-lab-node [--port N] [--serve] [--live] [--seed <multiaddr>]... [--own-node <multiaddr>[,...]]...
-//                     [--own-nodes-cold] [--inbox <dir>] [--tone N [--phone ios|android [--rules <variants>]]]
+//                     [--own-nodes-cold] [--audience everyone|contacts|friendly|nobody] [--inbox <dir>]
+//                     [--tone N [--phone ios|android [--rules <variants>]]]
 //
 // With --own-node a calling node's person owns the serving node at that address (V071): it is in no list of seeds or
 // directory nodes, and the device parks at it at its start, as an open app does at its person's node; not with
 // --own-nodes-cold. Several addresses of one node are given with commas between, best first: it parks at the last.
+//
+// --audience is the device's Direct connections setting; without it, everyone.
 //
 // With --tone N a calling node has devices instead (LabAudio.h): its mic sends the hearing check's tone N, and
 // `state` says whose tone it hears; with --phone an emulated phone moves them and the OS's events are commands.
@@ -81,6 +84,7 @@
 #include "mesh/connectivity/MeshConnectivity.h"
 #include "mesh/host/MeshHost.h"
 #include "mesh/connectivity/MeshMediaRelay.h"
+#include "mesh/types/AddressDisclosure.h"
 
 #include <algorithm>
 #include <atomic>
@@ -201,6 +205,8 @@ struct Options {
   /** --own-node: serving nodes this device's person owns, the addresses of each. */
   std::vector<std::vector<std::string>> own_nodes;
   bool own_nodes_cold = false;
+  /** --audience: who may reach this device directly (the Direct connections setting). */
+  mesh::DirectAudience audience = mesh::DirectAudience::Everyone;
   std::filesystem::path inbox;
   /** --tone, --phone, --rules (LabAudio.h). */
   LabAudioOptions audio;
@@ -225,6 +231,13 @@ bool ParseArgs(int argc, char** argv, Options& out) {
       }
     } else if (arg == "--own-nodes-cold") {
       out.own_nodes_cold = true;
+    } else if (arg == "--audience" && i + 1 < argc) {
+      const auto audience = mesh::DirectAudienceFromName(argv[++i]);
+      if (!audience) {
+        std::cerr << "--audience: everyone, contacts, friendly or nobody\n";
+        return false;
+      }
+      out.audience = *audience;
     } else if (arg == "--inbox" && i + 1 < argc) {
       out.inbox = argv[++i];
     } else if (arg == "--tone" && i + 1 < argc) {
@@ -235,7 +248,8 @@ bool ParseArgs(int argc, char** argv, Options& out) {
       out.audio.rules = argv[++i];
     } else {
       std::cerr << "usage: pp-realtime-lab-node [--port N] [--serve] [--live] [--seed <multiaddr>]..."
-                   " [--own-node <multiaddr>[,...]]... [--own-nodes-cold] [--inbox <dir>] [--tone N [--phone "
+                   " [--own-node <multiaddr>[,...]]... [--own-nodes-cold]"
+                   " [--audience everyone|contacts|friendly|nobody] [--inbox <dir>] [--tone N [--phone "
                    "ios|android [--rules <variants>]]]\n";
       return false;
     }
@@ -510,8 +524,9 @@ private:
   /** The mesh's connectivity and media relay client, wired, the seeds dialable (the calls' and the live mode's). */
   void StartRelayClient() {
     mesh_config_.bootstrap_peers = options_.seeds;
-    // The lab's devices disclose their addresses to anyone (traversal is what it checks), as a product configured so.
-    mesh_config_.direct_connections = mesh::DirectAudience::Everyone;
+    // Anyone, unless --audience says else: traversal is what most cases check.
+    mesh_config_.direct_connections = options_.audience;
+    disclosure_.Publish({.audience = options_.audience});
     // Only a serving node carries others' group calls: a device that said it may would be picked, and refuse.
     mesh_config_.capabilities.media_relay = options_.serve;
     connectivity_ = std::make_unique<mesh::MeshConnectivity>();
@@ -602,6 +617,7 @@ private:
     mesh_deps.list_dht_nodes = []() { return std::vector<mesh::MeshDirectoryNode>{}; };
     mesh_deps.list_own_nodes = [this]() { return OwnNodes(); };
     mesh_deps.seed_dial_ok = []() { return true; };
+    mesh_deps.address_disclosure = &disclosure_;
     auto network = live::LiveMeshNetwork::Make(std::move(mesh_deps));
     if (!network) {
       Fail("ready", "live's binding: " + network.error().message);
@@ -1260,6 +1276,8 @@ private:
   std::shared_ptr<FakeCallChats> chats_ = std::make_shared<FakeCallChats>();
   std::unique_ptr<ContactsStore> contacts_;
   MeshConfig mesh_config_;
+  /** What `--audience` says, as calls read it. */
+  mesh::AddressDisclosureGate disclosure_;
   std::unique_ptr<mesh::MeshHost> host_;
   /** The product's protocols, advertised on the mesh's links while this lasts (MB003). */
   mesh::MeshRegistration protocols_;

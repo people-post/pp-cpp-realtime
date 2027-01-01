@@ -31,6 +31,8 @@ struct CallNodePorts {
   std::function<bool(const std::string& peer_id)> own_account_device;
   /** Privacy: `peer` may learn our listen addresses (and gets a signalling punch answer). Empty: anyone may. */
   std::function<bool(const std::string& peer)> may_learn_our_address;
+  /** Privacy: the Direct connections audience lets `peer` in, by a gate that is there. Empty: it does not. */
+  std::function<bool(const std::string& peer)> in_direct_audience;
   /** `account` is a contact, for "who can call me". Empty: nothing to judge by, so it is. */
   std::function<bool(const std::string& account)> knows_contact;
 

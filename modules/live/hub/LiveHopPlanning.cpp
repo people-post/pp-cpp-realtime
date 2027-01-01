@@ -118,7 +118,7 @@ void LiveHopPlanning::AskWhileRinging(const std::string& call_id, const std::vec
   questions_.Ask(call_id, asked);
 }
 
-void LiveHopPlanning::ProbeInvite(const std::string& call_id, const std::string& inviter) {
+void LiveHopPlanning::ProbeInvite(const std::string& call_id, const std::string& inviter, const bool inside_audience) {
   const std::optional<LivePlannedHop> plan = planned_hop_ ? planned_hop_(call_id) : std::nullopt;
   if (!plan || !deps_ || !deps_->relay) {
     return;
@@ -134,7 +134,9 @@ void LiveHopPlanning::ProbeInvite(const std::string& call_id, const std::string&
   ++probe_round_[call_id]; // answers to an earlier round are stale
   probe_planned_hop_[call_id] = planned.peer_id;
   not_asked_.erase(call_id);
-  if (const std::optional<std::string> dial_ma = ranking_.GuestHopMa(planned.peer_id, planned.multiaddr)) {
+  const std::optional<std::string> dial_ma =
+      inside_audience ? ranking_.GuestHopMa(planned.peer_id, planned.multiaddr) : std::nullopt;
+  if (dial_ma) {
     QuoteProbe(call_id, planned.peer_id, *dial_ma,
                ranking_.HoldsAddress(planned.peer_id, *dial_ma) ? std::string() : inviter);
   } else {
@@ -147,8 +149,12 @@ void LiveHopPlanning::ProbeInvite(const std::string& call_id, const std::string&
     if (others >= kOtherProbedHops) {
       break;
     }
-    if (hop.peer_id.empty() || hop.peer_id == planned.peer_id || hop.peer_id == local_peer_id || !hop.dialable) {
+    const bool is_planned = hop.peer_id == planned.peer_id;
+    if (hop.peer_id.empty() || hop.peer_id == local_peer_id || !hop.dialable || (is_planned && inside_audience)) {
       continue;
+    }
+    if (is_planned) {
+      not_asked_.erase(call_id);
     }
     QuoteProbe(call_id, hop.peer_id, hop.multiaddr);
     ++others;

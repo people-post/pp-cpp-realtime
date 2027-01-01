@@ -599,7 +599,7 @@ TEST_F(LiveMeshNetworkOnAHostTest, AnAddressIsOursByWhatWeHoldNotByWhatIsBooked)
   };
 
   planned = a_relay(9);
-  planning.ProbeInvite("call:1", "acct:b");
+  planning.ProbeInvite("call:1", "acct:b", /*inside_audience=*/true);
   settle();
   ASSERT_TRUE(hops.dial->IsDialable(planned.peer_id)) << "booked for the question";
   EXPECT_FALSE(ranking.HoldsAddress(planned.peer_id, planned.multiaddr));

@@ -526,6 +526,10 @@ CallNodePorts CallStack::MakeNodePorts() {
   };
   ports.local_listen_multiaddrs = [this]() { return network_->LocalListenAddrs(); };
   ports.may_learn_our_address = [this](const std::string& peer) { return network_->MayReachDirectly(peer).allowed; };
+  ports.in_direct_audience = [this](const std::string& peer) {
+    const LiveDirectAnswer answer = network_->MayReachDirectly(peer);
+    return answer.allowed && answer.gated;
+  };
   ports.knows_contact = [this](const std::string& account) { return network_->KnowsContact(account); };
   ports.local_mesh_peer_id = [this]() { return network_->LocalPeerId(); };
   ports.own_account_device = deps_.own_account_device;

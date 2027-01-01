@@ -636,6 +636,13 @@ then reached as this device knows it, or over a circuit. Wherever these rules as
 count this device's own addresses of it and a link that is up; a quote or an attach counts the address it booked itself
 too, never one that another question booked.
 
+**Whose invite may choose what is asked while it rings:** the relay an invite names is asked before the answer only for a
+caller inside the Direct connections audience (the account the invite was signed by; a product that gives calls no gate
+has nobody inside it). For a caller outside it, the relays this device contacts while it rings do not depend on what the
+invite names: the two it ranks best, at its own addresses of them, the named one only if it is one of those. The accept
+says nothing of a named relay that was not asked, except that a private address off this device's LAN is out of reach.
+After the answer the relay is used as for anyone.
+
 Not yet: a desktop Node in the call offering itself (first in its `reachable_hops`) for a small all-LAN call; load / RTT hints to choose among durable relays.
 
 History: [V021](../../projects/p2p-av-calls/DECISIONS.md#v021--blind-media-forwarder-11-p2p-soft-migrate-to-group-sfu) · V023 · V028 · V029 · V035 · V050 · [V054](../../projects/p2p-av-calls/DECISIONS.md#v054--one-hop-picker-durable-relays-first-for-the-group-sfu) (which retired two earlier overrides: a phone owner deferring its pick to a "durable media_relay Node", and a non-owner Node picking itself).
