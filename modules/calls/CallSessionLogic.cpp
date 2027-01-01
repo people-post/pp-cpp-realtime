@@ -33,25 +33,43 @@ bool CallSessionLogic::IsInviteExpired(const CallInviteDetail& invite, const int
 }
 
 int64_t CallSessionLogic::RelayInviteAgeMs(const int64_t relay_created_at_ms, const int64_t relay_server_time_ms) {
-  return relay_server_time_ms - relay_created_at_ms;
+  return relay_server_time_ms > relay_created_at_ms ? relay_server_time_ms - relay_created_at_ms : 0;
 }
 
 int64_t CallSessionLogic::DeltaRelayReceiverMs(const int64_t recv_local_ms, const int64_t relay_server_time_ms) {
   return recv_local_ms - relay_server_time_ms;
 }
 
+namespace {
+
+/** How long the relay says it held an invite; none when it does not say both of its times. */
+std::optional<int64_t> RelayAgeSaid(const std::optional<int64_t> created_at_ms,
+                                    const std::optional<int64_t> server_time_ms) {
+  if (!created_at_ms || !server_time_ms || *created_at_ms <= 0 || *server_time_ms <= 0) {
+    return std::nullopt;
+  }
+  return CallSessionLogic::RelayInviteAgeMs(*created_at_ms, *server_time_ms);
+}
+
+} // namespace
+
 bool CallSessionLogic::ShouldDropStaleInvite(const CallInviteDetail& invite, const int64_t now_ms,
                                              const std::optional<int64_t> relay_created_at_ms,
                                              const std::optional<int64_t> relay_server_time_ms) {
-  if (relay_created_at_ms && relay_server_time_ms && *relay_created_at_ms > 0 && *relay_server_time_ms > 0) {
-    const int64_t age = RelayInviteAgeMs(*relay_created_at_ms, *relay_server_time_ms);
-    return age > kDefaultCallInviteTtlMs + kCallInviteRelayAgeSlackMs;
+  if (const auto age = RelayAgeSaid(relay_created_at_ms, relay_server_time_ms)) {
+    return *age > kDefaultCallInviteTtlMs + kCallInviteRelayAgeSlackMs;
   }
   if (!invite.expires_at) {
     return false;
   }
   // Wire expiry past local now by more than skew slack → stale backlog, do not re-arm.
   return now_ms > *invite.expires_at + kCallInviteWireSkewSlackMs;
+}
+
+int64_t CallSessionLogic::InviteMadeAtMs(const int64_t now_ms, const std::optional<int64_t> relay_created_at_ms,
+                                         const std::optional<int64_t> relay_server_time_ms) {
+  const int64_t age = RelayAgeSaid(relay_created_at_ms, relay_server_time_ms).value_or(0);
+  return std::max<int64_t>(now_ms - age, 1);
 }
 
 std::vector<PendingCallInvite> CallSessionLogic::ExpirePendingInvites(std::vector<PendingCallInvite> invites,
@@ -194,10 +212,10 @@ int64_t CallSessionLogic::NextJoinStamp(const int64_t now_ms, const std::vector<
   int64_t stamp = now_ms;
   for (const std::optional<int64_t>& held : stamps_held) {
     if (held && *held >= stamp) {
-      stamp = *held + 1;
+      stamp = std::min(*held, kLatestStatedMs - 1) + 1;
     }
   }
-  return stamp;
+  return std::min(stamp, kLatestStatedMs);
 }
 
 size_t CallSessionLogic::CountDistinctInvitees(const std::vector<std::string>& invitees,

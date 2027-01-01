@@ -113,7 +113,7 @@ Roe<void> CallSessionWorkflow::WriteParticipant(const CallParticipant& row, cons
     }
   }
   auto written = sessions_.UpsertParticipant(row);
-  TellMediaWhoIsIn(row.call_id);
+  RowsWritten(row.call_id);
   return written;
 }
 
@@ -132,6 +132,11 @@ std::optional<CallMediaPeople> CallSessionWorkflow::PeopleJoined(const std::stri
     }
   }
   return people;
+}
+
+void CallSessionWorkflow::RowsWritten(const std::string& call_id) {
+  NoteJoinStamps(call_id);
+  TellMediaWhoIsIn(call_id);
 }
 
 void CallSessionWorkflow::TellMediaWhoIsIn(const std::string& call_id) {
@@ -1303,7 +1308,7 @@ void CallSessionWorkflow::TakePairFrom(const std::string& call_id, const std::st
     for (const std::string& who : applied->marked_gone) {
       authority.NoteMarkedGone(who, sender_identity);
     }
-    TellMediaWhoIsIn(call_id);
+    RowsWritten(call_id);
     NoteThoseJoinedSince(call_id, joined_before, *local);
   }
   auto joined = JoinedWithout(call_id, std::string());
@@ -1556,6 +1561,7 @@ Roe<void> CallSessionWorkflow::EndCallLocal(CallSession& session, const std::opt
   EndKeyStay(session.call_id);
   not_heard_.erase(session.call_id);
   left_sent_ms_.erase(session.call_id);
+  latest_join_stamp_.erase(session.call_id);
   live_calls_.Close(session.call_id, reason);
   // The decision is recorded before the media stops: nothing about a slow stop may leave the call looking live. The
   // stop itself never waits on the devices (L016).
@@ -1741,6 +1747,7 @@ Roe<void> CallSessionWorkflow::LeaveCall(const std::string& call_id, const LiveC
   EndKeyStay(call_id);
   not_heard_.erase(call_id);
   left_sent_ms_.erase(call_id);
+  latest_join_stamp_.erase(call_id);
   std::erase_if(remove_resends_, [&](const RemoveResend& resend) { return resend.call_id == call_id; });
   removed_sets_.erase(call_id); // the rows keep the counts
   epoch_moved_at_ms_.erase(call_id);
@@ -1949,7 +1956,10 @@ Roe<std::optional<std::string>> CallSessionWorkflow::HandleInboundInvite(const I
       return Answer{};
     }
   }
-  auto session = StoreRingingInvite(*invite, inviter, received.sent_at_ms, local_identity);
+  auto session = StoreRingingInvite(
+      *invite, inviter,
+      CallSessionLogic::InviteMadeAtMs(util::NowUnixMs(), received.relay_created_at_ms, received.relay_server_time_ms),
+      local_identity);
   if (!session) {
     return session.error();
   }
@@ -2133,7 +2143,8 @@ bool CallSessionWorkflow::ShouldIgnoreInvite(const CallInviteDetail& invite, con
   if (CallSessionLogic::ShouldDropStaleInvite(invite, now, relay_created_at_ms, relay_server_time_ms)) {
     if (invite.origin_group_id && !invite.origin_group_id->empty()) {
       // V053: too late to ring, not too late to join — the group's call may still be going on.
-      RecordMissedGroupCall(invite, sender_identity, local_identity, relay_created_at_ms.value_or(now));
+      RecordMissedGroupCall(invite, sender_identity, local_identity,
+                            CallSessionLogic::InviteMadeAtMs(now, relay_created_at_ms, relay_server_time_ms));
     }
     log().warning << "CallInvite dropped as stale call_id=" << pp::logging::LogId(invite.call_id)
                   << " expires_at=" << (invite.expires_at ? std::to_string(*invite.expires_at) : "none")
@@ -2152,7 +2163,7 @@ bool CallSessionWorkflow::ShouldIgnoreInvite(const CallInviteDetail& invite, con
 }
 
 Roe<CallSession> CallSessionWorkflow::StoreRingingInvite(const CallInviteDetail& invite, const std::string& inviter,
-                                                         const int64_t sent_at_ms, const std::string& local_identity) {
+                                                         const int64_t made_at_ms, const std::string& local_identity) {
   const int64_t now = util::NowUnixMs();
   PendingCallInvite pending;
   pending.call_id = invite.call_id;
@@ -2167,7 +2178,7 @@ Roe<CallSession> CallSessionWorkflow::StoreRingingInvite(const CallInviteDetail&
   pending.origin_group_id = invite.origin_group_id;
   pending.sfu_hint = invite.sfu_hint;
   pending.expires_at = now + kDefaultCallInviteTtlMs;
-  pending.created_at = sent_at_ms > 0 ? sent_at_ms : now;
+  pending.created_at = made_at_ms;
   pending.status = "pending";
   if (auto saved = sessions_.UpsertPendingInvite(pending); !saved) {
     return saved.error();
@@ -2239,6 +2250,21 @@ void CallSessionWorkflow::SeedInviteRoster(const CallInviteDetail& invite, const
     self.brought_by = invite.brought_by;
   }
   (void)WriteParticipant(self);
+}
+
+void CallSessionWorkflow::NoteJoinStamps(const std::string& call_id) {
+  if (auto session = sessions_.LoadSession(call_id);
+      !session || !session->has_value() || (*session)->state == CallSessionState::Ended) {
+    return; // nobody is let into it from here; the rows are kept
+  }
+  if (auto rows = sessions_.ListParticipants(call_id)) {
+    for (const CallParticipant& row : *rows) {
+      if (row.joined_at) {
+        int64_t& latest = latest_join_stamp_[call_id];
+        latest = std::max(latest, *row.joined_at);
+      }
+    }
+  }
 }
 
 void CallSessionWorkflow::TakeSendersDevice(const std::string& call_id, const std::string& device, std::string& stated,
@@ -2430,14 +2456,9 @@ Roe<std::optional<CallSession>> CallSessionWorkflow::CommitRemoteJoin(const Call
   participant.state = CallParticipantState::Joined;
   participant.media.audio_muted = accept.audio_muted;
   participant.media.video_enabled = accept.video_enabled;
-  // After every join this device holds for the call, its own included: the join order is never a tie (V021).
-  std::vector<std::optional<int64_t>> stamps_held;
-  if (auto joined = call_queries::JoinedParticipants(sessions_, accept.call_id)) {
-    for (const CallParticipant& p : *joined) {
-      stamps_held.push_back(p.joined_at);
-    }
-  }
-  participant.joined_at = CallSessionLogic::NextJoinStamp(util::NowUnixMs(), stamps_held);
+  // After every join seen in the call, this device's own and those who left included: the join order is never a tie (V021).
+  NoteJoinStamps(accept.call_id);
+  participant.joined_at = CallSessionLogic::NextJoinStamp(util::NowUnixMs(), {latest_join_stamp_[accept.call_id]});
   if (auto saved = WriteParticipant(participant); !saved) {
     return saved.error();
   }
@@ -2822,7 +2843,7 @@ Roe<void> CallSessionWorkflow::HandleInboundRoster(const std::string& detail_jso
   auto applied = ApplyCallRosterToStore(sessions_, *roster, local ? *local : std::string(), sender_identity);
   ApplyRemovedSet(roster->call_id, local ? *local : std::string()); // rows this roster wrote
   if (!applied) {
-    TellMediaWhoIsIn(roster->call_id); // rows it wrote before the error count too
+    RowsWritten(roster->call_id); // rows it wrote before the error count too
     return applied.error();
   }
   for (const std::string& who : applied->demotions_refused) {
@@ -2835,7 +2856,7 @@ Roe<void> CallSessionWorkflow::HandleInboundRoster(const std::string& detail_jso
     AskForAcceptsThatDidNotCome(roster->call_id, *local);
     SendAcceptAgainIfAsked(*roster, sender_identity, *local);
   }
-  TellMediaWhoIsIn(roster->call_id);
+  RowsWritten(roster->call_id);
   const std::vector<std::string> joined_after =
       call_queries::JoinedRemoteIdentities(sessions_, roster->call_id, local ? *local : std::string());
   if (local && !applied->marked_gone.empty()) {
@@ -3179,6 +3200,7 @@ void CallSessionWorkflow::EndOurPartToRejoin(const std::string& call_id, const s
   EndKeyStay(call_id);
   not_heard_.erase(call_id);
   left_sent_ms_.erase(call_id);
+  latest_join_stamp_.erase(call_id);
   std::erase_if(remove_resends_, [&](const RemoveResend& resend) { return resend.call_id == call_id; });
   removed_sets_.erase(call_id); // the rows keep the counts
   epoch_moved_at_ms_.erase(call_id);

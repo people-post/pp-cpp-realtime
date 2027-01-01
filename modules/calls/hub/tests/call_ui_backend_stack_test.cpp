@@ -29,6 +29,7 @@
 
 #include <gtest/gtest.h>
 #include <optional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <thread>
@@ -460,8 +461,8 @@ TEST_F(CallUiBackendStackTest, ContactsOnlyCallAudienceDropsAStrangersInvite) {
   EXPECT_EQ(ui_->LastRingCallId(), "call:contact");
 }
 
-// When the blocked call was made: the relay's time, else the time its sender says; none when neither does.
-TEST_F(CallUiBackendStackTest, ABlockedCallIsOfWhenTheRelayTookItElseOfWhenItWasSent) {
+// When the blocked call was made, by this device's clock: when its invite came, less how long the relay says it held it.
+TEST_F(CallUiBackendStackTest, ABlockedCallIsOfWhenItsInviteCameLessTheRelaysWait) {
   ListenForBlocked();
   stack_->SetCallInvitePolicy(CallInvitePolicy::Contacts);
   CallInviteDetail invite;
@@ -472,15 +473,24 @@ TEST_F(CallUiBackendStackTest, ABlockedCallIsOfWhenTheRelayTookItElseOfWhenItWas
   InboundCallControl received =
       ControlFrom(CallControlType::CallInvite, CallControlCodec::EncodeInvite(invite).value(), "account:peer");
   received.sent_at_ms = 5'000;
-  ASSERT_TRUE(inbound_.Deliver(Relayed(received, 7'000, 7'100)));
+  constexpr int64_t kHour = 3'600'000;
+  const int64_t before = util::NowUnixMs();
+  ASSERT_TRUE(inbound_.Deliver(Relayed(received, 7'000, 7'000 + kHour)));
+  ASSERT_TRUE(inbound_.Deliver(received));
+  received.sent_at_ms = std::numeric_limits<int64_t>::max();
   ASSERT_TRUE(inbound_.Deliver(received));
   received.sent_at_ms = 0;
   ASSERT_TRUE(inbound_.Deliver(received));
   AppRuntime::RunUIAndOwnerTasks();
-  ASSERT_EQ(blocked_.size(), 3u);
-  EXPECT_EQ(blocked_[0].created_at_ms, 7'000);
-  EXPECT_EQ(blocked_[1].created_at_ms, 5'000);
-  EXPECT_EQ(blocked_[2].created_at_ms, BlockedCallInvite{}.created_at_ms);
+  const int64_t after = util::NowUnixMs();
+  ASSERT_EQ(blocked_.size(), 4u);
+  for (size_t i = 0; i < blocked_.size(); ++i) {
+    SCOPED_TRACE(i);
+    const int64_t age = i == 0 ? kHour : 0;
+    ASSERT_TRUE(blocked_[i].created_at_ms);
+    EXPECT_GE(*blocked_[i].created_at_ms, before - age);
+    EXPECT_LE(*blocked_[i].created_at_ms, after - age);
+  }
 }
 
 // The dropped invite is told to this device's UI — once, with its call id and the setting — and still nothing goes back

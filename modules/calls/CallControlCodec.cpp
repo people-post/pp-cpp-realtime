@@ -132,9 +132,8 @@ Object EncodeRosterEntry(const CallRosterEntry& entry) {
  * with it stays in range. One outside is held to the nearer end.
  */
 std::optional<int64_t> ReadStatedMs(const Object& json, const char* key) {
-  constexpr int64_t kLatestMs = 253'402'300'799'999;
   const std::optional<int64_t> stated = json.getIf<int64_t>(key);
-  return stated ? std::optional(std::clamp<int64_t>(*stated, 0, kLatestMs)) : std::nullopt;
+  return stated ? std::optional(std::clamp<int64_t>(*stated, 0, kLatestStatedMs)) : std::nullopt;
 }
 
 void ReadParticipants(const Object& json, std::vector<CallRosterEntry>& participants) {

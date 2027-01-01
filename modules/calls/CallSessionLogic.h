@@ -21,7 +21,7 @@ public:
   static bool IsInviteExpired(const PendingCallInvite& invite, int64_t now_ms);
   static bool IsInviteExpired(const CallInviteDetail& invite, int64_t now_ms);
 
-  /** Relay age of an inbox-delivered invite (T_relay_now - T_relay_create). */
+  /** Relay age of an inbox-delivered invite (T_relay_now - T_relay_create); never under 0. */
   static int64_t RelayInviteAgeMs(int64_t relay_created_at_ms, int64_t relay_server_time_ms);
   /** Receiver local clock minus relay now (Δ_relay_receiver). */
   static int64_t DeltaRelayReceiverMs(int64_t recv_local_ms, int64_t relay_server_time_ms);
@@ -32,6 +32,12 @@ public:
   static bool ShouldDropStaleInvite(const CallInviteDetail& invite, int64_t now_ms,
                                     std::optional<int64_t> relay_created_at_ms,
                                     std::optional<int64_t> relay_server_time_ms);
+  /**
+   * When an invite that came at `now_ms` was made, by this device's clock: then, less the relay age when both samples are
+   * present; never before 1. Its sender's clock, and the relay's, say no time of day here.
+   */
+  static int64_t InviteMadeAtMs(int64_t now_ms, std::optional<int64_t> relay_created_at_ms,
+                                std::optional<int64_t> relay_server_time_ms);
 
   /** Mark pending invites past expires_at as expired/missed. Returns updated rows. */
   static std::vector<PendingCallInvite> ExpirePendingInvites(std::vector<PendingCallInvite> invites, int64_t now_ms);
@@ -93,16 +99,18 @@ public:
   static bool ShouldAutoLeaveOutboundUnanswered(bool outbound_calling, bool media_active, int64_t session_created_at_ms,
                                                 int64_t now_ms, int64_t ttl_ms = kDefaultCallInviteTtlMs);
 
-  /** Join stamp the roster carries for `identity` (the sender's clock), if any. */
+  /** Join stamp the roster carries for `identity`, if any. */
   static std::optional<int64_t> RosterJoinStamp(const std::vector<CallRosterEntry>& participants,
                                                 const std::string& identity);
   /** A joined entry the roster carries no stamp for: this device's receipt time (still earlier than later acceptors). */
   static int64_t LocalJoinStampFallback(const CallSession& session);
   /**
    * The stamp a join this device records gets (V050: the inviter stamps each join): `now_ms`, or one past the latest
-   * join stamp it holds for the call when that is not earlier. A join is never stamped at or before one this device
-   * already has, its own included, so "joined first", and so the sticky initiator (V021, SelectCallInitiator), is the
-   * order the joins came in, never the tie-break between equal stamps (the lower identity).
+   * join stamp seen in the call when that is not earlier. A stamp is a count that each who lets someone in raises above
+   * every one they have seen, so it orders the joins: "joined first", and with it the sticky initiator (V021,
+   * SelectCallInitiator), is the order the joins came in, never the tie-break between equal stamps (the lower identity).
+   * Only the talk time a call's summary shows reads it as a time. It ends where the others read none later
+   * (kLatestStatedMs): a join after one stamped there is stamped the same, and is not told as newer.
    */
   static int64_t NextJoinStamp(int64_t now_ms, const std::vector<std::optional<int64_t>>& stamps_held);
   /** Distinct invitees other than `local_identity` (empty ids skipped). */
