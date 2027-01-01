@@ -57,7 +57,7 @@ set(PP_HEADLESS ON)         # media's types alone (no devices, no SDL3), no call
 include(FetchContent)
 FetchContent_Declare(pp_cpp_realtime
   GIT_REPOSITORY https://github.com/people-post/pp-cpp-realtime.git
-  GIT_TAG v2.0.1)
+  GIT_TAG v2.1.0)
 FetchContent_MakeAvailable(pp_cpp_realtime)   # or add_subdirectory(<checkout>), or pp_pin + pp_pin_make_available
 target_link_libraries(your_target PRIVATE pp_live_hub)
 ```
