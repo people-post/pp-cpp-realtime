@@ -669,6 +669,32 @@ public:
   std::vector<Contact> rows;
 };
 
+// Of two contacts' relays, the one on this device's subnet goes first, and the subnet is read at each ranking.
+TEST(LiveHopRankingTest, TheRelayOnOurSubnetNowGoesFirst) {
+  Rig rig({});
+  Accounts accounts;
+  for (const auto& [peer, host] : {std::pair{kPeers[0], "10.1.0.10"}, std::pair{kPeers[1], "10.2.0.10"}}) {
+    Contact contact;
+    contact.ids = {core::ContactId{.kind = core::ContactIdKind::PeerId, .value = peer, .primary = true}};
+    contact.multiaddrs = {"/ip4/" + std::string(host) + "/udp/4001/adp/2/p2p/" + peer};
+    accounts.rows.push_back(contact);
+    rig.dial.dialable.insert(peer);
+  }
+  LiveHopRanking ranking{accounts};
+  std::string listen = "/ip4/10.1.0.3/udp/4001/adp/2/p2p/12D3KooWSelf";
+  rig.deps.resolve_local_listen = [&listen] { return listen; };
+  rig.deps.peer_has_media_relay = [](const std::string&) { return true; };
+  rig.deps.local_listen_multiaddr = "/ip4/10.9.0.3/udp/4001/adp/2/p2p/12D3KooWSelf"; // not read
+  ranking.SetMediaRelayDeps(&rig.deps);
+  const auto first = [&ranking] {
+    const auto ranked = ranking.Ranked();
+    return ranked.size() == 2 ? ranked.front().peer_id : "ranked: " + std::to_string(ranked.size());
+  };
+  EXPECT_EQ(first(), kPeers[0]);
+  listen = "/ip4/10.2.0.3/udp/4001/adp/2/p2p/12D3KooWSelf";
+  EXPECT_EQ(first(), kPeers[1]);
+}
+
 /** V071: a device at 10.1.0.3 whose person has nodes; two seeds beside them. */
 struct OwnNodesRig {
   OwnNodesRig() {

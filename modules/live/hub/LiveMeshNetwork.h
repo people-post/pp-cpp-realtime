@@ -228,6 +228,8 @@ private:
   /** The connectivity while open; null after. */
   mesh::MeshConnectivity* Connectivity() const;
   mesh::MeshHost* Host() const;
+  /** LiveHopRelayDeps::resolve_local_listen: the best advertised address, else the bound one (a wildcard: none). */
+  std::string LocalListenForRanking() const;
 
   Deps deps_;
   /** Shared with the hooks, which may outlive this. */

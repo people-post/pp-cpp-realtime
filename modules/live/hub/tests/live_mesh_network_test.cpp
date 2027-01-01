@@ -32,6 +32,7 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <thread>
 #include <unordered_set>
@@ -366,6 +367,35 @@ TEST_F(LiveMeshNetworkTest, ARelayIsWhoSaidSoOrWhoTheDirectoryLists) {
   EXPECT_TRUE(hops.friendly_devices().empty()) << "nor the policy";
 }
 
+/** A socket in memory: once `dead`, it takes no more until it is opened again, on `reopens_as`. */
+class ReopeningIo final : public pp::adp::DatagramIo {
+public:
+  ReopeningIo(std::shared_ptr<pp::adp::DatagramIo> io, std::shared_ptr<pp::adp::DatagramIo> reopens_as)
+      : io_(std::move(io)), reopens_as_(std::move(reopens_as)) {}
+  Roe<void> SendTo(const pp::adp::IpEndpoint& peer, std::span<const uint8_t> datagram) override {
+    return io_->SendTo(peer, datagram);
+  }
+  Roe<std::optional<std::pair<pp::adp::IpEndpoint, std::vector<uint8_t>>>> RecvFrom() override {
+    if (dead) {
+      return Error("recvfrom errno=57");
+    }
+    return io_->RecvFrom();
+  }
+  pp::adp::IpEndpoint LocalEndpoint() const override { return io_->LocalEndpoint(); }
+  Roe<void> Reopen() override {
+    if (std::exchange(dead, false)) {
+      io_ = reopens_as_;
+    }
+    return {};
+  }
+
+  bool dead = false;
+
+private:
+  std::shared_ptr<pp::adp::DatagramIo> io_;
+  std::shared_ptr<pp::adp::DatagramIo> reopens_as_;
+};
+
 /** A running mesh of one device, on a network in memory. */
 class LiveMeshNetworkOnAHostTest : public ::testing::Test {
 protected:
@@ -384,8 +414,10 @@ protected:
     config.identity.ml_dsa_public_key = std::move(keys->public_key);
     config.local_peer_id = *id;
     config.link_config = mesh::test::AmpMeshTestLinkConfig();
-    auto stack =
-        pp::amp::AmpStack::Create(std::make_shared<pp::adp::MemoryDatagramIo>(net_, at), clock_, std::move(config));
+    io_ = std::make_shared<ReopeningIo>(
+        std::make_shared<pp::adp::MemoryDatagramIo>(net_, at),
+        std::make_shared<pp::adp::MemoryDatagramIo>(net_, pp::adp::IpEndpoint::V4(10, 0, 0, 1, 1001)));
+    auto stack = pp::amp::AmpStack::Create(io_, clock_, std::move(config));
     ASSERT_TRUE(stack);
     auto listen = pp::amp::FormatAdpMultiaddr(at, *id);
     ASSERT_TRUE(listen);
@@ -415,6 +447,7 @@ protected:
 
   std::shared_ptr<pp::adp::VirtualClock> clock_ = std::make_shared<pp::adp::VirtualClock>(1'000'000);
   std::shared_ptr<pp::adp::MemoryDatagramHub> net_ = std::make_shared<pp::adp::MemoryDatagramHub>();
+  std::shared_ptr<ReopeningIo> io_;
   mesh::MeshHost host_{mesh::MeshExecutors{}, MetricsRegistry::Global()};
   live_testing::LiveTestMesh mesh_;
 };
@@ -452,6 +485,38 @@ TEST_F(LiveMeshNetworkOnAHostTest, ADeviceIsARelayOnlyWhileItsMeshSaysItServes) 
   config->node_enabled = false;
   EXPECT_FALSE((*network)->ServesMediaRelay()) << "a client never is one, whatever its mesh serves (V030)";
   EXPECT_FALSE((*network)->HopRelay(device).MayHostHop());
+}
+
+// The relay deps are bound once, when the mesh comes up; the socket may come back on another port after that.
+TEST_F(LiveMeshNetworkOnAHostTest, TheAddressesARankingReadsAreTheSocketsNow) {
+  LiveMeshNetwork::Deps deps = mesh_.Deps();
+  deps.host = [this] { return &host_; };
+  auto network = LiveMeshNetwork::Make(std::move(deps));
+  ASSERT_TRUE(network);
+  LiveDevice device;
+  const LiveHopRelayDeps hops = (*network)->HopRelay(device);
+  EXPECT_NE(hops.LocalListen().find("/udp/1000/"), std::string::npos) << hops.LocalListen();
+  ASSERT_FALSE(hops.resolve_local_advertise().empty());
+
+  std::optional<mesh::UdpSocketCheck> check;
+  host_.SetOnUdpSocketCheck([&check](const mesh::UdpSocketCheck& told) { check = told; });
+  io_->dead = true;
+  host_.EnsureUdpSocketAlive(mesh::UdpSocketCheckReason::Requested);
+  for (int i = 0; i < 100 && !check; ++i) {
+    host_.Tick();
+    clock_->Advance(50);
+  }
+  host_.SetOnUdpSocketCheck({});
+  ASSERT_TRUE(check && check->port_changed);
+  EXPECT_NE(hops.LocalListen().find("/udp/1001/"), std::string::npos) << hops.LocalListen();
+  const std::vector<std::string> advertised = hops.resolve_local_advertise();
+  ASSERT_FALSE(advertised.empty());
+  for (const std::string& address : advertised) {
+    EXPECT_EQ(address.find("/udp/1000/"), std::string::npos) << address;
+  }
+
+  (*network)->Close();
+  EXPECT_TRUE(hops.LocalListen().empty());
 }
 
 // What orders the relays in a room without internet: this device dials one out there, hears nobody outside, and the mesh

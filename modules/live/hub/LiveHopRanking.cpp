@@ -86,7 +86,7 @@ std::vector<mesh::MeshHopCandidate> LiveHopRanking::RankedByKind() const {
       hop.residual_capacity = ResidualCapacityForLoad(deps_->hop_load(hop.peer_id)); // full / draining: dropped
     }
   }
-  auto ranked = RankMediaHopsEscalating(std::move(merged), deps_->prefer_contacts, deps_->local_listen_multiaddr);
+  auto ranked = RankMediaHopsEscalating(std::move(merged), deps_->prefer_contacts, deps_->LocalListen());
   if (const std::string self = LocalPeerId(); !self.empty()) {
     ranked = ExcludeSelfHop(std::move(ranked), self);
   }
@@ -385,8 +385,8 @@ std::vector<std::string> LiveHopRanking::LocalAdvertiseMas() const {
   if (!deps_->local_advertise_multiaddrs.empty()) {
     return deps_->local_advertise_multiaddrs;
   }
-  if (!deps_->local_listen_multiaddr.empty()) {
-    return {deps_->local_listen_multiaddr};
+  if (std::string listen = deps_->LocalListen(); !listen.empty()) {
+    return {std::move(listen)};
   }
   return {};
 }
