@@ -109,7 +109,8 @@ public:
    * join stamp seen in the call when that is not earlier. A stamp is a count that each who lets someone in raises above
    * every one they have seen, so it orders the joins: "joined first", and with it the sticky initiator (V021,
    * SelectCallInitiator), is the order the joins came in, never the tie-break between equal stamps (the lower identity).
-   * Only the talk time a call's summary shows reads it as a time.
+   * Only the talk time a call's summary shows reads it as a time. It ends where the others read none later
+   * (kLatestStatedMs): a join after one stamped there is stamped the same, and is not told as newer.
    */
   static int64_t NextJoinStamp(int64_t now_ms, const std::vector<std::optional<int64_t>>& stamps_held);
   /** Distinct invitees other than `local_identity` (empty ids skipped). */

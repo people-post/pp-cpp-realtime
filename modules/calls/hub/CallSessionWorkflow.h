@@ -711,7 +711,8 @@ private:
   void NoteJoinStamps(const std::string& call_id);
   /**
    * Per call: the latest join stamp seen in it, which the next join this device records goes above (NextJoinStamp). Kept
-   * beside the rows, since a row that rings again holds none. Gone when this device's part in the call ends.
+   * beside the rows, since a row that rings again holds none. Gone when this device's part in the call ends, also by a
+   * restart: in the call again, it starts from the rows, and a stamp only it held is not gone above.
    */
   std::map<std::string, int64_t> latest_join_stamp_;
   /** `who` is in the call now: the key's coordinator sends them its key. */

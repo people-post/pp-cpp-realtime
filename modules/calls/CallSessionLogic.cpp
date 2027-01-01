@@ -212,10 +212,10 @@ int64_t CallSessionLogic::NextJoinStamp(const int64_t now_ms, const std::vector<
   int64_t stamp = now_ms;
   for (const std::optional<int64_t>& held : stamps_held) {
     if (held && *held >= stamp) {
-      stamp = *held + 1;
+      stamp = std::min(*held, kLatestStatedMs - 1) + 1;
     }
   }
-  return stamp;
+  return std::min(stamp, kLatestStatedMs);
 }
 
 size_t CallSessionLogic::CountDistinctInvitees(const std::vector<std::string>& invitees,

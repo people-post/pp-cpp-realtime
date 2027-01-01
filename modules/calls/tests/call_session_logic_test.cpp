@@ -708,6 +708,12 @@ TEST(CallSessionLogicTest, AJoinIsStampedAfterEveryJoinHeld) {
   EXPECT_EQ(CallSessionLogic::NextJoinStamp(1000, {1000}), 1001) << "the inviter's own stamp, in the same millisecond";
   EXPECT_EQ(CallSessionLogic::NextJoinStamp(1000, {1000, 1001}), 1002) << "two joins in that millisecond already";
   EXPECT_EQ(CallSessionLogic::NextJoinStamp(1000, {1005}), 1006) << "a stamp ahead of this clock (the roster's)";
+  constexpr int64_t kLast = kLatestStatedMs;
+  EXPECT_EQ(CallSessionLogic::NextJoinStamp(1000, {kLast - 1}), kLast);
+  for (const int64_t held : {kLast, kLast + 1, std::numeric_limits<int64_t>::max()}) {
+    EXPECT_EQ(CallSessionLogic::NextJoinStamp(1000, {held}), kLast) << held << ": none is read for later";
+  }
+  EXPECT_EQ(CallSessionLogic::NextJoinStamp(1000, {std::numeric_limits<int64_t>::min()}), 1000);
 }
 
 /** The least and the most a number on the wire holds, as its text. */
@@ -727,10 +733,14 @@ TEST(CallControlCodecTest, AnInvitesEndAtTheLeastOrTheMostIsJudged) {
   }
 }
 
-// A roster's join stamps at the ends of the number's range: our next join is stamped after them.
-TEST(CallControlCodecTest, ARostersStampsAtTheLeastAndTheMostAreCountedOnFrom) {
+// A roster's join stamps at the ends of their range: our next join is stamped after them while there is a later one, and
+// every other device reads the stamp we gave.
+TEST(CallControlCodecTest, ARostersStampsAtTheEndsOfTheirRangeAreCountedOnFrom) {
   constexpr int64_t kNow = 2'000'000'000'000;
-  for (const char* joined_at : {kLeastText, kMostText}) {
+  const std::string last = std::to_string(kLatestStatedMs);
+  const std::string before_last = std::to_string(kLatestStatedMs - 1);
+  for (const std::string& joined_at : {std::string(kLeastText), before_last, last, std::string(kMostText)}) {
+    SCOPED_TRACE(joined_at);
     auto roster = CallControlCodec::DecodeRoster(
         std::string(R"({"call_id":"call:x","participants":[{"identity":"account:a","state":"joined","joined_at":)") +
         joined_at + "}]}");
@@ -740,7 +750,11 @@ TEST(CallControlCodecTest, ARostersStampsAtTheLeastAndTheMostAreCountedOnFrom) {
     ASSERT_TRUE(held);
     const int64_t next = CallSessionLogic::NextJoinStamp(kNow, {held});
     EXPECT_GE(next, kNow);
-    EXPECT_GT(next, *held);
+    EXPECT_EQ(next > *held, *held < kLatestStatedMs);
+    roster->participants[0].joined_at = next;
+    const auto read = CallControlCodec::DecodeRoster(CallControlCodec::EncodeRoster(*roster).value());
+    ASSERT_TRUE(read) << read.error().message;
+    EXPECT_EQ(read->participants.at(0).joined_at, next);
   }
 }
 

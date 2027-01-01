@@ -47,6 +47,8 @@ inline constexpr int64_t kCallInviteRelayAgeSlackMs = 5'000;
  * to be this far past local now before dropping (clock skew). Beyond this, do not re-arm.
  */
 inline constexpr int64_t kCallInviteWireSkewSlackMs = 120'000;
+/** The end of the year 9999 (Unix ms): no time, and no join stamp, a call message states is read for later. */
+inline constexpr int64_t kLatestStatedMs = 253'402'300'799'999;
 
 enum class CallMediaMode : uint8_t { Voice = 0, Video = 1 };
 
