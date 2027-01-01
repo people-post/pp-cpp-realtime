@@ -18,7 +18,7 @@ namespace pp::live {
 
 struct MediaRelayAttachRequest {
   std::string hop_peer_id;
-  /** Dial hint; registered as the hop's endpoint (and its backoff cleared) when set. */
+  /** Dial hint; registered as the hop's endpoint (and its backoff cleared) when it is a whole address that names the hop. */
   std::string hop_multiaddr;
   /** Opaque session id / auth for AcceptAndAttach (a call id today). */
   std::string session_id;

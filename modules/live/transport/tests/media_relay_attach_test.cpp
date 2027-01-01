@@ -1,4 +1,5 @@
 #include "live/transport/MediaRelayAttach.h"
+#include "live/transport/RelayAddress.h"
 
 #include <gtest/gtest.h>
 
@@ -9,11 +10,14 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace pp::live {
 namespace {
 
 constexpr const char* kHop = "12D3KooWRelayHop";
+/** Where it is. */
+constexpr const char* kAt = "/ip4/203.0.113.9/udp/1/adp/2/p2p/12D3KooWRelayHop";
 
 class FakeDial final : public mesh::IDialRegistry {
 public:
@@ -170,7 +174,7 @@ TEST_F(MediaRelayAttachTest, DialableHopQuotesThenAttachesWithOpaqueSession) {
   bool framed = false;
   MediaRelayAttachHooks hooks;
   hooks.on_frame = [&framed](mesh::MediaDataFrame) { framed = true; };
-  auto out = Run(Request("/ip4/203.0.113.9/udp/1/adp/2/p2p/12D3KooWRelayHop"), std::move(hooks));
+  auto out = Run(Request(kAt), std::move(hooks));
   ASSERT_TRUE(out && *out) << (out ? out->error().message : "no completion");
   EXPECT_EQ((*out)->quote_id, "q-1");
   EXPECT_EQ((*out)->a_up_bps, 32000);
@@ -186,11 +190,11 @@ TEST_F(MediaRelayAttachTest, DialableHopQuotesThenAttachesWithOpaqueSession) {
 
 // `within` bounds the quote and the attach together: the attach gets what the quote left, and none if it left none.
 TEST_F(MediaRelayAttachTest, TheAttachHasWhatTheQuoteLeftOfTheWholeTime) {
-  ASSERT_TRUE(Run(Request("/ip4/203.0.113.9/udp/1")));
+  ASSERT_TRUE(Run(Request(kAt)));
   EXPECT_EQ(relay_.quote_timeout_ms, 5'000);
   EXPECT_EQ(relay_.attach_timeout_ms, 8'000) << "each its own time, without a bound";
 
-  MediaRelayAttachRequest bounded = Request("/ip4/203.0.113.9/udp/1");
+  MediaRelayAttachRequest bounded = Request(kAt);
   bounded.within = std::chrono::hours(1);
   ASSERT_TRUE(Run(bounded));
   EXPECT_EQ(relay_.attach_timeout_ms, 8'000) << "never more than its own";
@@ -209,6 +213,58 @@ TEST_F(MediaRelayAttachTest, TheAttachHasWhatTheQuoteLeftOfTheWholeTime) {
   ASSERT_FALSE(*out);
   EXPECT_EQ(out->error().GetCode(), mesh::MediaRelayErr::Timeout);
   EXPECT_EQ(relay_.attaches, attaches);
+}
+
+/** What says nothing of where kHop is: an address of another peer, of two, of none, and what is no address. */
+const std::vector<std::string>& NotItsAddresses() {
+  static const std::string host = "/ip4/203.0.113.9/udp/1/adp/2";
+  static const std::string its = std::string("/p2p/") + kHop;
+  static const std::vector<std::string> all = {
+      host + "/p2p/12D3KooWSomeoneElse",
+      host + "/p2p/12D3KooWSomeoneElse" + its,
+      host + its + "/p2p/12D3KooWSomeoneElse",
+      host + its + its,
+      host + "/p2p/",
+      host + "/p2p/not a peer id",
+      host + its + "/",
+      host,
+      "/ip4/203.0.113.9/udp/1" + its,
+      its,
+      kHop,
+  };
+  return all;
+}
+
+// An address that does not say where the relay is: nothing is registered, and the relay is reached as without one.
+TEST_F(MediaRelayAttachTest, OnlyAnAddressOfTheRelayIsRegistered) {
+  for (const std::string& address : NotItsAddresses()) {
+    SCOPED_TRACE(address);
+    dial_.relay_routes.clear();
+    reach_.calls = 0;
+    auto attached = Run(Request(address));
+    ASSERT_TRUE(attached && *attached);
+    EXPECT_EQ(reach_.calls, 1);
+    dial_.relay_routes.clear();
+    std::optional<mesh::MediaRelayRoe<mesh::MediaRelayQuote>> quoted;
+    QuoteMediaRelayAsync(Ports(), Request(address),
+                         [&quoted](mesh::MediaRelayRoe<mesh::MediaRelayQuote> r) { quoted = std::move(r); });
+    ASSERT_TRUE(quoted && *quoted);
+    EXPECT_EQ(reach_.calls, 2);
+    EXPECT_TRUE(dial_.endpoints.empty());
+    EXPECT_EQ(dial_.clear_backoff, 0);
+  }
+}
+
+TEST_F(MediaRelayAttachTest, AnAddressOfTheRelayIsAWholeOneThatNamesIt) {
+  EXPECT_TRUE(IsAddressOfRelay(kAt, kHop));
+  EXPECT_TRUE(IsAddressOfRelay(std::string("/ip6/2001:db8::9/udp/1/adp/2/p2p/") + kHop, kHop));
+  EXPECT_TRUE(IsAddressOfRelay(std::string("/dns4/relay.example/udp/1/adp/2/p2p/") + kHop, kHop));
+  for (const std::string& address : NotItsAddresses()) {
+    EXPECT_FALSE(IsAddressOfRelay(address, kHop)) << address;
+  }
+  EXPECT_FALSE(IsAddressOfRelay("", kHop));
+  EXPECT_FALSE(IsAddressOfRelay("", "")) << "nobody's";
+  EXPECT_FALSE(IsAddressOfRelay("/ip4/203.0.113.9/udp/1/adp/2/p2p/", ""));
 }
 
 TEST_F(MediaRelayAttachTest, UndialableHopUsesServiceReachFirst) {
@@ -233,7 +289,7 @@ TEST_F(MediaRelayAttachTest, QuoteGateRejectsWithoutAttaching) {
   hooks.accept_quote = [](const mesh::MediaRelayQuote& q) -> Roe<void> {
     return q.rate > 0 ? Roe<void>(Error("paid hop")) : Roe<void>();
   };
-  auto out = Run(Request("/ip4/203.0.113.9/udp/1"), std::move(hooks));
+  auto out = Run(Request(kAt), std::move(hooks));
   ASSERT_TRUE(out);
   ASSERT_FALSE(*out);
   EXPECT_EQ(out->error().GetCode(), mesh::MediaRelayErr::QuoteDeclined);
@@ -244,7 +300,7 @@ TEST_F(MediaRelayAttachTest, QuoteGateRejectsWithoutAttaching) {
 TEST_F(MediaRelayAttachTest, NoLongerWantedAbortsAfterQuote) {
   MediaRelayAttachHooks hooks;
   hooks.still_wanted = []() { return false; };
-  auto out = Run(Request("/ip4/203.0.113.9/udp/1"), std::move(hooks));
+  auto out = Run(Request(kAt), std::move(hooks));
   ASSERT_TRUE(out);
   ASSERT_FALSE(*out);
   EXPECT_EQ(out->error().GetCode(), mesh::MediaRelayErr::Aborted);
@@ -254,14 +310,14 @@ TEST_F(MediaRelayAttachTest, NoLongerWantedAbortsAfterQuote) {
 
 TEST_F(MediaRelayAttachTest, RelayRefusalsSurface) {
   relay_.quote_ok = false;
-  auto quoted = Run(Request("/ip4/203.0.113.9/udp/1"));
+  auto quoted = Run(Request(kAt));
   ASSERT_TRUE(quoted);
   ASSERT_FALSE(*quoted);
   EXPECT_EQ(quoted->error().GetCode(), mesh::MediaRelayErr::HopBusy) << "the hop's code passes through";
 
   relay_.quote_ok = true;
   relay_.attach_ok = false;
-  auto attached = Run(Request("/ip4/203.0.113.9/udp/1"));
+  auto attached = Run(Request(kAt));
   ASSERT_TRUE(attached);
   ASSERT_FALSE(*attached);
   EXPECT_EQ(attached->error().GetCode(), mesh::MediaRelayErr::AuthFailed);

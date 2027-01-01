@@ -288,7 +288,7 @@ protected:
     deps.relay = relay_.get();
     deps.dial = dial_.get();
     deps.effective_seeds =
-        ConfiguredSeeds({"/ip4/1.2.3.4/tcp/443/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR"});
+        ConfiguredSeeds({"/ip4/1.2.3.4/udp/443/adp/2/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR"});
     deps.prefer_contacts = false;
     SetRelayDeps(std::move(deps));
     dial_->force_dialable["12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR"] = true;
@@ -423,7 +423,7 @@ protected:
       if (id == local_identity) {
         continue;
       }
-      (*remotes)[id] = {subnet_prefix + std::to_string(host++) + "/tcp/1/p2p/remote"};
+      (*remotes)[id] = {subnet_prefix + std::to_string(host++) + "/udp/1/adp/2/p2p/remote"};
     }
     deps.resolve_remote_listen_by_peer = [remotes]() { return *remotes; };
     // PreferLocal private advertise requires LAN confirmation (not same-/24 alone).
@@ -546,7 +546,7 @@ TEST_F(CallHopPathTest, InboundSfuAttachIgnoredWhenStatusDirectConnecting) {
   CallSfuAttachDetail attach;
   attach.call_id = call_id;
   attach.hop_peer_id = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
-  attach.hop_multiaddr = "/ip4/1.2.3.4/tcp/443/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
+  attach.hop_multiaddr = "/ip4/1.2.3.4/udp/443/adp/2/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
   dial_->endpoints[attach.hop_peer_id] = attach.hop_multiaddr;
   dial_->force_dialable[attach.hop_peer_id] = true;
 
@@ -668,7 +668,7 @@ TEST_F(CallHopPathTest, PreferLocalOwnerHopOverInCallContact) {
   b.id = "contact-b";
   b.display_name = "B";
   b.ids = {{core::ContactIdKind::Account, "account:B", true}, {core::ContactIdKind::PeerId, "12D3KooWInCallB", false}};
-  b.multiaddrs = {"/ip4/10.0.0.2/tcp/1/p2p/12D3KooWInCallB"};
+  b.multiaddrs = {"/ip4/10.0.0.2/udp/1/adp/2/p2p/12D3KooWInCallB"};
   PromoteFlatFieldsToNested(b);
   SyncContactMirrors(b);
   ASSERT_TRUE(contacts_->Upsert(b));
@@ -679,7 +679,7 @@ TEST_F(CallHopPathTest, PreferLocalOwnerHopOverInCallContact) {
   deps.dial = dial_.get();
   deps.prefer_contacts = true;
   deps.prefer_local_as_hop = true;
-  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/tcp/18517/p2p/" + relay_->local_peer_id};
+  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/udp/18517/adp/2/p2p/" + relay_->local_peer_id};
   WireLinkScopeRemotes(deps, "account:A", {"account:A", "account:B", "account:C"});
   SetRelayDeps(std::move(deps));
 
@@ -709,7 +709,7 @@ TEST_F(CallHopPathTest, AnOwnRelayThatTakesNoWorkHostsNoCall) {
   deps.dial = dial_.get();
   deps.prefer_local_as_hop = true;
   deps.serves_media_relay = [&serves] { return serves; };
-  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/tcp/18517/p2p/" + relay_->local_peer_id};
+  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/udp/18517/adp/2/p2p/" + relay_->local_peer_id};
   WireLinkScopeRemotes(deps, "account:A", {"account:A", "account:B", "account:C"});
   SetRelayDeps(std::move(deps));
 
@@ -719,7 +719,7 @@ TEST_F(CallHopPathTest, AnOwnRelayThatTakesNoWorkHostsNoCall) {
   CallSfuAttachDetail own;
   own.call_id = call_id;
   own.hop_peer_id = relay_->local_peer_id;
-  own.hop_multiaddr = "/ip4/10.0.0.1/tcp/18517/p2p/" + relay_->local_peer_id;
+  own.hop_multiaddr = "/ip4/10.0.0.1/udp/18517/adp/2/p2p/" + relay_->local_peer_id;
   EXPECT_FALSE(AttachToHop(call_id, own)) << "no seat of its own there either";
   EXPECT_FALSE(SoftMigrate(call_id, SoftMigrateTrigger::JoinedCountObserved)) << "no other relay is known";
   EXPECT_EQ(relay_->local_hop_calls, 0) << "the others would be refused there";
@@ -746,8 +746,8 @@ TEST_F(CallHopPathTest, EphemeralStartedDoesNotPreferLocalWithoutFlag) {
   deps.prefer_contacts = false;
   deps.prefer_local_as_hop = false;
   deps.effective_seeds =
-      ConfiguredSeeds({"/ip4/1.2.3.4/tcp/443/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR"});
-  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.9/tcp/1/p2p/" + relay_->local_peer_id};
+      ConfiguredSeeds({"/ip4/1.2.3.4/udp/443/adp/2/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR"});
+  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.9/udp/1/adp/2/p2p/" + relay_->local_peer_id};
   SetRelayDeps(std::move(deps));
   dial_->force_dialable["12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR"] = true;
 
@@ -774,7 +774,7 @@ TEST_F(CallHopPathTest, AttachSelfHopUsesLocalPublisher) {
   CallSfuAttachDetail attach;
   attach.call_id = "call:self";
   attach.hop_peer_id = relay_->local_peer_id;
-  attach.hop_multiaddr = "/ip4/127.0.0.1/tcp/1/p2p/" + relay_->local_peer_id;
+  attach.hop_multiaddr = "/ip4/127.0.0.1/udp/1/adp/2/p2p/" + relay_->local_peer_id;
   auto ok = AttachToHop(attach.call_id, attach);
   ASSERT_TRUE(ok) << ok.error().message;
   EXPECT_EQ(relay_->local_hop_calls, 1);
@@ -804,8 +804,8 @@ TEST_F(CallHopPathTest, HopHintPreferLocalFallsBackToSharedPublicHop) {
   deps.relay = relay_.get();
   deps.dial = dial_.get();
   deps.prefer_local_as_hop = true;
-  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/tcp/18517/p2p/" + relay_->local_peer_id};
-  deps.effective_seeds = ConfiguredSeeds({"/ip4/1.2.3.4/tcp/443/p2p/" + seed});
+  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/udp/18517/adp/2/p2p/" + relay_->local_peer_id};
+  deps.effective_seeds = ConfiguredSeeds({"/ip4/1.2.3.4/udp/443/adp/2/p2p/" + seed});
   // Link scope so first hop is PreferLocal; guest then hints public seed.
   WireLinkScopeRemotes(deps, "account:A", {"account:A", "account:B", "account:C"});
   SetRelayDeps(std::move(deps));
@@ -849,9 +849,9 @@ TEST_F(CallHopPathTest, HopHintRefusesWhenGuestPrefsMissOwnerDialable) {
   deps.relay = relay_.get();
   deps.dial = dial_.get();
   deps.prefer_local_as_hop = true;
-  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/tcp/18517/p2p/" + relay_->local_peer_id};
+  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/udp/18517/adp/2/p2p/" + relay_->local_peer_id};
   deps.effective_seeds =
-      ConfiguredSeeds({"/ip4/1.2.3.4/tcp/443/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR"});
+      ConfiguredSeeds({"/ip4/1.2.3.4/udp/443/adp/2/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR"});
   WireLinkScopeRemotes(deps, "account:A", {"account:A", "account:B", "account:C"});
   SetRelayDeps(std::move(deps));
   dial_->force_dialable["12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR"] = true;
@@ -900,10 +900,10 @@ protected:
     deps.relay = relay_.get();
     deps.dial = dial_.get();
     deps.prefer_local_as_hop = true;
-    deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/tcp/18517/p2p/" + relay_->local_peer_id};
+    deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/udp/18517/adp/2/p2p/" + relay_->local_peer_id};
     std::vector<std::string> seeds;
     for (size_t i = 0; i < kNamed.size(); ++i) {
-      seeds.push_back("/ip4/1.2.3." + std::to_string(i + 1) + "/tcp/443/p2p/" + kNamed[i]);
+      seeds.push_back("/ip4/1.2.3." + std::to_string(i + 1) + "/udp/443/adp/2/p2p/" + kNamed[i]);
       dial_->force_dialable[kNamed[i]] = true;
     }
     deps.effective_seeds = ConfiguredSeeds(seeds);
@@ -1168,7 +1168,7 @@ TEST_F(ThirdGoesTest, TwoWhosePairWasClosedGoOnWaiting) {
 TEST_F(ThirdGoesTest, ACountOfTwoAloneEndsNoWait) {
   Start({"account:A", "account:B"});
   relay_->refusing_hops = {kRelay};
-  dial_->endpoints[kRelay] = std::string("/ip4/1.2.3.4/tcp/443/p2p/") + kRelay;
+  dial_->endpoints[kRelay] = std::string("/ip4/1.2.3.4/udp/443/adp/2/p2p/") + kRelay;
   CallSfuAttachDetail attach;
   attach.call_id = kCallId;
   attach.hop_peer_id = kRelay;
@@ -1186,7 +1186,7 @@ TEST_F(ThirdGoesTest, ACountOfTwoAloneEndsNoWait) {
 // V038, V050: whoever leaves, a group on its relay stays there.
 TEST_F(ThirdGoesTest, TwoThatAreSeatedStayOnTheRelay) {
   Start({"account:A", "account:B", "account:C"}, /*pair_runs=*/false);
-  dial_->endpoints[kRelay] = std::string("/ip4/1.2.3.4/tcp/443/p2p/") + kRelay;
+  dial_->endpoints[kRelay] = std::string("/ip4/1.2.3.4/udp/443/adp/2/p2p/") + kRelay;
   CallSfuAttachDetail attach;
   attach.call_id = kCallId;
   attach.hop_peer_id = kRelay;
@@ -1243,7 +1243,7 @@ TEST_F(CallHopPathTest, ANodeThatIsNotTheOwnerWaitsForTheOwnersAttach) {
   deps.dial = dial_.get();
   deps.prefer_contacts = false;
   deps.prefer_local_as_hop = true;
-  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/tcp/18517/p2p/" + relay_->local_peer_id};
+  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/udp/18517/adp/2/p2p/" + relay_->local_peer_id};
   WireLinkScopeRemotes(deps, "account:A", {"account:B", "account:A", "account:C"});
   SetRelayDeps(std::move(deps));
 
@@ -1267,7 +1267,7 @@ TEST_F(CallHopPathTest, TheOwnerPicksWhenADurableRelayIsListed) {
   deps.prefer_contacts = false;
   deps.prefer_local_as_hop = false;
   deps.effective_seeds =
-      ConfiguredSeeds({"/ip4/1.2.3.4/tcp/443/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR"});
+      ConfiguredSeeds({"/ip4/1.2.3.4/udp/443/adp/2/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR"});
   deps.list_media_relay_peers = []() { return std::vector<std::string>{"12D3KooWDurableNode"}; };
   SetRelayDeps(std::move(deps));
   dial_->force_dialable["12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR"] = true;
@@ -1312,7 +1312,7 @@ TEST_F(CallHopPathTest, SoftMigrateRepickKeepsPreferLocalWhenPreferSelf) {
   deps.relay = relay_.get();
   deps.dial = dial_.get();
   deps.prefer_local_as_hop = true;
-  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/tcp/18517/p2p/" + relay_->local_peer_id};
+  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/udp/18517/adp/2/p2p/" + relay_->local_peer_id};
   WireLinkScopeRemotes(deps, "account:A", {"account:A", "account:B", "account:C"});
   SetRelayDeps(std::move(deps));
 
@@ -1341,8 +1341,8 @@ TEST_F(CallHopPathTest, SoftMigrateRepickLeavesPreferLocalForSharedPublicHop) {
   deps.relay = relay_.get();
   deps.dial = dial_.get();
   deps.prefer_local_as_hop = true;
-  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/tcp/18517/p2p/" + relay_->local_peer_id};
-  deps.effective_seeds = ConfiguredSeeds({"/ip4/1.2.3.4/tcp/443/p2p/" + seed});
+  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/udp/18517/adp/2/p2p/" + relay_->local_peer_id};
+  deps.effective_seeds = ConfiguredSeeds({"/ip4/1.2.3.4/udp/443/adp/2/p2p/" + seed});
   WireLinkScopeRemotes(deps, "account:A", {"account:A", "account:B", "account:C"});
   SetRelayDeps(std::move(deps));
   dial_->force_dialable[seed] = true;
@@ -1379,12 +1379,12 @@ TEST_F(CallHopPathTest, WideScopePicksOrgSeedNotPreferLocal) {
   deps.relay = relay_.get();
   deps.dial = dial_.get();
   deps.prefer_local_as_hop = true;
-  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/tcp/18517/p2p/" + relay_->local_peer_id};
-  deps.effective_seeds = ConfiguredSeeds({"/ip4/54.1.2.3/tcp/443/p2p/" + seed});
+  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/udp/18517/adp/2/p2p/" + relay_->local_peer_id};
+  deps.effective_seeds = ConfiguredSeeds({"/ip4/54.1.2.3/udp/443/adp/2/p2p/" + seed});
   // Cross-net remotes → Wide; PreferLocal must not win.
   auto remotes = std::make_shared<std::unordered_map<std::string, std::vector<std::string>>>();
-  (*remotes)["account:B"] = {"/ip4/54.9.9.9/tcp/443/p2p/b"};
-  (*remotes)["account:C"] = {"/ip4/44.1.1.1/tcp/443/p2p/c"};
+  (*remotes)["account:B"] = {"/ip4/54.9.9.9/udp/443/adp/2/p2p/b"};
+  (*remotes)["account:C"] = {"/ip4/44.1.1.1/udp/443/adp/2/p2p/c"};
   deps.resolve_remote_listen_by_peer = [remotes]() { return *remotes; };
   SetRelayDeps(std::move(deps));
   dial_->force_dialable[seed] = true;
@@ -1412,8 +1412,8 @@ TEST_F(CallHopPathTest, WideMissingRemotesPicksSeed) {
   deps.relay = relay_.get();
   deps.dial = dial_.get();
   deps.prefer_local_as_hop = true;
-  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/tcp/18517/p2p/" + relay_->local_peer_id};
-  deps.effective_seeds = ConfiguredSeeds({"/ip4/1.2.3.4/tcp/443/p2p/" + seed});
+  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/udp/18517/adp/2/p2p/" + relay_->local_peer_id};
+  deps.effective_seeds = ConfiguredSeeds({"/ip4/1.2.3.4/udp/443/adp/2/p2p/" + seed});
   // No resolve_remote_listen → joined remotes get empty MAs → Wide.
   SetRelayDeps(std::move(deps));
   dial_->force_dialable[seed] = true;
@@ -1436,11 +1436,11 @@ TEST_F(CallHopPathTest, LinkWithoutLanConfirmedPicksSeed) {
   deps.relay = relay_.get();
   deps.dial = dial_.get();
   deps.prefer_local_as_hop = true;
-  deps.local_advertise_multiaddrs = {"/ip4/192.168.1.10/tcp/18517/p2p/" + relay_->local_peer_id};
-  deps.effective_seeds = ConfiguredSeeds({"/ip4/54.1.2.3/tcp/443/p2p/" + seed});
+  deps.local_advertise_multiaddrs = {"/ip4/192.168.1.10/udp/18517/adp/2/p2p/" + relay_->local_peer_id};
+  deps.effective_seeds = ConfiguredSeeds({"/ip4/54.1.2.3/udp/443/adp/2/p2p/" + seed});
   auto remotes = std::make_shared<std::unordered_map<std::string, std::vector<std::string>>>();
-  (*remotes)["account:B"] = {"/ip4/192.168.1.20/tcp/1/p2p/b"};
-  (*remotes)["account:C"] = {"/ip4/192.168.1.30/tcp/1/p2p/c"};
+  (*remotes)["account:B"] = {"/ip4/192.168.1.20/udp/1/adp/2/p2p/b"};
+  (*remotes)["account:C"] = {"/ip4/192.168.1.30/udp/1/adp/2/p2p/c"};
   deps.resolve_remote_listen_by_peer = [remotes]() { return *remotes; };
   // No peer_lan_confirmed → PreferLocal denied.
   SetRelayDeps(std::move(deps));
@@ -1470,7 +1470,7 @@ TEST_F(CallHopPathTest, StaleInboundSfuAttachIgnoredWhenNotActiveCall) {
   CallHopPath::MediaRelayDeps deps;
   deps.relay = relay_.get();
   deps.dial = dial_.get();
-  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.20/tcp/1/p2p/guest"};
+  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.20/udp/1/adp/2/p2p/guest"};
   SetRelayDeps(std::move(deps));
 
   CallSfuAttachDetail attach;
@@ -1493,7 +1493,7 @@ TEST_F(CallHopPathTest, InboundSfuAttachIgnoredOnOneToOne) {
   CallSfuAttachDetail attach;
   attach.call_id = call_id;
   attach.hop_peer_id = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
-  attach.hop_multiaddr = "/ip4/1.2.3.4/tcp/443/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
+  attach.hop_multiaddr = "/ip4/1.2.3.4/udp/443/adp/2/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
   dial_->endpoints[attach.hop_peer_id] = attach.hop_multiaddr;
   dial_->force_dialable[attach.hop_peer_id] = true;
 
@@ -1577,11 +1577,11 @@ TEST_F(CallHopPathTest, HopHintAfterAttachedSeedRefanoutsOnly) {
   deps.relay = relay_.get();
   deps.dial = dial_.get();
   deps.prefer_local_as_hop = true;
-  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/tcp/18517/p2p/" + relay_->local_peer_id};
-  deps.effective_seeds = ConfiguredSeeds({"/ip4/54.1.2.3/tcp/443/p2p/" + seed});
+  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/udp/18517/adp/2/p2p/" + relay_->local_peer_id};
+  deps.effective_seeds = ConfiguredSeeds({"/ip4/54.1.2.3/udp/443/adp/2/p2p/" + seed});
   auto remotes = std::make_shared<std::unordered_map<std::string, std::vector<std::string>>>();
-  (*remotes)["account:B"] = {"/ip4/54.9.9.9/tcp/443/p2p/b"};
-  (*remotes)["account:C"] = {"/ip4/44.1.1.1/tcp/443/p2p/c"};
+  (*remotes)["account:B"] = {"/ip4/54.9.9.9/udp/443/adp/2/p2p/b"};
+  (*remotes)["account:C"] = {"/ip4/44.1.1.1/udp/443/adp/2/p2p/c"};
   deps.resolve_remote_listen_by_peer = [remotes]() { return *remotes; };
   SetRelayDeps(std::move(deps));
   dial_->force_dialable[seed] = true;
@@ -1744,7 +1744,7 @@ TEST_F(CallHopPathTest, InboundSfuAttachDeferredWhileSoftMigrateInFlight) {
   CallSfuAttachDetail attach;
   attach.call_id = call_id;
   attach.hop_peer_id = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
-  attach.hop_multiaddr = "/ip4/1.2.3.4/tcp/443/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
+  attach.hop_multiaddr = "/ip4/1.2.3.4/udp/443/adp/2/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
   dial_->endpoints[attach.hop_peer_id] = attach.hop_multiaddr;
 
   // One owner step, as the stack runs them: the attach arrives while the migrate it started is in flight.
@@ -1789,7 +1789,7 @@ TEST_F(CallHopPathTest, LocalAcceptKeepsInFlightInboundAttach) {
   CallSfuAttachDetail attach;
   attach.call_id = call_id;
   attach.hop_peer_id = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
-  attach.hop_multiaddr = "/ip4/1.2.3.4/tcp/443/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
+  attach.hop_multiaddr = "/ip4/1.2.3.4/udp/443/adp/2/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
   dial_->endpoints[attach.hop_peer_id] = attach.hop_multiaddr;
   dial_->force_dialable[attach.hop_peer_id] = true;
 
@@ -1838,7 +1838,7 @@ TEST_F(CallHopPathTest, ATakeSupersedesAPairStillConnecting) {
   CallSfuAttachDetail attach;
   attach.call_id = call_id;
   attach.hop_peer_id = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
-  attach.hop_multiaddr = "/ip4/1.2.3.4/tcp/443/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
+  attach.hop_multiaddr = "/ip4/1.2.3.4/udp/443/adp/2/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
   dial_->endpoints[attach.hop_peer_id] = attach.hop_multiaddr;
   dial_->force_dialable[attach.hop_peer_id] = true;
   // On the calls owner, as the product runs it: the take aborts the pair's connect, which only the owner may do.
@@ -1873,7 +1873,7 @@ TEST_F(CallHopPathTest, StartSfuDespiteMigrateGenStampede) {
   CallSfuAttachDetail attach;
   attach.call_id = call_id;
   attach.hop_peer_id = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
-  attach.hop_multiaddr = "/ip4/1.2.3.4/tcp/443/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
+  attach.hop_multiaddr = "/ip4/1.2.3.4/udp/443/adp/2/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
   dial_->endpoints[attach.hop_peer_id] = attach.hop_multiaddr;
   dial_->force_dialable[attach.hop_peer_id] = true;
 
@@ -1901,7 +1901,7 @@ TEST_F(CallHopPathTest, GroupAttachAsksForAPublishingAndSubscribingSeat) {
   CallSfuAttachDetail attach;
   attach.call_id = call_id;
   attach.hop_peer_id = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
-  attach.hop_multiaddr = "/ip4/1.2.3.4/tcp/443/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
+  attach.hop_multiaddr = "/ip4/1.2.3.4/udp/443/adp/2/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
   dial_->force_dialable[attach.hop_peer_id] = true; // reachable; its endpoint comes from the request
 
   ASSERT_TRUE(AttachToHop(call_id, attach));
@@ -1932,7 +1932,7 @@ TEST_F(CallHopPathTest, GroupAttachWithVideoAsksForAudioAndLowVideoEachWay) {
   CallSfuAttachDetail attach;
   attach.call_id = call_id;
   attach.hop_peer_id = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
-  attach.hop_multiaddr = "/ip4/1.2.3.4/tcp/443/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
+  attach.hop_multiaddr = "/ip4/1.2.3.4/udp/443/adp/2/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
   dial_->force_dialable[attach.hop_peer_id] = true;
 
   ASSERT_TRUE(AttachToHop(call_id, attach));
@@ -1958,13 +1958,13 @@ TEST_F(CallHopPathTest, InboundAnnounceSubscribesWithoutRosterPeer) {
   deps.relay = relay_.get();
   deps.dial = dial_.get();
   deps.prefer_local_as_hop = true;
-  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/tcp/1/p2p/" + relay_->local_peer_id};
+  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/udp/1/adp/2/p2p/" + relay_->local_peer_id};
   SetRelayDeps(std::move(deps));
 
   CallSfuAttachDetail self;
   self.call_id = call_id;
   self.hop_peer_id = relay_->local_peer_id;
-  self.hop_multiaddr = "/ip4/10.0.0.1/tcp/1/p2p/" + relay_->local_peer_id;
+  self.hop_multiaddr = "/ip4/10.0.0.1/udp/1/adp/2/p2p/" + relay_->local_peer_id;
   self.publisher_stream_id = PublisherStreamIdForIdentity("account:A");
   ASSERT_TRUE(AttachToHop(call_id, self)) << "self hop attach";
   ASSERT_TRUE(topo_->IsSfuAttached());
@@ -1999,7 +1999,7 @@ TEST_F(CallHopPathTest, GuestReattachOnTransportLost) {
   relay_->local_peer_id = "12D3KooWLocalGuest";
 
   const std::string hop = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
-  dial_->endpoints[hop] = "/ip4/1.2.3.4/tcp/443/p2p/" + hop;
+  dial_->endpoints[hop] = "/ip4/1.2.3.4/udp/443/adp/2/p2p/" + hop;
 
   CallHopPath::MediaRelayDeps deps;
   deps.relay = relay_.get();
@@ -2054,7 +2054,7 @@ TEST_F(CallHopPathTest, TheLivenessTickReappliesAdaptationWhenThePathChanges) {
   relay_->started = true;
   relay_->local_peer_id = "12D3KooWLocalGuest";
   const std::string hop = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
-  dial_->endpoints[hop] = "/ip4/1.2.3.4/tcp/443/p2p/" + hop;
+  dial_->endpoints[hop] = "/ip4/1.2.3.4/udp/443/adp/2/p2p/" + hop;
   CallHopPath::MediaRelayDeps deps;
   deps.relay = relay_.get();
   deps.dial = dial_.get();
@@ -2133,7 +2133,7 @@ TEST_F(CallHopPathTest, TheAttachWaitEndsThoughATakeStaysInFlight) {
   CallSfuAttachDetail attach;
   attach.call_id = call_id;
   attach.hop_peer_id = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
-  attach.hop_multiaddr = "/ip4/1.2.3.4/tcp/443/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
+  attach.hop_multiaddr = "/ip4/1.2.3.4/udp/443/adp/2/p2p/12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
   dial_->endpoints[attach.hop_peer_id] = attach.hop_multiaddr;
   dial_->force_dialable[attach.hop_peer_id] = true;
 
@@ -2174,7 +2174,7 @@ TEST_F(CallHopPathTest, AReattachedGuestSealsWithTheRotatedKey) {
   relay_->local_peer_id = "12D3KooWLocalGuest";
 
   const std::string hop = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
-  dial_->endpoints[hop] = "/ip4/1.2.3.4/tcp/443/p2p/" + hop;
+  dial_->endpoints[hop] = "/ip4/1.2.3.4/udp/443/adp/2/p2p/" + hop;
 
   CallHopPath::MediaRelayDeps deps;
   deps.relay = relay_.get();
@@ -2257,7 +2257,7 @@ TEST_F(CallHopPathTest, TheHopSendsNothingToARelayClientTheMeshLetGo) {
   relay_->local_peer_id = "12D3KooWLocalGuest";
 
   const std::string hop = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
-  dial_->endpoints[hop] = "/ip4/1.2.3.4/tcp/443/p2p/" + hop;
+  dial_->endpoints[hop] = "/ip4/1.2.3.4/udp/443/adp/2/p2p/" + hop;
 
   CallHopPath::MediaRelayDeps deps;
   deps.relay = relay_.get();
@@ -2314,7 +2314,7 @@ protected:
     host_->local_identity = local;
     relay_->started = true;
     relay_->local_peer_id = "12D3KooWLocalGuest";
-    dial_->endpoints[kHop] = "/ip4/1.2.3.4/tcp/443/p2p/" + kHop;
+    dial_->endpoints[kHop] = "/ip4/1.2.3.4/udp/443/adp/2/p2p/" + kHop;
     CallHopPath::MediaRelayDeps deps;
     deps.relay = relay_.get();
     deps.dial = dial_.get();
@@ -2379,7 +2379,7 @@ TEST_F(CallHopPathTest, GuestKeepsReattachingPastQuickAttempts) {
   relay_->local_peer_id = "12D3KooWLocalGuest";
 
   const std::string hop = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
-  dial_->endpoints[hop] = "/ip4/1.2.3.4/tcp/443/p2p/" + hop;
+  dial_->endpoints[hop] = "/ip4/1.2.3.4/udp/443/adp/2/p2p/" + hop;
 
   CallHopPath::MediaRelayDeps deps;
   deps.relay = relay_.get();
@@ -2439,7 +2439,7 @@ TEST_F(CallHopPathTest, RelaySessionReplacedOrDetachedDoesNotReattach) {
   relay_->local_peer_id = "12D3KooWLocalGuest";
 
   const std::string hop = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
-  dial_->endpoints[hop] = "/ip4/1.2.3.4/tcp/443/p2p/" + hop;
+  dial_->endpoints[hop] = "/ip4/1.2.3.4/udp/443/adp/2/p2p/" + hop;
 
   CallHopPath::MediaRelayDeps deps;
   deps.relay = relay_.get();
@@ -2506,7 +2506,7 @@ TEST_F(CallHopPathTest, DuplicateInboundSfuAttachDoesNotReAcceptAndAttach) {
   relay_->started = true;
 
   const std::string hop = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
-  dial_->endpoints[hop] = "/ip4/1.2.3.4/tcp/443/p2p/" + hop;
+  dial_->endpoints[hop] = "/ip4/1.2.3.4/udp/443/adp/2/p2p/" + hop;
   dial_->force_dialable[hop] = true;
 
   CallHopPath::MediaRelayDeps deps;
@@ -2567,7 +2567,7 @@ protected:
     SeedJoinedCall(call_id, {"account:A", "account:B", "account:C"}, 1000);
     host_->local_identity = "account:B";
     relay_->started = true;
-    dial_->endpoints[hop] = "/ip4/1.2.3.4/tcp/443/p2p/" + hop;
+    dial_->endpoints[hop] = "/ip4/1.2.3.4/udp/443/adp/2/p2p/" + hop;
     dial_->force_dialable[hop] = true;
     CallHopPath::MediaRelayDeps deps;
     deps.relay = relay_.get();
@@ -2852,11 +2852,11 @@ TEST_F(CallHopPathTest, TheOwnerSendsAGuestBackToItsWorkingHopBeforeRefusingIt) 
   deps.relay = relay_.get();
   deps.dial = dial_.get();
   deps.prefer_local_as_hop = true;
-  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/tcp/18517/p2p/" + relay_->local_peer_id};
-  deps.effective_seeds = ConfiguredSeeds({"/ip4/54.1.2.3/tcp/443/p2p/" + seed});
+  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/udp/18517/adp/2/p2p/" + relay_->local_peer_id};
+  deps.effective_seeds = ConfiguredSeeds({"/ip4/54.1.2.3/udp/443/adp/2/p2p/" + seed});
   auto remotes = std::make_shared<std::unordered_map<std::string, std::vector<std::string>>>();
-  (*remotes)["account:B"] = {"/ip4/54.9.9.9/tcp/443/p2p/b"};
-  (*remotes)["account:C"] = {"/ip4/44.1.1.1/tcp/443/p2p/c"};
+  (*remotes)["account:B"] = {"/ip4/54.9.9.9/udp/443/adp/2/p2p/b"};
+  (*remotes)["account:C"] = {"/ip4/44.1.1.1/udp/443/adp/2/p2p/c"};
   deps.resolve_remote_listen_by_peer = [remotes]() { return *remotes; };
   SetRelayDeps(std::move(deps));
   dial_->force_dialable[seed] = true;
@@ -3040,7 +3040,7 @@ TEST_F(CallHopPathTest, LeftoverMediaCallIdDoesNotBlockNewCallInboundAttach) {
   relay_->started = true;
 
   const std::string hop = "12D3KooWCmqCKgBL47m25WzUgiAPayf3GqKiRosmPvAqp2MQUFYR";
-  dial_->endpoints[hop] = "/ip4/1.2.3.4/tcp/443/p2p/" + hop;
+  dial_->endpoints[hop] = "/ip4/1.2.3.4/udp/443/adp/2/p2p/" + hop;
   dial_->force_dialable[hop] = true;
 
   CallHopPath::MediaRelayDeps deps;
@@ -3122,12 +3122,12 @@ TEST_F(CallHopPathTest, AGoneParticipantsStreamIsLetGo) {
   deps.relay = relay_.get();
   deps.dial = dial_.get();
   deps.prefer_local_as_hop = true;
-  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/tcp/1/p2p/" + relay_->local_peer_id};
+  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/udp/1/adp/2/p2p/" + relay_->local_peer_id};
   SetRelayDeps(std::move(deps));
   CallSfuAttachDetail self;
   self.call_id = call_id;
   self.hop_peer_id = relay_->local_peer_id;
-  self.hop_multiaddr = "/ip4/10.0.0.1/tcp/1/p2p/" + relay_->local_peer_id;
+  self.hop_multiaddr = "/ip4/10.0.0.1/udp/1/adp/2/p2p/" + relay_->local_peer_id;
   self.publisher_stream_id = PublisherStreamIdForIdentity("account:B");
   ASSERT_TRUE(AttachToHop(call_id, self)) << "self hop attach";
   ASSERT_TRUE(relay_->frames_to_us);
@@ -3179,12 +3179,12 @@ TEST_F(CallHopPathTest, AHeardStreamOfSomeoneWhoLeftGoes) {
   deps.relay = relay_.get();
   deps.dial = dial_.get();
   deps.prefer_local_as_hop = true;
-  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/tcp/1/p2p/" + relay_->local_peer_id};
+  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/udp/1/adp/2/p2p/" + relay_->local_peer_id};
   SetRelayDeps(std::move(deps));
   CallSfuAttachDetail self;
   self.call_id = call_id;
   self.hop_peer_id = relay_->local_peer_id;
-  self.hop_multiaddr = "/ip4/10.0.0.1/tcp/1/p2p/" + relay_->local_peer_id;
+  self.hop_multiaddr = "/ip4/10.0.0.1/udp/1/adp/2/p2p/" + relay_->local_peer_id;
   self.publisher_stream_id = PublisherStreamIdForIdentity("account:B");
   ASSERT_TRUE(AttachToHop(call_id, self)) << "self hop attach";
   ASSERT_TRUE(relay_->frames_to_us);
@@ -3237,12 +3237,12 @@ TEST_F(CallHopPathTest, SomeoneOutOfTheRosterLosesTheirStreamAtTheNextStep) {
   deps.relay = relay_.get();
   deps.dial = dial_.get();
   deps.prefer_local_as_hop = true;
-  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/tcp/1/p2p/" + relay_->local_peer_id};
+  deps.local_advertise_multiaddrs = {"/ip4/10.0.0.1/udp/1/adp/2/p2p/" + relay_->local_peer_id};
   SetRelayDeps(std::move(deps));
   CallSfuAttachDetail self;
   self.call_id = call_id;
   self.hop_peer_id = relay_->local_peer_id;
-  self.hop_multiaddr = "/ip4/10.0.0.1/tcp/1/p2p/" + relay_->local_peer_id;
+  self.hop_multiaddr = "/ip4/10.0.0.1/udp/1/adp/2/p2p/" + relay_->local_peer_id;
   self.publisher_stream_id = PublisherStreamIdForIdentity("account:B");
   Roe<void> attached = Error("not run");
   // On the owner, as the session manager runs it: the call's live session starts the engine there (LS002).

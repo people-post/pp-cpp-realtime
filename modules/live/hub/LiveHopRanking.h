@@ -18,6 +18,9 @@ namespace pp::live {
  * media_relay ads, dialable), and what the ranking needs about the call's peers: the hop scope their
  * listen addrs imply (V035) and whether one is LAN-confirmed. Reads the topology's relay deps
  * (non-owning; rebound on SetMediaRelayDeps). Calls owner.
+ *
+ * A contact's row says who may be a relay and where it ranks, never where it is: that is the address the dial registry
+ * holds for its PeerId at the ranking, else the one of the directory, DHT or seed entry that names it, else none.
  */
 class LiveHopRanking {
 public:
@@ -89,6 +92,8 @@ private:
   std::vector<mesh::MeshHopCandidate> OwnCandidates(const std::vector<std::string>& peers) const;
   /** What did not answer lately after the rest, what the mesh holds down after that; the order otherwise kept. */
   std::vector<mesh::MeshHopCandidate> MissedLast(std::vector<mesh::MeshHopCandidate> ranked) const;
+  /** The address the dial registry tries first for `peer_id` now; empty: it holds none. */
+  std::string HeldAddress(const std::string& peer_id) const;
   void FillDialInfo(std::vector<mesh::MeshHopCandidate>& ranked, bool published_ma_is_dialable) const;
 
   const IContactBook& contacts_;

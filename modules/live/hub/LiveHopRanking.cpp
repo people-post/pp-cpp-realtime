@@ -16,6 +16,33 @@
 #include "live/types/Names.h"
 
 namespace pp::live {
+namespace {
+
+/** Where the first listing that names `peer_id` with an address has it. */
+std::vector<std::string> ListedAddresses(const std::string& peer_id,
+                                         const std::vector<mesh::MeshDirectoryNode>& directory_nodes,
+                                         const std::vector<mesh::MeshDirectoryNode>& dht_nodes,
+                                         const std::vector<std::string>& seeds) {
+  for (const auto* nodes : {&directory_nodes, &dht_nodes}) {
+    for (const mesh::MeshDirectoryNode& node : *nodes) {
+      if (node.peer_id == peer_id && !node.multiaddrs.empty()) {
+        return node.multiaddrs;
+      }
+    }
+  }
+  for (const std::string& seed : seeds) {
+    if (mesh::PeerIdFromAdpMultiaddr(seed) == peer_id) {
+      return {seed};
+    }
+  }
+  return {};
+}
+
+} // namespace
+
+std::string LiveHopRanking::HeldAddress(const std::string& peer_id) const {
+  return deps_ && deps_->dial ? deps_->dial->PreferredMultiaddr(peer_id).value_or(std::string{}) : std::string{};
+}
 
 void LiveHopRanking::FillDialInfo(std::vector<mesh::MeshHopCandidate>& ranked,
                                   const bool published_ma_is_dialable) const {
@@ -24,9 +51,7 @@ void LiveHopRanking::FillDialInfo(std::vector<mesh::MeshHopCandidate>& ranked,
   }
   for (mesh::MeshHopCandidate& hop : ranked) {
     if (hop.multiaddr.empty()) {
-      if (auto ma = deps_->dial->PreferredMultiaddr(hop.peer_id)) {
-        hop.multiaddr = *ma;
-      }
+      hop.multiaddr = HeldAddress(hop.peer_id);
     }
     hop.dialable = deps_->dial->IsDialable(hop.peer_id);
     if (published_ma_is_dialable) {
@@ -74,8 +99,19 @@ std::vector<mesh::MeshHopCandidate> LiveHopRanking::RankedByKind() const {
   const std::unordered_set<std::string> friendly =
       deps_->friendly_devices ? deps_->friendly_devices() : std::unordered_set<std::string>{};
   const bool include_seeds = !deps_->seed_dial_ok || deps_->seed_dial_ok();
-  auto merged = mesh::BuildCircuitHopList(ContactHopRows(contacts), directory_nodes, dht_nodes, org_seeds,
-                                          deps_->prefer_contacts, include_seeds);
+  // A contact's row says who may be a relay and where it ranks, never where it is: the dial registry says that, or the
+  // listing that names the relay. Before the ranking, which reads the addresses.
+  mesh::ContactHopRows contact_rows = ContactHopRows(contacts);
+  for (mesh::ContactHopRow& row : contact_rows) {
+    if (std::string held = HeldAddress(row.first); !held.empty()) {
+      row.second = {std::move(held)};
+    } else {
+      row.second = ListedAddresses(row.first, directory_nodes, dht_nodes,
+                                   include_seeds ? org_seeds : std::vector<std::string>{});
+    }
+  }
+  auto merged = mesh::BuildCircuitHopList(contact_rows, directory_nodes, dht_nodes, org_seeds, deps_->prefer_contacts,
+                                          include_seeds);
   if (deps_->reach_held_down) {
     for (mesh::MeshHopCandidate& hop : merged) {
       hop.recently_failed = deps_->reach_held_down(hop.peer_id); // ranking drops it
@@ -95,13 +131,7 @@ std::vector<mesh::MeshHopCandidate> LiveHopRanking::RankedByKind() const {
   ranked = FilterHopsByMediaRelayAds(std::move(ranked), deps_->peer_has_media_relay);
   if (deps_->list_media_relay_peers) {
     ranked = MergeAdvertisedMediaRelayHops(std::move(ranked), deps_->list_media_relay_peers(),
-                                           [this](const std::string& peer_id) -> std::string {
-                                             if (!deps_->dial) {
-                                               return {};
-                                             }
-                                             auto ma = deps_->dial->PreferredMultiaddr(peer_id);
-                                             return ma ? *ma : std::string{};
-                                           });
+                                           [this](const std::string& peer_id) { return HeldAddress(peer_id); });
     FillDialInfo(ranked, true);
   }
   if (deps_->hop_load) {
@@ -364,12 +394,7 @@ std::string LiveHopRanking::HopMultiaddr(const std::string& hop_peer_id) const {
       }
     }
   }
-  if (deps_ && deps_->dial) {
-    if (auto ma = deps_->dial->PreferredMultiaddr(hop_peer_id)) {
-      return *ma;
-    }
-  }
-  return {};
+  return HeldAddress(hop_peer_id);
 }
 
 std::vector<std::string> LiveHopRanking::LocalAdvertiseMas() const {

@@ -168,7 +168,7 @@ private:
 
 constexpr const char* kSession = "game:table-1";
 constexpr const char* kRelay = "peerRelay";
-constexpr const char* kRelayAddr = "/ip4/1.2.3.4/udp/443/p2p/peerRelay";
+constexpr const char* kRelayAddr = "/ip4/1.2.3.4/udp/443/adp/2/p2p/peerRelay";
 
 /** One member's device: a host with no media engine, the product's session on it, its seat on the shared relay. */
 struct Member {

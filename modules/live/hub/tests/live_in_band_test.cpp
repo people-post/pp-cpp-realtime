@@ -34,7 +34,7 @@ namespace {
 
 constexpr const char* kSession = "game:table-2";
 constexpr const char* kRelay = "peerRelay";
-constexpr const char* kRelayAddr = "/ip4/1.2.3.4/udp/443/p2p/peerRelay";
+constexpr const char* kRelayAddr = "/ip4/1.2.3.4/udp/443/adp/2/p2p/peerRelay";
 
 /** One member's device: a data-only host, the product's session on it, signing with its device key. */
 struct Member {
@@ -513,7 +513,7 @@ TEST(LiveInBandOwnRelayTest, AHostSeatsOnItsOwnRelayAndNewcomersJoinThere) {
   std::map<std::string, std::optional<Roe<void>>> seated;
   for (auto& [name, member] : m) {
     LiveInBandSpec spec = member->Spec(sim);
-    spec.relay = LiveSeatNotice{"peerH", "/ip4/10.0.3.1/udp/443/p2p/peerH", 0};
+    spec.relay = LiveSeatNotice{"peerH", "/ip4/10.0.3.1/udp/443/adp/2/p2p/peerH", 0};
     if (name != "H") {
       spec.join_note.assign(name.begin(), name.end());
     }

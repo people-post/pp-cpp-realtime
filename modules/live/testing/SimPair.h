@@ -50,7 +50,7 @@ public:
 
   /**
    * `peer_key` is dialable without a registration: the device already knows its address (`/ip4/<its address in the
-   * SimNet>/udp/4001/p2p/<its PeerId>`). A private address is one a reach parks on a seed for first (H010); give the
+   * SimNet>/udp/4001/adp/2/p2p/<its PeerId>`). A private address is one a reach parks on a seed for first (H010); give the
    * endpoint a public one for a reach that dials it at once.
    */
   void SetDialable(const std::string& peer_key);
