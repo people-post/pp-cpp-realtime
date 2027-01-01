@@ -3,6 +3,9 @@
 #include "calls/CallTypes.h"
 
 #include <gtest/gtest.h>
+
+#include <optional>
+#include <string>
 #include "calls/types/Names.h"
 
 namespace pp::calls {
@@ -674,6 +677,40 @@ TEST(CallSessionLogicTest, AJoinIsStampedAfterEveryJoinHeld) {
   EXPECT_EQ(CallSessionLogic::NextJoinStamp(1000, {1000}), 1001) << "the inviter's own stamp, in the same millisecond";
   EXPECT_EQ(CallSessionLogic::NextJoinStamp(1000, {1000, 1001}), 1002) << "two joins in that millisecond already";
   EXPECT_EQ(CallSessionLogic::NextJoinStamp(1000, {1005}), 1006) << "a stamp ahead of this clock (the roster's)";
+}
+
+/** The least and the most a number on the wire holds, as its text. */
+constexpr const char* kLeastText = "-9223372036854775808";
+constexpr const char* kMostText = "9223372036854775807";
+
+// The time an invite says it ends at, read at the ends of the number's range.
+TEST(CallControlCodecTest, AnInvitesEndAtTheLeastOrTheMostIsJudged) {
+  constexpr int64_t kNow = 2'000'000'000'000;
+  for (const char* ends : {kLeastText, kMostText}) {
+    auto invite = CallControlCodec::DecodeInvite(
+        std::string(R"({"call_id":"call:x","inviter_identity":"account:a","invitee_identity":"account:b",)") +
+        R"("media_mode":"voice","expires_at":)" + ends + "}");
+    ASSERT_TRUE(invite) << invite.error().message;
+    EXPECT_EQ(CallSessionLogic::ShouldDropStaleInvite(*invite, kNow, std::nullopt, std::nullopt), ends == kLeastText);
+    EXPECT_EQ(CallSessionLogic::IsInviteExpired(*invite, kNow), ends == kLeastText);
+  }
+}
+
+// A roster's join stamps at the ends of the number's range: our next join is stamped after them.
+TEST(CallControlCodecTest, ARostersStampsAtTheLeastAndTheMostAreCountedOnFrom) {
+  constexpr int64_t kNow = 2'000'000'000'000;
+  for (const char* joined_at : {kLeastText, kMostText}) {
+    auto roster = CallControlCodec::DecodeRoster(
+        std::string(R"({"call_id":"call:x","participants":[{"identity":"account:a","state":"joined","joined_at":)") +
+        joined_at + "}]}");
+    ASSERT_TRUE(roster) << roster.error().message;
+    ASSERT_EQ(roster->participants.size(), 1u);
+    const std::optional<int64_t> held = roster->participants[0].joined_at;
+    ASSERT_TRUE(held);
+    const int64_t next = CallSessionLogic::NextJoinStamp(kNow, {held});
+    EXPECT_GE(next, kNow);
+    EXPECT_GT(next, *held);
+  }
 }
 
 } // namespace

@@ -67,6 +67,8 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v2.0.1**: a time or a length read from a call message is held to a range: 0 to the end of the year 9999. No API change,
+  nothing new on the wire.
 - **v2.0.0**: a call takes its peer for the device its messages came from. The host says which:
   `InboundCallControl::from_device`, the PeerId of the device whose key signed the message (`calls/CallControl.h`); a
   host that does not say it does not build. A PeerId or an address of another device in a message is not used, and a

@@ -4,6 +4,8 @@
 #include "calls/CallControlCodec.h"
 
 #include <gtest/gtest.h>
+
+#include <string>
 #include "calls/types/Names.h"
 
 namespace pp::calls {
@@ -123,6 +125,30 @@ TEST(CallSummaryLogicTest, AStaleStampDoesNotCountTheFirstStayTwice) {
   const CallSummaryDetail first = Stay(1'000, 4'000);
   const CallSummaryDetail stale = Stay(1'000, 9'000);
   EXPECT_EQ(MergeGroupSummary(first, stale, SummaryWrite::Leave)->duration_ms, std::optional<int64_t>(9'000));
+}
+
+// Two records of one call whose times are read at the ends of the number's range: one record, no talk time below zero.
+TEST(CallSummaryLogicTest, TimesAtTheLeastAndTheMostMakeOneRecord) {
+  const char* const kEnds[] = {"-9223372036854775808", "0", "9223372036854775807"};
+  const auto read = [](const char* started, const char* lasted) {
+    auto detail = CallControlCodec::DecodeSummary(
+        std::string(R"({"call_id":"call:s","outcome":"completed","group":true,"talk_started_at":)") + started +
+        R"(,"duration_ms":)" + lasted + "}");
+    EXPECT_TRUE(detail);
+    return *detail;
+  };
+  for (const char* had_started : kEnds) {
+    for (const char* had_lasted : kEnds) {
+      for (const char* started : kEnds) {
+        for (const char* lasted : kEnds) {
+          const auto merged =
+              MergeGroupSummary(read(had_started, had_lasted), read(started, lasted), SummaryWrite::Leave);
+          ASSERT_TRUE(merged);
+          EXPECT_GE(merged->duration_ms.value_or(-1), 0);
+        }
+      }
+    }
+  }
 }
 
 TEST(CallSummaryLogicTest, ARecordWithoutTalkTimeTakesTheLaterWrite) {
