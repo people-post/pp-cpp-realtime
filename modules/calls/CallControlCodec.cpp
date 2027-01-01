@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <optional>
 
 namespace pp::calls {
 namespace {
@@ -126,6 +127,16 @@ Object EncodeRosterEntry(const CallRosterEntry& entry) {
   return row;
 }
 
+/**
+ * A time or a length a message states (ms), as it is read: from 0 to the end of the year 9999, so that what is counted
+ * with it stays in range. One outside is held to the nearer end.
+ */
+std::optional<int64_t> ReadStatedMs(const Object& json, const char* key) {
+  constexpr int64_t kLatestMs = 253'402'300'799'999;
+  const std::optional<int64_t> stated = json.getIf<int64_t>(key);
+  return stated ? std::optional(std::clamp<int64_t>(*stated, 0, kLatestMs)) : std::nullopt;
+}
+
 void ReadParticipants(const Object& json, std::vector<CallRosterEntry>& participants) {
   const Array* arr = json.getArray("participants");
   if (!arr) {
@@ -151,7 +162,7 @@ void ReadParticipants(const Object& json, std::vector<CallRosterEntry>& particip
     entry.on_hold = row->getIf<bool>("on_hold").value_or(false);
     entry.video_paused = row->getIf<bool>("video_paused").value_or(false);
     entry.brought_by = ReadBroughtBy(*row);
-    entry.joined_at = row->getIf<int64_t>("joined_at");
+    entry.joined_at = ReadStatedMs(*row, "joined_at");
     participants.push_back(std::move(entry));
   }
 }
@@ -294,7 +305,7 @@ Roe<CallInviteDetail> CallControlCodec::DecodeInvite(const std::string& detail_j
   if (auto planned = json->getString("planned_hop"); planned && !planned->empty()) {
     detail.planned_hop = CallPlannedHop{*planned, json->getString("planned_hop_ma").value_or("")};
   }
-  detail.expires_at = json->getIf<int64_t>("expires_at");
+  detail.expires_at = ReadStatedMs(*json, "expires_at");
   ReadParticipants(*json, detail.participants);
   detail.media_epoch = *epoch;
   detail.media_key_id = json->getString("media_key_id").value_or("");
@@ -603,8 +614,8 @@ Roe<CallSummaryDetail> CallControlCodec::DecodeSummary(const std::string& detail
   detail.call_id = *call_id;
   detail.media_mode = CallMediaModeFromString(json->getString("media_mode").value_or("voice"));
   detail.outcome = CallOutcomeFromString(json->getString("outcome").value_or("failed"));
-  detail.duration_ms = json->getIf<int64_t>("duration_ms");
-  detail.talk_started_at = json->getIf<int64_t>("talk_started_at");
+  detail.duration_ms = ReadStatedMs(*json, "duration_ms");
+  detail.talk_started_at = ReadStatedMs(*json, "talk_started_at");
   detail.group = json->getIf<bool>("group").value_or(false);
   detail.started = json->getIf<bool>("started").value_or(false);
   return detail;
