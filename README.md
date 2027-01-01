@@ -68,8 +68,8 @@ projects, each with its decisions and current state: [projects/](projects/README
 ## Versions
 
 - **v2.1.0**: on pp-cpp-mesh v16.33.1, pp-cpp-amp v10.0.2, pp-cpp-core v9.6.0 and pp-cpp-common v1.18.0. Where this
-  device listens, which the relay ranking goes by, is read from the mesh at each ranking. No API change, nothing new on
-  the wire.
+  device listens, which the relay ranking goes by, is read from the mesh at each ranking: `LiveHopRelayDeps` gains
+  `resolve_local_listen` and `LocalListen()`. Nothing new on the wire.
 - **v2.0.1**: a time or a length read from a call message is held to a range: 0 to the end of the year 9999. No API change,
   nothing new on the wire.
 - **v2.0.0**: a call takes its peer for the device its messages came from. The host says which:
