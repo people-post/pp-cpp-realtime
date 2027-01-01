@@ -6,6 +6,7 @@
 #include "live/hub/LiveHopRelayDeps.h"
 #include "live/hub/LiveMeshValues.h"
 #include "live/hub/LiveRelayPath.h"
+#include "live/transport/RelayAddress.h"
 
 #include "common/LogText.h"
 
@@ -194,7 +195,7 @@ void LiveHopPick::Try(const std::shared_ptr<Walking>& walk) {
   const mesh::MeshHopCandidate& hop = walk->trying.hop;
   const bool self_hop = !walk->local_peer_id.empty() && hop.peer_id == walk->local_peer_id;
   // Directory/org seeds publish MAs before Amp address-book learn — register then dial.
-  if (!self_hop && deps_.dial && !hop.multiaddr.empty() && !deps_.dial->IsDialable(hop.peer_id)) {
+  if (!self_hop && deps_.dial && IsAddressOfRelay(hop.multiaddr, hop.peer_id) && !deps_.dial->IsDialable(hop.peer_id)) {
     (void)deps_.dial->RegisterEndpoint(hop.peer_id, hop.multiaddr);
   }
   // An own node's bounded try has no time for a new way to it (TakeOwnNode saw its link).

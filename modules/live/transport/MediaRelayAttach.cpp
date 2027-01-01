@@ -1,4 +1,5 @@
 #include "live/transport/MediaRelayAttach.h"
+#include "live/transport/RelayAddress.h"
 
 #include "common/Logger.h"
 #include "common/LogText.h"
@@ -119,7 +120,7 @@ void QuoteThenAttach(mesh::MediaRelayReachPorts ports, MediaRelayAttachRequest r
  */
 void ReachHopService(const mesh::MediaRelayReachPorts& ports, const MediaRelayAttachRequest& request,
                      std::function<void()> next) {
-  if (!request.hop_multiaddr.empty()) {
+  if (IsAddressOfRelay(request.hop_multiaddr, request.hop_peer_id)) {
     (void)ports.dial->RegisterEndpoint(request.hop_peer_id, request.hop_multiaddr);
     ports.dial->ClearDialBackoff(request.hop_peer_id);
   }

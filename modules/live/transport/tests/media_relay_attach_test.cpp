@@ -1,4 +1,5 @@
 #include "live/transport/MediaRelayAttach.h"
+#include "live/transport/RelayAddress.h"
 
 #include <gtest/gtest.h>
 
@@ -209,6 +210,28 @@ TEST_F(MediaRelayAttachTest, TheAttachHasWhatTheQuoteLeftOfTheWholeTime) {
   ASSERT_FALSE(*out);
   EXPECT_EQ(out->error().GetCode(), mesh::MediaRelayErr::Timeout);
   EXPECT_EQ(relay_.attaches, attaches);
+}
+
+// An address that names another peer is not the relay's: nothing is registered, and the relay is reached as without one.
+TEST_F(MediaRelayAttachTest, AnAddressThatNamesAnotherPeerIsNotRegistered) {
+  const std::string others = "/ip4/203.0.113.9/udp/1/adp/2/p2p/12D3KooWSomeoneElse";
+  auto attached = Run(Request(others));
+  ASSERT_TRUE(attached && *attached);
+  std::optional<mesh::MediaRelayRoe<mesh::MediaRelayQuote>> quoted;
+  QuoteMediaRelayAsync(Ports(), Request(others),
+                       [&quoted](mesh::MediaRelayRoe<mesh::MediaRelayQuote> r) { quoted = std::move(r); });
+  ASSERT_TRUE(quoted && *quoted);
+  EXPECT_TRUE(dial_.endpoints.empty());
+  EXPECT_EQ(dial_.clear_backoff, 0);
+  EXPECT_EQ(reach_.calls, 1);
+}
+
+TEST_F(MediaRelayAttachTest, AnAddressOfTheRelayNamesItOrNobody) {
+  const std::string host = "/ip4/203.0.113.9/udp/1/adp/2";
+  EXPECT_TRUE(IsAddressOfRelay(host + "/p2p/" + kHop, kHop));
+  EXPECT_TRUE(IsAddressOfRelay(host, kHop));
+  EXPECT_FALSE(IsAddressOfRelay(host + "/p2p/12D3KooWSomeoneElse", kHop));
+  EXPECT_FALSE(IsAddressOfRelay("", kHop));
 }
 
 TEST_F(MediaRelayAttachTest, UndialableHopUsesServiceReachFirst) {

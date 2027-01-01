@@ -254,6 +254,24 @@ TEST(LiveHopPickTest, AHopNotDialableIsSkippedAndAFailedAttachTriesTheNext) {
       << "only a hop not dialable has its published address registered";
 }
 
+// A listing whose address names another peer: nothing is registered for the relay, which the circuit reach is asked for.
+TEST(LiveHopPickTest, AnAddressThatNamesAnotherPeerIsNotRegistered) {
+  Rig rig({});
+  rig.deps.peer_has_media_relay = [](const std::string&) { return true; };
+  rig.deps.list_directory_nodes = [] {
+    mesh::MeshDirectoryNode node;
+    node.peer_id = kPeers[0];
+    node.multiaddrs = {SeedAddr(kPeers[1])};
+    node.media_relay = true;
+    return std::vector<mesh::MeshDirectoryNode>{node};
+  };
+  LiveHopAsk ask;
+  ask.session_id = "session:1";
+  rig.pick.Walk(ask, rig.Hooks(), [](LiveHopPick::Result) {});
+  EXPECT_TRUE(rig.dial.registered.empty());
+  EXPECT_EQ(rig.reach.asked, (std::vector<std::string>{kPeers[0]}));
+}
+
 TEST(LiveHopPickTest, AHopNotDialableIsReachedByCircuitFirst) {
   Rig rig({kPeers[0]});
   std::optional<LiveHopPick::Result> result;
