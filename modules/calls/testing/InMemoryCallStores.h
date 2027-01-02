@@ -27,6 +27,7 @@ public:
   Roe<std::vector<CallSession>> ListActiveSessions() const override;
   Roe<std::vector<CallSession>> ListSessionsForGroup(const std::string& group_id, size_t limit = 20) const override;
   Roe<std::vector<CallSession>> ListRecentSessions(size_t limit) const override;
+  Roe<std::vector<CallSession>> ListGroupCallsEndedAfter(int64_t after_ms) const override;
 
   Roe<void> UpsertParticipant(const CallParticipant& participant) const override;
   Roe<std::vector<CallParticipant>> ListParticipants(const std::string& call_id) const override;
@@ -55,6 +56,7 @@ class InMemoryCallMediaKeyStore : public ICallMediaKeyStore, public IDekConsumer
 public:
   Roe<std::string> PutEpochKey(const std::string& call_id, uint32_t media_epoch, const ByteVector& key_bytes) override;
   Roe<std::optional<ByteVector>> LoadEpochKey(const std::string& call_id, uint32_t media_epoch) const override;
+  Roe<void> KeepOnly(const std::vector<std::string>& call_ids) override;
 
   // IDekConsumer: it takes the profile's data key as the app's store does, and keeps nothing at rest to use it on.
   Roe<void> SetDek(ByteVector /*dek*/) override { return {}; }

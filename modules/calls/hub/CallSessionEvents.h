@@ -100,11 +100,14 @@ struct MissedGroupCall {
 };
 /** A push woke us for a call: fetch the relay inbox now. */
 struct InboxSyncFromWake {};
+/** A call ended, or a group call's keys have stayed their time: the keys no call needs go (a turn of its own). */
+struct CallKeysDue {};
 
 } // namespace workflow_report
 
-using WorkflowReport = std::variant<workflow_report::Changed, workflow_report::Notice,
-                                    workflow_report::InboxSyncFromWake, workflow_report::MissedGroupCall>;
+using WorkflowReport =
+    std::variant<workflow_report::Changed, workflow_report::Notice, workflow_report::InboxSyncFromWake,
+                 workflow_report::MissedGroupCall, workflow_report::CallKeysDue>;
 
 /** The group path's move-to-hop / attach flows' events (V050 group hop flows). */
 namespace hop_migrate_event {

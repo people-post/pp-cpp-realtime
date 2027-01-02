@@ -277,6 +277,12 @@ public:
 
   void SweepExpiredInvites();
   void AbandonOrphanedCallsAfterRestart();
+  /**
+   * Removes the media keys of every call that is over for this device: a call of two's at its end, a group call's a day
+   * after it ended or was left (kGroupCallKeysStayMs: it can be joined again meanwhile). Asked for after a call's end
+   * and after the start; nothing goes when a read fails.
+   */
+  void DropKeysOfEndedCalls();
 
   void SetPendingAcceptChargeDecision(CallCharge decision);
   /** Set before AcceptClicked — consumed (and reset to false) by AcceptInvite. */
@@ -576,6 +582,8 @@ private:
   HostPorts host_;
   OwnerOutbox<WorkflowEvent> outbox_;
   OwnerOutbox<WorkflowReport> reports_;
+  /** When a group call's keys have stayed their time (CallKeysDue); 0: none waits. */
+  OwnerExecutor::TimerId keys_due_timer_ = 0;
   /** Names the follow-ups reported so far; `DropFollowUps` bumps it and the older ones are dropped. */
   uint64_t followup_epoch_ = 0;
   /** K014: how long a peer's call-media bye waits for its call_leave before standing in for it. */

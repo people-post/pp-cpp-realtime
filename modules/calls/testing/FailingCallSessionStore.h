@@ -14,6 +14,8 @@ class FailingCallSessionStore : public ICallSessionStore {
 public:
   /** ListActiveSessions fails. Any thread. */
   std::atomic<bool> fail_active{false};
+  /** ListGroupCallsEndedAfter fails. Any thread. */
+  std::atomic<bool> fail_ended{false};
   /** ListActiveSessions reads fine and lists no call. Any thread. */
   std::atomic<bool> hide_active{false};
   /** ListParticipants, FindParticipant and CountJoined fail. Any thread. */
@@ -42,6 +44,12 @@ public:
   }
   Roe<std::vector<CallSession>> ListRecentSessions(size_t limit) const override {
     return rows_.ListRecentSessions(limit);
+  }
+  Roe<std::vector<CallSession>> ListGroupCallsEndedAfter(int64_t after_ms) const override {
+    if (fail_ended.load()) {
+      return Error("ListGroupCallsEndedAfter: failed on purpose (test)");
+    }
+    return rows_.ListGroupCallsEndedAfter(after_ms);
   }
 
   Roe<void> UpsertParticipant(const CallParticipant& participant) const override {

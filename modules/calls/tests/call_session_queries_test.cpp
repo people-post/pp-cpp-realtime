@@ -6,8 +6,10 @@
 #include "calls/ICallSessionStore.h"
 #include "common/Utilities.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <gtest/gtest.h>
+#include <limits>
 #include <memory>
 #include "calls/types/Names.h"
 
@@ -348,6 +350,94 @@ TEST_F(CallSessionQueriesTest, CallingTheSameGroupAtOnce) {
   Participant("account:bob", CallParticipantState::Joined, 20);
   EXPECT_FALSE(call_queries::OurUnansweredGroupCall(*calls_, "group-1", "account:alice", "call:bobs"))
       << "someone joined: it is the group's call now";
+}
+
+TEST_F(CallSessionQueriesTest, WhoseMediaKeysStay) {
+  const int64_t now = 10 * call_queries::kGroupCallKeysStayMs;
+  const auto ended = [&](const char* call_id, const bool group, const std::optional<int64_t> ended_at,
+                         const int64_t created_at) {
+    CallSession session;
+    session.call_id = call_id;
+    session.origin_group_id = group ? std::optional<std::string>("group:1") : std::optional<std::string>("");
+    session.state = CallSessionState::Ended;
+    session.created_at = created_at;
+    session.ended_at = ended_at;
+    ASSERT_TRUE(calls_->UpsertSession(session));
+  };
+  const int64_t gone = now - call_queries::kGroupCallKeysStayMs;
+  ended("call:two", false, now, now);
+  ended("call:group-last", true, gone + 1, 0);
+  ended("call:group-gone", true, gone, now); // its end counts, not its making
+  ended("call:group-no-end", true, std::nullopt, now - 5);
+  ended("call:group-no-time", true, std::nullopt, 0);
+  ended("call:group-ahead", true, std::numeric_limits<int64_t>::max(), now);
+  ended("call:group-lowest", true, std::numeric_limits<int64_t>::min(), now);
+
+  // Calls that go on: one left lately, one left a day ago, one taken out of, one whose leave has no time, one
+  // joined again.
+  const auto goes_on = [&](const char* call_id, const CallParticipantState ours, const std::optional<int64_t> left_at) {
+    CallSession session;
+    session.call_id = call_id;
+    session.state = CallSessionState::Active;
+    session.created_at = 1;
+    ASSERT_TRUE(calls_->UpsertSession(session));
+    CallParticipant self;
+    self.call_id = call_id;
+    self.identity = "account:me";
+    self.state = ours;
+    self.left_at = left_at;
+    ASSERT_TRUE(calls_->UpsertParticipant(self));
+  };
+  goes_on("call:left", CallParticipantState::Left, now - 7);
+  goes_on("call:left-gone", CallParticipantState::Left, gone);
+  goes_on("call:removed-gone", CallParticipantState::Removed, gone);
+  goes_on("call:left-no-time", CallParticipantState::Left, std::nullopt);
+  goes_on("call:left-ahead", CallParticipantState::Left, now + 1);
+  goes_on("call:removed-ahead", CallParticipantState::Removed, std::numeric_limits<int64_t>::max());
+  goes_on("call:left-now", CallParticipantState::Left, now);
+  goes_on("call:back-in", CallParticipantState::Joined, gone);
+  goes_on("call:back-in-ahead", CallParticipantState::Joined, now + 1);
+
+  auto kept = call_queries::CallsWhoseKeysStay(*calls_, "account:me", now);
+  ASSERT_TRUE(kept);
+  std::sort(kept->call_ids.begin(), kept->call_ids.end());
+  EXPECT_EQ(kept->call_ids,
+            (std::vector<std::string>{"call:back-in", "call:back-in-ahead", "call:group-ahead", "call:group-last",
+                                      "call:group-no-end", "call:left", "call:left-ahead", "call:left-no-time",
+                                      "call:left-now", kCall, "call:removed-ahead"}));
+  EXPECT_EQ(kept->next_end_ms, now + 1);
+  ASSERT_EQ(kept->ended_ahead.size(), 1u);
+  EXPECT_EQ(kept->ended_ahead[0].call_id, "call:group-ahead");
+  std::vector<std::string> left_ahead;
+  for (const CallParticipant& self : kept->left_ahead) {
+    EXPECT_EQ(self.identity, "account:me");
+    left_ahead.push_back(self.call_id);
+  }
+  std::sort(left_ahead.begin(), left_ahead.end());
+  EXPECT_EQ(left_ahead, (std::vector<std::string>{"call:left-ahead", "call:removed-ahead"}));
+}
+
+// A store that does not list a group's calls by their end says so: nothing is known to have ended, and no key goes.
+TEST(CallsWhoseKeysStayTest, AStoreThatDoesNotListEndsFails) {
+  struct NoEnds final : InMemoryCallSessionStore {
+    Roe<std::vector<CallSession>> ListGroupCallsEndedAfter(const int64_t after_ms) const override {
+      return ICallSessionReader::ListGroupCallsEndedAfter(after_ms);
+    }
+  } calls;
+  EXPECT_FALSE(call_queries::CallsWhoseKeysStay(calls, "account:me", 1));
+}
+
+// A key store that does not remove keys keeps them, and that is no failure.
+TEST(CallsWhoseKeysStayTest, AKeyStoreThatDoesNotSayKeepsThem) {
+  struct KeepsAll final : InMemoryCallMediaKeyStore {
+    Roe<void> KeepOnly(const std::vector<std::string>& call_ids) override {
+      return ICallMediaKeyStore::KeepOnly(call_ids);
+    }
+  } keys;
+  const ByteVector key(32, 7);
+  ASSERT_TRUE(keys.PutEpochKey("call:over", 1, key));
+  EXPECT_TRUE(keys.KeepOnly({}));
+  EXPECT_EQ(keys.LoadEpochKey("call:over", 1).value(), key);
 }
 
 TEST(CallSessionLogicRosterTest, StampsAndCoInvitees) {

@@ -25,6 +25,13 @@ public:
   virtual Roe<std::vector<CallSession>> ListSessionsForGroup(const std::string& group_id, size_t limit = 20) const = 0;
   /** Every call in any state, newest first (at most `limit`): the phone Home's Calls widget. */
   virtual Roe<std::vector<CallSession>> ListRecentSessions(size_t limit) const = 0;
+  /**
+   * Every ended call of a group (`origin_group_id`) whose end (`ended_at`, or `created_at` where a row has none) is
+   * later than `after_ms`, in any order: whose keys stay for now. A store that does not say fails, and no key goes.
+   */
+  virtual Roe<std::vector<CallSession>> ListGroupCallsEndedAfter(int64_t /*after_ms*/) const {
+    return Error("This store does not list group calls by their end");
+  }
 
   virtual Roe<std::vector<CallParticipant>> ListParticipants(const std::string& call_id) const = 0;
   virtual Roe<std::optional<CallParticipant>> FindParticipant(const std::string& call_id,

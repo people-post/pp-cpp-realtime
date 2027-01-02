@@ -37,6 +37,9 @@ constexpr int kUnreadRosterMaxReads = 5;
  */
 constexpr int kAcceptRepeatsMax = 4;
 
+/** The least between two looks at whose media keys have stayed their time. */
+constexpr int64_t kCallKeysCheckMinMs = 60 * 1000;
+
 /**
  * Whether a call is a group's without reading its people: a group's call, or a live call with more than one peer
  * (read before anyone is removed from it). A 1:1 call needs no count to end: its one peer gone is the end.
@@ -1572,6 +1575,7 @@ Roe<void> CallSessionWorkflow::EndCallLocal(CallSession& session, const std::opt
   if (!saved) {
     return saved.error();
   }
+  reports_.Emit(workflow_report::CallKeysDue{});
   SendSummary(session, reason, StillInCall(session.call_id) ? SummaryWrite::EndWhileIn : SummaryWrite::Final);
   reports_.Emit(workflow_report::Changed{});
   return {};
@@ -1799,6 +1803,7 @@ Roe<void> CallSessionWorkflow::LeaveCall(const std::string& call_id, const LiveC
     return saved.error();
   }
   (void)MaybeRotateMediaKey(call_id, *local);
+  reports_.Emit(workflow_report::CallKeysDue{}); // the call goes on without us: its keys have their day from now
   reports_.Emit(workflow_report::Changed{});
   return {};
 }
@@ -1865,7 +1870,40 @@ void CallSessionWorkflow::SweepExpiredInvites() {
   }
 }
 
+void CallSessionWorkflow::DropKeysOfEndedCalls() {
+  if (keys_due_timer_ != 0) {
+    reports_.Cancel(keys_due_timer_);
+    keys_due_timer_ = 0;
+  }
+  const auto local = host_.wire.local_account_identity();
+  if (!local) {
+    return;
+  }
+  const int64_t now = util::NowUnixMs();
+  auto kept = call_queries::CallsWhoseKeysStay(sessions_, *local, now);
+  if (!kept) {
+    log().warning << "The keys of ended calls stay: the calls cannot be read: " << kept.error().message;
+    return;
+  }
+  for (CallSession& session : kept->ended_ahead) {
+    session.ended_at = now;
+    (void)sessions_.UpsertSession(session); // else its keys would stay until the clock is there again
+  }
+  for (CallParticipant& self : kept->left_ahead) {
+    self.left_at = now;
+    (void)sessions_.UpsertParticipant(self); // the same
+  }
+  if (auto dropped = key_exchange_.KeepOnly(kept->call_ids); !dropped) {
+    log().warning << "The keys of ended calls stay: " << dropped.error().message;
+  }
+  if (kept->next_end_ms) {
+    const int64_t wait = std::max(*kept->next_end_ms - now, kCallKeysCheckMinMs);
+    keys_due_timer_ = reports_.After(std::chrono::milliseconds(wait), workflow_report::CallKeysDue{});
+  }
+}
+
 void CallSessionWorkflow::AbandonOrphanedCallsAfterRestart() {
+  reports_.Emit(workflow_report::CallKeysDue{});
   auto local = host_.wire.local_account_identity();
   if (!local) {
     return;

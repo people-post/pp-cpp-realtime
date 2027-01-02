@@ -10,6 +10,10 @@ namespace pp::calls {
 
 // A call media key's logic: calls', over any store.
 
+Roe<void> ICallMediaKeyStore::KeepOnly(const std::vector<std::string>& /*call_ids*/) {
+  return {};
+}
+
 Roe<ByteVector> ICallMediaKeyStore::GenerateEpochKey() const {
   EnsureSodiumInit();
   ByteVector key(32);
