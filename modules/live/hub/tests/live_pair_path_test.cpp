@@ -128,6 +128,36 @@ protected:
     return done();
   }
 
+  /**
+   * Runs a connect whose first attempt makes its own link, and whose first `fails` attempts end as their link goes
+   * (`gone` runs then). The waits before each next attempt, in ms, as asked for; none is really waited.
+   */
+  std::vector<int64_t> ConnectOverGoneLinks(const int fails, const std::function<void()>& gone,
+                                            const LiveTransportErr ends_as = LiveTransportErr::StaleLink) {
+    dial_->connected.clear();
+    dial_->dialable = true;
+    transport_->fail_first_n = fails;
+    transport_->fail_code = ends_as;
+    transport_->before_fail = gone;
+    std::vector<int64_t> waits;
+    const OwnerOutbox<ConnectEvent> plain = events_->Get();
+    OwnerOutbox<ConnectEvent>::Sink sink;
+    sink.emit = [plain](ConnectEvent event) { plain.Emit(std::move(event)); };
+    sink.after = [plain, &waits](std::chrono::milliseconds delay, ConnectEvent event) {
+      if (std::holds_alternative<connect_event::RetryDue>(event)) {
+        waits.push_back(delay.count());
+        delay = {};
+      }
+      return plain.After(delay, std::move(event));
+    };
+    sink.cancel = [plain](OwnerExecutor::TimerId id) { plain.Cancel(id); };
+    connect_->SetConnectOutbox(OwnerOutbox<ConnectEvent>(std::move(sink)));
+    OnMediaSessionsOwner([&] { Connect(Request()); });
+    EXPECT_TRUE(PumpUntil([&] { return finished_ > 0; }, std::chrono::seconds(10)));
+    connect_->SetConnectOutbox(plain);
+    return waits;
+  }
+
   static void PumpFor(std::chrono::milliseconds span) {
     (void)PumpUntil([] { return false; }, span);
   }
@@ -178,6 +208,95 @@ TEST_F(LivePairPathTest, FailureOnReusedLinkRedialsFresh) {
   ASSERT_TRUE(result_ && *result_) << result_->error().message;
   EXPECT_EQ(transport_->connect_calls, 2);
   EXPECT_EQ(dial_->drop_calls, 1) << "second reach must drop the stale link";
+}
+
+// The link an attempt opened on went, and the peer is here over another by then (both ends had dialled, and one link
+// stays): the next attempt takes that one at once, and does not drop it.
+TEST_F(LivePairPathTest, ALinkThatStandsWhenAnothersGoneIsTakenAtOnce) {
+  dial_->connected.clear(); // the first attempt makes its own link
+  dial_->dialable = true;
+  transport_->fail_first_n = 1;
+  transport_->fail_code = LiveTransportErr::StaleLink;
+  OnMediaSessionsOwner([&] { Connect(Request()); });
+  ASSERT_TRUE(PumpUntil([&] { return finished_ > 0; }, std::chrono::seconds(10)));
+  ASSERT_TRUE(result_ && *result_) << result_->error().message;
+  EXPECT_EQ(transport_->connect_calls, 2);
+  EXPECT_EQ(dial_->drop_calls, 0) << "the link that stands is kept";
+}
+
+// The link can still be shown as connected a moment after it went: the next attempt's open finds none, and the one after
+// it waits and has that link dropped first.
+TEST_F(LivePairPathTest, ALinkStillShownAfterItWentIsDroppedOnTheSecondFailure) {
+  const std::vector<int64_t> waits = ConnectOverGoneLinks(/*fails=*/2, [] {});
+  ASSERT_TRUE(result_ && *result_) << result_->error().message;
+  EXPECT_EQ(transport_->connect_calls, 3);
+  EXPECT_EQ(waits, (std::vector<int64_t>{0, 1500}));
+  EXPECT_EQ(dial_->drop_calls, 1);
+}
+
+// The link goes under every attempt: two of the next ones begin at once, the others wait, five in all.
+TEST_F(LivePairPathTest, LinksThatGoUnderEveryAttemptAreTriedAtOnceTwice) {
+  for (const int calls : {5, 10}) { // the next connect begins its count again
+    finished_ = 0;
+    const std::vector<int64_t> waits = ConnectOverGoneLinks(/*fails=*/100, [this] { dial_->connected.clear(); });
+    ASSERT_TRUE(result_ && !*result_);
+    EXPECT_EQ(result_->error().GetCode(), LiveTransportErr::StaleLink);
+    EXPECT_EQ(transport_->connect_calls, calls);
+    EXPECT_EQ(waits, (std::vector<int64_t>{0, 0, 1500, 1500}));
+  }
+}
+
+// A reach that made no link ends the connect with its code, whatever that is: only an attempt that had a link is followed
+// at once.
+TEST_F(LivePairPathTest, AReachWhoseTransportFailedEndsTheConnectAndIsNotFollowed) {
+  const OwnerOutbox<ConnectEvent> plain = events_->Get();
+  OwnerOutbox<ConnectEvent>::Sink sink;
+  int reaches = 0;
+  sink.emit = [&](ConnectEvent event) {
+    if (auto* link = std::get_if<connect_event::LinkReady>(&event)) {
+      ++reaches;
+      link->reached =
+          mesh::PeerReachCoordinator::Failure::Of(mesh::PeerReachCoordinator::Err::TransportFailed, "no transport");
+    }
+    plain.Emit(std::move(event));
+  };
+  sink.after = [&](std::chrono::milliseconds delay, ConnectEvent event) {
+    return plain.After(delay, std::move(event));
+  };
+  sink.cancel = [&](OwnerExecutor::TimerId id) { plain.Cancel(id); };
+  connect_->SetConnectOutbox(OwnerOutbox<ConnectEvent>(std::move(sink)));
+  OnMediaSessionsOwner([&] { Connect(Request()); });
+  ASSERT_TRUE(PumpUntil([&] { return finished_ > 0; }, std::chrono::seconds(10)));
+  ASSERT_TRUE(result_ && !*result_);
+  EXPECT_EQ(result_->error().GetCode(), LiveTransportErr::StaleLink);
+  PumpFor(std::chrono::milliseconds(100));
+  connect_->SetConnectOutbox(plain);
+  EXPECT_EQ(finished_, 1);
+  EXPECT_EQ(reaches, 1);
+  EXPECT_EQ(transport_->connect_calls, 0);
+}
+
+// An attempt on a link of its own that ends any other way says nothing of its link: the next one waits.
+TEST_F(LivePairPathTest, AnAttemptThatEndsWithItsLinkInPlaceIsFollowedAfterTheWait) {
+  for (const LiveTransportErr ends_as :
+       {LiveTransportErr::Timeout, LiveTransportErr::StreamClosed, LiveTransportErr::Unreachable}) {
+    finished_ = 0;
+    EXPECT_EQ(ConnectOverGoneLinks(/*fails=*/100, [this] { dial_->connected.clear(); }, ends_as),
+              (std::vector<int64_t>{1500, 1500, 1500, 1500}));
+  }
+}
+
+// The mesh stops under a connect: the link goes, and the attempt begun at once finds no one to reach. The sequence ends
+// there, once.
+TEST_F(LivePairPathTest, AStopUnderAnAttemptEndsTheSequenceAtTheNextReach) {
+  const std::vector<int64_t> waits = ConnectOverGoneLinks(/*fails=*/1, [&] {
+    dial_->connected.clear();
+    connect_->SetReach({nullptr, nullptr, AppRuntime::MakeLaneForTesting()});
+  });
+  ASSERT_TRUE(result_ && !*result_);
+  EXPECT_EQ(finished_, 1);
+  EXPECT_EQ(transport_->connect_calls, 1);
+  EXPECT_EQ(waits, (std::vector<int64_t>{0}));
 }
 
 // The watchdog fails only the stuck attempt; the next attempt still runs.

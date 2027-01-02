@@ -2,6 +2,9 @@
 #include "live/testing/SessionPaths.h"
 #include "calls/hub/LiveCallMedia.h"
 #include "calls/hub/CallDirectPath.h"
+#include "calls/hub/CallHopPath.h"
+#include "calls/hub/CallPlannedHopOf.h"
+#include "calls/hub/ICallSessionNotes.h"
 #include "calls/hub/CallLivePolicy.h"
 #include "live/testing/LiveManualClock.h"
 #include "live/LivePairPathLogic.h"
@@ -21,6 +24,7 @@
 #include "calls/CallTypes.h"
 #include "live/types/ILiveTransport.h"
 #include "core/crypto/CryptoConstants.h"
+#include "core/people/ContactsStore.h"
 #include "common/runtime/AppRuntime.h"
 #include "calls/types/Names.h"
 #include "common/Utilities.h"
@@ -387,10 +391,15 @@ public:
     last_params = params;
     if (hang_first_n_connects > 0) {
       --hang_first_n_connects;
+      hung_callbacks = std::move(callbacks);
+      hung_done = std::move(on_done);
       return;
     }
     if (fail_first_n_connects > 0) {
       --fail_first_n_connects;
+      if (before_connect_fail) {
+        before_connect_fail();
+      }
       if (on_done) {
         on_done(LiveTransportFailure::Of(connect_fail_code, connect_fail_message));
       }
@@ -424,9 +433,23 @@ public:
   int connect_async_calls = 0;
   int detach_calls = 0;
   int fail_first_n_connects = 0;
+  /** Runs as a connect fails, before its answer (Amp has let the link go by then). */
+  std::function<void()> before_connect_fail;
   /** A bundle is mid-handshake (glare / loss): IsActive() true, phase not MediaReady. */
   bool half_open = false;
   int hang_first_n_connects = 0;
+  /** What a hanging connect was given: the peer closes that attempt's stream before media was ready. */
+  LivePairCallbacks hung_callbacks;
+  std::function<void(LiveTransportRoe)> hung_done;
+  void PeerClosesHungConnect() {
+    const LiveTransportFailure closed = LiveTransportFailure::Of(LiveTransportErr::StreamClosed, "peer_close");
+    if (auto on_failed = hung_callbacks.on_failed) {
+      on_failed(closed);
+    }
+    if (auto done = std::exchange(hung_done, {})) {
+      done(closed);
+    }
+  }
   std::string connect_fail_message =
       "amp link: transport failed [adp: adp udp: sendto dst=192.168.0.103:54410 errno=64]";
   /** A send on the link failed: the link is dead (the bridge drops it and redials). */
@@ -636,6 +659,26 @@ protected:
     host_->account_to_peer["account:peer"] = peer_id;
     OnCallsOwner([&] { bridge_->NotePeerIdRelayMapping(peer_id, "account:peer"); });
   }
+  /** The call's media gets a real group path, as the device builds one; it has no relay client and attaches nowhere. */
+  void BindGroupPath() {
+    hops_ = std::make_unique<LiveHopService>(PlannedHopOfSessions(*sessions_), contacts_);
+    host_->call_media.BindHopPathFactory([this](const std::string& call_id, uint64_t, LiveSession& session, auto) {
+      auto path = std::make_unique<CallHopPath>(call_id, *sessions_, notes_, contacts_, session, *hops_, *path_clock_);
+      path->SetOutbox(hop_events_.Get());
+      return path;
+    });
+  }
+  /** The answerer's call, its first connect under way on a link and the first `hang` connects answered by no one. */
+  void AnswerWithHungConnects(const std::string& call_id, const int hang) {
+    SeedActiveCall(call_id);
+    ASSERT_TRUE(keys_->PutEpochKey(call_id, 1, TestMediaKey()));
+    Answered(call_id);
+    host_->live.NotePath(call_id, CallMediaPath::Direct); // the call's pick arms its path (LS009 change 8)
+    dial_->connected["12D3KooWPeer"] = true;
+    transport_->hang_first_n_connects = hang;
+    OnCallsOwner([&] { bridge_->ScheduleDirectStart(call_id, "account:peer", /*offerer=*/false); });
+    ASSERT_TRUE(PumpUntil([&] { return transport_->connect_async_calls == 1; }));
+  }
   /** A connected offerer whose peer's PeerId neither the link nor the contacts give any more. */
   void ConnectThenForgetPeerId(const std::string& call_id) {
     SeedActiveCall(call_id);
@@ -666,6 +709,14 @@ protected:
   std::unique_ptr<InMemoryCallMediaKeyStore> keys_;
   std::unique_ptr<MediaEngine> media_;
   std::unique_ptr<MediaEngineAdapter> media_port_;
+  struct NoNotes final : ICallSessionNotes {
+    void NoteCallHop(const std::string&, const std::string&) override {}
+    void NotePlannedHop(const std::string&, const CallPlannedHop&) override {}
+    void NoteParticipantLeft(const std::string&, const std::string&) override {}
+  } notes_;
+  ContactsStore contacts_{""};
+  std::unique_ptr<LiveHopService> hops_;
+  CallsLoopbackOutbox<HopPathEvent> hop_events_{[](HopPathEvent&) {}};
   std::unique_ptr<FakeMediaHost> host_;
   std::unique_ptr<FakeDialRegistry> dial_;
   std::unique_ptr<FakeCircuitHopReach> circuit_;
@@ -1540,6 +1591,10 @@ TEST_F(CallDirectPathTest, ARelayOnlyCallsLaterAttemptsDialNoAddress) {
   live_policy_.path_policy = [](const std::string&) { return RelayOnlyPolicy(LivePathPolicy{}); };
   transport_->fail_first_n_connects = 1;
   transport_->connect_fail_code = LiveTransportErr::StaleLink; // the relayed link died under the first attempt
+  transport_->before_connect_fail = [&] {
+    dial_->connected[peer] = false;
+    dial_->circuit_hops[peer] = false;
+  };
   Placed(call_id);
   host_->live.NotePath(call_id, CallMediaPath::Direct);
   OnCallsOwner([&] { return bridge_->ScheduleStartMediaAsOfferer(call_id, "account:peer"); });
@@ -1553,6 +1608,59 @@ TEST_F(CallDirectPathTest, ARelayOnlyCallsLaterAttemptsDialNoAddress) {
   EXPECT_TRUE(circuit_->ViaAdvertised().empty()) << "no direct / punch reach for a relay-only pair";
   EXPECT_EQ(circuit_->relayed_calls.load(), 2);
   OnCallsOwner([&] { bridge_->PrepareForTeardown(0); });
+}
+
+// An attempt's end before media was ready is not the call's: the one who answered stays in the call, and the next
+// attempt connects it.
+TEST_F(CallDirectPathTest, APeersCloseBeforeMediaEndsTheAttemptNotTheCall) {
+  const std::string call_id = "call:closed-early";
+  ASSERT_NO_FATAL_FAILURE(AnswerWithHungConnects(call_id, 1));
+  transport_->PeerClosesHungConnect();
+  PumpFor(100);
+  EXPECT_EQ(host_->connect_failed_reports, 0);
+  EXPECT_TRUE(bridge_->IsConnectWorkerInflight());
+  ASSERT_TRUE(PumpUntil([&] { return host_->live.Status() == CallMediaStatus::Live; }));
+  EXPECT_EQ(transport_->connect_async_calls, 2);
+  EXPECT_EQ(host_->connect_failed_reports, 0);
+}
+
+// A peer that closes at every attempt: the connect's own bound ends the call, once, and nothing is tried after it.
+TEST_F(CallDirectPathTest, APeerThatClosesEveryAttemptEndsAtTheConnectsBound) {
+  const std::string call_id = "call:closed-each-time";
+  ASSERT_NO_FATAL_FAILURE(AnswerWithHungConnects(call_id, 100));
+  ASSERT_TRUE(PumpUntil([&] {
+    if (transport_->hung_done) {
+      transport_->PeerClosesHungConnect();
+    }
+    return host_->connect_failed_reports > 0;
+  }));
+  PumpFor(100);
+  EXPECT_EQ(transport_->connect_async_calls, 5);
+  EXPECT_EQ(host_->connect_failed_reports, 1);
+  EXPECT_FALSE(bridge_->IsConnectWorkerInflight());
+}
+
+// The peer lets its pair leg go for a relay the call moves to, media never ready on the pair: the call is kept, and no
+// pair attempt follows.
+TEST_F(CallDirectPathTest, APeersCloseForARelayKeepsTheCallAndEndsThePairsAttempts) {
+  const std::string call_id = "call:closed-for-relay";
+  BindGroupPath();
+  ASSERT_NO_FATAL_FAILURE(AnswerWithHungConnects(call_id, 1));
+  CallSession moving = **sessions_->LoadSession(call_id);
+  moving.sfu_hint = "{\"relay\":\"12D3KooWRelay\"}"; // the call is given a relay: its media is expected there
+  ASSERT_TRUE(sessions_->UpsertSession(moving));
+  CallParticipant third;
+  third.call_id = call_id;
+  third.identity = "account:third";
+  third.state = CallParticipantState::Joined;
+  third.joined_at = 3;
+  ASSERT_TRUE(sessions_->UpsertParticipant(third));
+  transport_->PeerClosesHungConnect();
+  PumpFor(2500); // past the wait between two attempts
+  EXPECT_EQ(transport_->connect_async_calls, 1) << "the relay has the call";
+  EXPECT_FALSE(bridge_->IsConnectWorkerInflight());
+  EXPECT_EQ(host_->connect_failed_reports, 0);
+  EXPECT_NE(host_->live.Find(call_id), nullptr);
 }
 
 // k4: the peer is reached again on the very link the call's stream rides (the lost path was another
@@ -2112,6 +2220,38 @@ TEST_F(CallDirectPathTest, APeerThatArrivesConnectsTheCallThatWaitsForItsPeerId)
   EXPECT_EQ(host_->connect_failed_reports, 0);
   EXPECT_TRUE(bridge_->Path().Is(LiveSessionPath::State::Live));
   EXPECT_NO_FATAL_FAILURE(ExpectNothingReached());
+}
+
+// The caller's leg ends before media was ready while the answerer still waits for the caller's PeerId: the call goes on,
+// and when neither the caller nor its PeerId comes, the connect's give-up time ends it, once.
+TEST_F(CallDirectPathTest, ALegThatEndsWhileThePeerIdIsAwaitedLeavesTheEndToTheGiveUpTime) {
+  UseManualClock();
+  const std::string call_id = "call:peer-id-leg-ends";
+  ASSERT_NO_FATAL_FAILURE(StartWithNoPeerId(call_id, /*offerer=*/false));
+  LivePairConnectParams params;
+  params.session_id = call_id;
+  params.media_epoch = 1;
+  params.peer_key = "12D3KooWLeaves";
+  auto answer = transport_->inbound.Deliver(params);
+  AppRuntime::RunUIAndOwnerTasks();
+  ASSERT_TRUE(answer);
+  ASSERT_TRUE(test::InboundHelloFake::Answered(answer));
+  answer->cbs.on_failed(LiveTransportFailure::Of(LiveTransportErr::StreamClosed, "peer_close"));
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(host_->connect_failed_reports, 0);
+  EXPECT_TRUE(bridge_->IsConnectWorkerInflight());
+
+  manual_clock_.Advance(CallDirectPath::kMeshConnectTimeoutMs - 1);
+  HealthTick();
+  EXPECT_EQ(host_->connect_failed_reports, 0);
+  manual_clock_.Advance(60'000);
+  HealthTick();
+  HealthTick();
+  EXPECT_EQ(host_->connect_failed_reports, 1);
+  ASSERT_TRUE(host_->last_failure);
+  EXPECT_EQ(host_->last_failure->kind, CallMediaErrorKind::ConnectTimeout);
+  EXPECT_FALSE(media_->IsActive());
+  EXPECT_FALSE(bridge_->IsConnectWorkerInflight());
 }
 
 // H013: the caller's give-up ends an answerer that waits for the caller's PeerId, as it ends one that waits for its link.

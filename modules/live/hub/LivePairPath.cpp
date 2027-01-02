@@ -24,6 +24,8 @@ constexpr int kConnectAttempts = 5;
 constexpr int kConnectAttemptTimeoutMs = 15000;
 /** Drain abandoned stream callbacks before the next attempt. */
 constexpr int kRetryDelayMs = 1500;
+/** The retries of a sequence that wait for nothing: a link this end had just made went, as when the peer dialled too. */
+constexpr int kAtOnceRetries = 2;
 
 std::atomic<uint32_t> g_inbound_unbound_drops{0};
 
@@ -225,6 +227,7 @@ void LivePairPath::Start(LivePairConnectParams params, LivePairCallbacks callbac
   epoch_ = epoch;
   fresh_link_next_ = false;
   attempt_reused_link_ = false;
+  at_once_ = 0;
   attempt_current_ = 0;
   inflight_ = true;
   // V049 / B31: simultaneous open — both roles dial immediately. Carrier / home NAT only pass
@@ -356,9 +359,14 @@ void LivePairPath::OnAttemptFinished(const int attempt, LiveTransportRoe connect
   }
   log().warning << "Connect failed attempt=" << attempt << " err=" << connected.error().message;
   reach_.AbandonDial(request_.params.peer_key);
+  const bool link_gone = connected.error().GetCode() == LiveTransportErr::StaleLink;
+  // The link this attempt made went under it. Both ends dial, and one link stays: the next attempt begins now, on the
+  // link that stands if there is one (the open itself looks for it, on the transport's strand; the reach may be shown
+  // the gone one a moment longer). Should that fail too, it was a reused one. On a link that stands nothing is dialled.
+  const bool at_once = link_gone && !attempt_reused_link_ && at_once_ < kAtOnceRetries;
   // The attempt ran on an already-"connected" link, or failed like a dead link — the next reach drops it and redials
   // fresh DialBook candidates instead of reusing the stale PeerLink.
-  if (attempt_reused_link_ || connected.error().GetCode() == LiveTransportErr::StaleLink) {
+  if (!at_once && (attempt_reused_link_ || link_gone)) {
     fresh_link_next_ = true;
     log().info << "next attempt needs a fresh link peer=" << pp::logging::LogId(request_.params.peer_key)
                << " attempt=" << attempt;
@@ -367,8 +375,9 @@ void LivePairPath::OnAttemptFinished(const int attempt, LiveTransportRoe connect
     Finish(connected.error());
     return;
   }
-  retry_timer_id_ =
-      connect_outbox_.After(std::chrono::milliseconds(kRetryDelayMs), connect_event::RetryDue{epoch_, attempt});
+  at_once_ += at_once ? 1 : 0;
+  retry_timer_id_ = connect_outbox_.After(std::chrono::milliseconds(at_once ? 0 : kRetryDelayMs),
+                                          connect_event::RetryDue{epoch_, attempt});
 }
 
 LiveTransportFailure LivePairPath::WrapReachFailure(const mesh::PeerReachCoordinator::Failure& child) {

@@ -281,5 +281,14 @@ TEST_F(LiveHostSessionTest, ADataOnlyProductsMembersExchangeDataThroughTheirSeat
   EXPECT_FALSE(a_->host.SessionEngine().HasLocalCapture());
 }
 
+// A product that does not say whose word a relay's address is: the notice's is taken as another's, and the address this
+// device has for the relay stays its own.
+TEST_F(LiveHostSessionTest, ANoticesAddressComesAfterTheDevicesOwnWhenTheProductDoesNotSay) {
+  const std::string own = "/ip4/1.2.3.4/udp/4001/adp/2/p2p/peerRelay";
+  ASSERT_TRUE(a_->dial.RegisterEndpoint(kRelay, own));
+  Seat(*a_);
+  EXPECT_EQ(a_->dial.HeldMultiaddr(kRelay), own);
+}
+
 } // namespace
 } // namespace pp::live::live_testing

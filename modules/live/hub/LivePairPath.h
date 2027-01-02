@@ -345,6 +345,7 @@ private:
   int attempt_current_ = 0;
   bool attempt_reused_link_ = false;
   bool fresh_link_next_ = false;
+  int at_once_ = 0; // the sequence's attempts begun with no wait (kAtOnceRetries)
   OwnerExecutor::TimerId retry_timer_id_ = 0;
   OwnerExecutor::TimerId watchdog_timer_id_ = 0;
   int attempt_timeout_ms_;

@@ -111,8 +111,11 @@ public:
   virtual LiveRelaySeatRequest SeatAsk(const LiveSeatNotice& target) = 0;
   /** The address the product knows for `relay` (empty: none). */
   virtual std::string RelayAddr(const std::string& relay) = 0;
-  /** `addr` is one this device itself has for `relay`; else it is another participant's word. Default: its own. */
-  virtual bool HoldsRelayAddr(const std::string& /*relay*/, const std::string& /*addr*/) { return true; }
+  /**
+   * `addr` is one this device itself has for `relay`; else it is another participant's word, and comes after what the
+   * device has. Default: another's.
+   */
+  virtual bool HoldsRelayAddr(const std::string& /*relay*/, const std::string& /*addr*/) { return false; }
   /** This device may host the session's seats on its own relay. */
   virtual bool MayHostSeats() = 0;
   /** The uplink a seat on this device's own relay is budgeted (no quote: the product's want). */

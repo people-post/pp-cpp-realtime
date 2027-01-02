@@ -157,6 +157,13 @@ void CallDirectPath::OnBundleFailed(const std::string& call_id, const std::strin
     SurfaceDropped(call_id, reason); // K014: the leg had connected — never a connect failure
     return;
   }
+  if (IsConnectWorkerInflight()) {
+    // Media was never ready: the leg was one attempt of a connect that goes on. Its attempts and its health bound end
+    // it, and a hang-up comes on the control lane.
+    log().info << "Call-media attempt ended, the connect goes on call_id=" << pp::logging::LogId(call_id)
+               << " reason=" << reason;
+    return;
+  }
   log().warning << "Call-media failed call_id=" << pp::logging::LogId(call_id) << " reason=" << reason;
   SurfaceConnectFailed(call_id, reason, /*stop_media=*/true);
 }
@@ -216,6 +223,7 @@ bool CallDirectPath::YieldsToHop(const std::string& call_id, const std::string& 
         call_media->ExpectHopAttach();
       }
       Step(LivePathEvent::Release, call_id_, media_peer_identity_); // the pair lets go: the relay has the call
+      AbortConnectSequence();                                       // no pair attempt follows
       direct_.Detach(call_id_);
       ClearMediaFailure();
       reports_.Emit(direct_report::InboxSyncWanted{call_id_});

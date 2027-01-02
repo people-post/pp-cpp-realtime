@@ -136,6 +136,9 @@ public:
     }
     if (fail_first_n > 0) {
       --fail_first_n;
+      if (before_fail) {
+        before_fail();
+      }
       on_done(LiveTransportFailure::Of(fail_code, fail_message));
       if (after_fail) {
         after_fail(connect_calls);
@@ -165,6 +168,8 @@ public:
   LiveTransportErr fail_code = LiveTransportErr::HelloRejected;
   std::function<void(LiveTransportRoe)> pending;
   test::InboundHelloFake inbound;
+  /** Runs as a connect fails, before its answer. */
+  std::function<void()> before_fail;
   /** Runs on the UI thread right after a failed completion was delivered (attempt number). */
   std::function<void(int attempt)> after_fail;
 };
