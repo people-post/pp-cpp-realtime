@@ -34,8 +34,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install ripgrep, clang-format 23.1.5, and what a module's configure needs
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ripgrep ninja-build libx11-dev libxext-dev libxcursor-dev libxinerama-dev libxi-dev libxrandr-dev libxfixes-dev libxrender-dev libxss-dev libgl-dev libdbus-1-dev libssl-dev libpulse-dev libasound2-dev
+          bash scripts/ci/apt_install.sh ripgrep ninja-build libx11-dev libxext-dev libxcursor-dev libxinerama-dev libxi-dev libxrandr-dev libxfixes-dev libxrender-dev libxss-dev libgl-dev libdbus-1-dev libssl-dev libpulse-dev libasound2-dev
           pipx install clang-format==23.1.5
       - name: Module edges (each module includes only what it builds on)
         run: python3 scripts/check/check_module_edges.py --self-test && python3 scripts/check/check_module_edges.py
@@ -141,8 +140,7 @@ jobs:
       - name: Install Linux deps
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ccache ninja-build libx11-dev libxext-dev libxcursor-dev libxinerama-dev libxi-dev libxrandr-dev libxfixes-dev libxrender-dev libxss-dev libgl-dev libdbus-1-dev libssl-dev libpulse-dev libasound2-dev
+          bash scripts/ci/apt_install.sh ccache ninja-build libx11-dev libxext-dev libxcursor-dev libxinerama-dev libxi-dev libxrandr-dev libxfixes-dev libxrender-dev libxss-dev libgl-dev libdbus-1-dev libssl-dev libpulse-dev libasound2-dev
 
       - name: Install Windows deps
         if: runner.os == 'Windows'
@@ -332,8 +330,7 @@ jobs:
           packages: 'ndk;28.0.13004108'
       - name: Install deps
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ccache ninja-build
+          bash scripts/ci/apt_install.sh ccache ninja-build
           mkdir -p .cache/ccache
           echo "CCACHE_DIR=${{ github.workspace }}/.cache/ccache" >> "$GITHUB_ENV"
       - name: Restore ccache
@@ -378,8 +375,7 @@ jobs:
 
       - name: Install Linux deps
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ccache clang ninja-build libx11-dev libxext-dev libxcursor-dev libxinerama-dev libxi-dev libxrandr-dev libxfixes-dev libxrender-dev libxss-dev libgl-dev libdbus-1-dev libssl-dev libpulse-dev libasound2-dev
+          bash scripts/ci/apt_install.sh ccache clang ninja-build libx11-dev libxext-dev libxcursor-dev libxinerama-dev libxi-dev libxrandr-dev libxfixes-dev libxrender-dev libxss-dev libgl-dev libdbus-1-dev libssl-dev libpulse-dev libasound2-dev
 
       - name: ccache directory and key
         run: |
@@ -442,8 +438,7 @@ jobs:
 
       - name: Install Linux deps
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ccache clang ninja-build libx11-dev libxext-dev libxcursor-dev libxinerama-dev libxi-dev libxrandr-dev libxfixes-dev libxrender-dev libxss-dev libgl-dev libdbus-1-dev libssl-dev libpulse-dev libasound2-dev
+          bash scripts/ci/apt_install.sh ccache clang ninja-build libx11-dev libxext-dev libxcursor-dev libxinerama-dev libxi-dev libxrandr-dev libxfixes-dev libxrender-dev libxss-dev libgl-dev libdbus-1-dev libssl-dev libpulse-dev libasound2-dev
 
       - name: ccache directory and key
         run: |
@@ -495,8 +490,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install Linux deps
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build
+          bash scripts/ci/apt_install.sh ninja-build
       - name: Configure, build and run the consumer
         run: |
           cmake -S cmake/consumers/live -B build-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release
