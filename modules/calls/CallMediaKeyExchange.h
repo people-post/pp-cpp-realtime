@@ -93,6 +93,8 @@ public:
   bool Stored(const std::string& call_id, const CallKeyOffer& offer) const;
   /** Store a key the session workflow takes (CallKeyAuthority), at its epoch. */
   Roe<void> Store(const std::string& call_id, const CallKeyOffer& offer);
+  /** Removes the stored keys of every call but `call_ids`'. */
+  Roe<void> KeepOnly(const std::vector<std::string>& call_ids);
 
 private:
   /** The key a message carries; none when it carries none, or one of the wrong size (logged). */

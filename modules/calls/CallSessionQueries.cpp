@@ -328,6 +328,46 @@ std::optional<CallSession> OurAnsweredGroupCall(const ICallSessionReader& sessio
   return std::nullopt;
 }
 
+Roe<CallsWithKeys> CallsWhoseKeysStay(const ICallSessionReader& sessions, const std::string& local_identity,
+                                      const int64_t now_ms) {
+  CallsWithKeys kept;
+  const int64_t gone_by = now_ms - kGroupCallKeysStayMs;
+  const auto keep_since = [&](const std::string& call_id, const int64_t over_at) {
+    kept.call_ids.push_back(call_id);
+    const int64_t keys_go = std::min(over_at, now_ms) + kGroupCallKeysStayMs;
+    kept.next_end_ms = std::min(kept.next_end_ms.value_or(keys_go), keys_go);
+  };
+  auto active = sessions.ListActiveSessions();
+  if (!active) {
+    return active.error();
+  }
+  for (const CallSession& session : *active) {
+    auto self = sessions.FindParticipant(session.call_id, local_identity);
+    if (!self) {
+      return self.error();
+    }
+    const bool out = self->has_value() &&
+                     ((*self)->state == CallParticipantState::Left || (*self)->state == CallParticipantState::Removed);
+    if (!out || !(*self)->left_at) {
+      kept.call_ids.push_back(session.call_id);
+    } else if (*(*self)->left_at > gone_by) {
+      keep_since(session.call_id, *(*self)->left_at);
+    }
+  }
+  auto ended = sessions.ListGroupCallsEndedAfter(gone_by);
+  if (!ended) {
+    return ended.error();
+  }
+  for (const CallSession& session : *ended) {
+    const int64_t ended_at = session.ended_at.value_or(session.created_at);
+    keep_since(session.call_id, ended_at);
+    if (ended_at > now_ms) {
+      kept.ended_ahead.push_back(session);
+    }
+  }
+  return kept;
+}
+
 bool PeerStillToAnswerOurCall(const ICallSessionReader& sessions, const std::string& call_id, const std::string& peer,
                               const std::string& local_identity) {
   auto session = sessions.LoadSession(call_id);

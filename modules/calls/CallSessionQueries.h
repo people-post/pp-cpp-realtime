@@ -77,6 +77,27 @@ bool SenderMayJoin(const ICallSessionReader& sessions, const std::string& call_i
 inline constexpr int64_t kJoinableGroupCallMs = 6LL * 60 * 60 * 1000;
 
 /**
+ * How long a group call's media keys stay after it ended for this device: past the time it can be joined again
+ * (kJoinableGroupCallMs), so that a key of an earlier stay is known then.
+ */
+inline constexpr int64_t kGroupCallKeysStayMs = 24LL * 60 * 60 * 1000;
+
+/**
+ * The calls whose media keys stay: one this device is in or is asked into; one it left that goes on, and a group's that
+ * ended, for kGroupCallKeysStayMs after.
+ */
+struct CallsWithKeys {
+  std::vector<std::string> call_ids;
+  /** Of those, the ones over for this device: the time the first of their keys go (ms, this device's clock). */
+  std::optional<int64_t> next_end_ms;
+  /** Of those, the ended ones whose end is later than `now_ms`: the clock went back since. */
+  std::vector<CallSession> ended_ahead;
+};
+/** Fails when a read of `sessions` fails: then nothing is known to have ended. */
+Roe<CallsWithKeys> CallsWhoseKeysStay(const ICallSessionReader& sessions, const std::string& local_identity,
+                                      int64_t now_ms);
+
+/**
  * V053: the newest call of group `group_id` this device may join: offered to it, it is not in it
  * (declined, missed, left), someone else was last known to be in it, and it started within
  * kJoinableGroupCallMs. Word that the call ended marks everyone left, so it is no longer joinable.

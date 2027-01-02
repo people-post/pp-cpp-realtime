@@ -69,6 +69,18 @@ Roe<std::vector<CallSession>> InMemoryCallSessionStore::ListRecentSessions(const
   return all;
 }
 
+Roe<std::vector<CallSession>> InMemoryCallSessionStore::ListGroupCallsEndedAfter(const int64_t after_ms) const {
+  std::lock_guard lock(mutex_);
+  std::vector<CallSession> ended;
+  for (const auto& [id, session] : sessions_) {
+    if (session.state == CallSessionState::Ended && session.origin_group_id && !session.origin_group_id->empty() &&
+        session.ended_at.value_or(session.created_at) > after_ms) {
+      ended.push_back(session);
+    }
+  }
+  return ended;
+}
+
 Roe<void> InMemoryCallSessionStore::UpsertParticipant(const CallParticipant& participant) const {
   std::lock_guard lock(mutex_);
   auto [row, inserted] = participants_.try_emplace({participant.call_id, participant.identity}, participant);
@@ -176,6 +188,14 @@ Roe<std::optional<ByteVector>> InMemoryCallMediaKeyStore::LoadEpochKey(const std
   std::lock_guard lock(mutex_);
   auto key = keys_.find({call_id, media_epoch});
   return key == keys_.end() ? std::optional<ByteVector>() : std::optional<ByteVector>(key->second);
+}
+
+Roe<void> InMemoryCallMediaKeyStore::KeepOnly(const std::vector<std::string>& call_ids) {
+  std::lock_guard lock(mutex_);
+  std::erase_if(keys_, [&](const auto& entry) {
+    return std::find(call_ids.begin(), call_ids.end(), entry.first.first) == call_ids.end();
+  });
+  return {};
 }
 
 CallStores InMemoryCallStores() {

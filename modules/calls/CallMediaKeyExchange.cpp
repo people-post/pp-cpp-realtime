@@ -151,6 +151,10 @@ bool CallMediaKeyExchange::Stored(const std::string& call_id, const CallKeyOffer
   return key && key->has_value() && **key == offer.key;
 }
 
+Roe<void> CallMediaKeyExchange::KeepOnly(const std::vector<std::string>& call_ids) {
+  return keys_.KeepOnly(call_ids);
+}
+
 Roe<void> CallMediaKeyExchange::Store(const std::string& call_id, const CallKeyOffer& offer) {
   if (auto put = keys_.PutEpochKey(call_id, offer.epoch, offer.key); !put) {
     return put.error();

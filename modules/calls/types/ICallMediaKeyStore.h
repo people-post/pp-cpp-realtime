@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 #include "calls/types/Names.h"
 
 namespace pp::calls {
@@ -24,6 +25,12 @@ public:
   virtual Roe<std::string> PutEpochKey(const std::string& call_id, uint32_t media_epoch,
                                        const ByteVector& key_bytes) = 0;
   virtual Roe<std::optional<ByteVector>> LoadEpochKey(const std::string& call_id, uint32_t media_epoch) const = 0;
+
+  /**
+   * Removes the keys of every call but `call_ids`' (empty: of every call), in one step. Calls asks for it when a call
+   * has ended. A store that does not say keeps them.
+   */
+  virtual Roe<void> KeepOnly(const std::vector<std::string>& call_ids);
 
   /** A fresh random epoch key. */
   Roe<ByteVector> GenerateEpochKey() const;
