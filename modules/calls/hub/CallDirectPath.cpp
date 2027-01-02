@@ -11,6 +11,7 @@
 
 #include "core/types/Localized.h"
 #include "calls/CallHopAttachLogic.h"
+#include "calls/CallSessionLogic.h"
 #include "common/runtime/AppRuntime.h"
 #include "common/LogText.h"
 #include "live/types/MediaSessionsOwner.h"
@@ -1369,12 +1370,13 @@ LivePairConnectHooks CallDirectPath::MakeConnectHooks(const std::string& call_id
       FailUnlessDirectRecovered(call_id, result.error().message);
     }
   };
-  // A call of two is over with the peer's word, as with its bye. In a group's the word is of the pair alone: the peer
+  // A call of two is over with the peer's word, as with its bye. In any other the word is of the pair alone: the peer
   // is out of the call on its device, and who is in the call says so on the control lane.
   hooks.ends_when_over_there = [this, call_id] {
     auto session = sessions_.LoadSession(call_id);
-    if (!session || !session->has_value() || (*session)->origin_group_id) {
-      return false;
+    auto offered = sessions_.ListParticipants(call_id);
+    if (!session || !session->has_value() || !offered || CallSessionLogic::IsGroupCall(**session, offered->size())) {
+      return false; // or how many it was offered to could not be read: the attempt ends, and the next one asks again
     }
     OnPeerEnded(call_id);
     return peer_ended_;
