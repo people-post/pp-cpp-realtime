@@ -162,6 +162,9 @@ counters and fails on hearing is a finding.
 | C61 | C51, and the node is set by a hostname, which every device can look up; the third device does not know the node | The three are in the call on the node |
 | C62 | C61, but the third device's person lets nobody connect directly: it asks the node only once it has answered | The three are in the call on the node |
 | C63 | C62, but the node hears nothing of the third device | It is told within 18 s that it cannot be in the call; the two others are on the node all that while, hearing each other |
+| C64 | The caller hangs up once the callee has answered and before media flows | The callee's call ends; how long after is in the results |
+| C65 | C64, but the hang-up reaches no one | As C64 |
+| C66 | C64, but the caller's device dies | As C64 |
 
 Versions (`VERSIONS` in `lab.py`): C1 with either device older, C7 with the joiner older or the two others older, C9
 with the rejoiner or the one who stayed older, C10 with an answerer or the owner older, C16 with the device that missed

@@ -68,9 +68,10 @@ struct LivePairCallbacks {
    *  capture time (V066). */
   std::function<void(uint8_t channel, const LiveFrameInfo& info, const std::vector<uint8_t>& payload)> on_media;
   /**
-   * The leg failed; callers read the code, never the message. Before MediaReady a connect failure (`Unreachable`,
-   * `Timeout`, `HelloRejected`, …); a leg that had connected and ends under the call reports
-   * `LiveTransportErr::Dropped` (K014: the call dropped, never a connect failure).
+   * The leg failed; callers read the code, never the message. Before MediaReady it is the end of that attempt alone
+   * (`StreamClosed`, `Closed`, …): whoever runs the connect decides whether the session's is over. A leg that had
+   * connected and ends under the call reports `LiveTransportErr::Dropped` (K014: the call dropped, never a connect
+   * failure).
    */
   std::function<void(const LiveTransportFailure& failure)> on_failed;
   /** k3: media moved to another path of the call (make-before-break migration); `kind` is the new path's. */
