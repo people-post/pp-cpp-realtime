@@ -21,7 +21,7 @@ SignalingPunchExchange::SignalingPunchExchange() {
 }
 
 SignalingPunchExchange::~SignalingPunchExchange() {
-  alive_.InvalidateAndWait(); // a burst that completes on another thread now finds a no-op
+  alive_.CloseAndWait(); // a burst that completes on another thread now finds a no-op
 }
 
 void SignalingPunchExchange::Complete(const std::string& epoch_id, Roe<void> result) {
