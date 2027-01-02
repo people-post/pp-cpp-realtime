@@ -124,7 +124,7 @@ public:
     last_callbacks = callbacks;
     if (fail_connects) {
       if (on_done) {
-        on_done(LiveTransportFailure::Of(LiveTransportErr::Generic, "fake call-media connect failed"));
+        on_done(LiveTransportFailure::Of(connects_fail_as, "fake call-media connect failed"));
       }
       return;
     }
@@ -161,6 +161,7 @@ public:
   bool active = false;
   /** Every outbound connect fails (no link to the peer); inbound hellos still land. */
   bool fail_connects = false;
+  LiveTransportErr connects_fail_as = LiveTransportErr::Generic;
   int connect_async_calls = 0;
   int detach_calls = 0;
   int hangup_calls = 0;

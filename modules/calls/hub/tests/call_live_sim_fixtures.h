@@ -431,6 +431,40 @@ protected:
     OnCallsOwner([&] { (void)bridge_->ScheduleStartMediaAsOfferer(kCall, "account:peer"); });
     NoteStatus();
   }
+  /** We answered the call; its 1:1 path starts as the answerer. */
+  void AnswerAndStart() {
+    host_.live.AdmitInvited(kCall, {"account:peer"});
+    host_.live.MarkAccepting(kCall);
+    host_.live.MarkJoined(kCall);
+    host_.live.NotePath(kCall, CallMediaPath::Direct);
+    OnCallsOwner([&] { bridge_->ScheduleDirectStart(kCall, "account:peer", /*offerer=*/false); });
+    NoteStatus();
+  }
+  /** B answers every hello that the call is over there. */
+  void RefuseAsOver() {
+    b_.SetInboundHandler(AnswerInline([](LivePairConnectParams& params, LivePairCallbacks&) {
+      params.media_key.clear();
+      params.session_over = true;
+    }));
+  }
+  /** A later attempt's wait of the one who answered, with the pause before it. */
+  static constexpr int64_t kLaterWaitMs = 1'500 + 15'000 + 1'500 + 15'000;
+  /** We answered; B refused our first hello, and the link went. The time of the refusal. */
+  int64_t AnswerRefusedOnceThenLinkDown() {
+    b_.SetInboundHandler(AnswerInline([this](LivePairConnectParams& params, LivePairCallbacks&) {
+      if (!refused_once_) {
+        refused_once_ = true;
+        return;
+      }
+      params.media_key = CallKey();
+    }));
+    AnswerAndStart();
+    EXPECT_TRUE(sim_.AdvanceUntil(
+        [&] { return sim_.Trace().Count("A", std::string("connect ") + kCall + " refused") > 0; }, 10'000));
+    net_.SetLinkUp("A", "B", false);
+    return sim_.ElapsedMs();
+  }
+  bool refused_once_ = false;
   std::string StatusNow() const {
     return std::string(CallMediaStatusName(host_.live.Status())) + " phase=" + CallPhaseName(host_.live.Phase());
   }

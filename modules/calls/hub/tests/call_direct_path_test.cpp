@@ -1640,6 +1640,27 @@ TEST_F(CallDirectPathTest, APeerThatClosesEveryAttemptEndsAtTheConnectsBound) {
   EXPECT_FALSE(bridge_->IsConnectWorkerInflight());
 }
 
+// In a group's call the word that the call is over there is of that peer's device alone: the attempt ends, as with any
+// refusal, and who is in the call is the control lane's to say.
+TEST_F(CallDirectPathTest, InAGroupsCallTheWordThatItIsOverThereEndsTheAttemptAlone) {
+  const std::string call_id = "call:over-there-group";
+  SeedActiveCall(call_id);
+  CallSession session = **sessions_->LoadSession(call_id);
+  session.origin_group_id = "group:g";
+  ASSERT_TRUE(sessions_->UpsertSession(session));
+  ASSERT_TRUE(keys_->PutEpochKey(call_id, 1, TestMediaKey()));
+  dial_->connected["12D3KooWPeer"] = true;
+  transport_->fail_first_n_connects = 1;
+  transport_->connect_fail_code = LiveTransportErr::OverThere;
+  Answered(call_id);
+  host_->live.NotePath(call_id, CallMediaPath::Direct);
+  OnCallsOwner([&] { bridge_->ScheduleDirectStart(call_id, "account:peer", /*offerer=*/false); });
+  ASSERT_TRUE(PumpUntil([&] { return host_->live.Status() == CallMediaStatus::Live; }));
+  EXPECT_EQ(transport_->connect_async_calls, 2);
+  EXPECT_EQ(host_->peer_ended_reports, 0);
+  EXPECT_EQ(host_->connect_failed_reports, 0);
+}
+
 // The peer lets its pair leg go for a relay the call moves to, media never ready on the pair: the call is kept, and no
 // pair attempt follows.
 TEST_F(CallDirectPathTest, APeersCloseForARelayKeepsTheCallAndEndsThePairsAttempts) {

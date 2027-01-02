@@ -524,20 +524,21 @@ def call_by_account_alone(s):
     hang_up(s, a, b, placed.get("call_id"))
 
 
-def caller_gone_while_connecting(s, how):
-    """A 1:1 call over two home NATs; the caller goes once the callee's media leg is under way and before media flows: a
-    hang-up (C64), a hang-up the callee is not told of (C65), a device that dies (C66). The callee's call ends too;
-    `callee_idle_after_s` says how long after."""
+def one_gone_while_connecting(s, how, who="a"):
+    """A 1:1 call over two home NATs; `who` (a: the caller, b: the callee) goes once the other's media leg is under way
+    and before media flows: a hang-up (C64), a hang-up the other is not told of (C65, and C69 the callee's), a device
+    that dies (C66). The other's call ends too; `idle_after_s` says how long after."""
     seeds, ips = behind_nats(s, ["a", "b"], "cone", routed=True)
     for router in ("r1", "r2"):  # a slow way: the connect takes long enough to go in
         s.net.netem(router, "lan", "delay 80ms")
     a, b = devices(s, ["a", "b"], seeds)
     introduce([(a, ips["a"]), (b, ips["b"])])
+    goes, stays = (a, b) if who == "a" else (b, a)
     placed = a.call(b)
     s.expect("the call is placed", placed.get("ok"), placed)
     rang = until([b], lambda st: st["b"].get("ringing"), 20, step=0.05)
     s.expect("b rings", rang["b"].get("ringing") == placed.get("call_id"), rang["b"])
-    log = os.path.join(s.out, f"{s.name}-b.log")
+    log = os.path.join(s.out, f"{s.name}-{stays.name}.log")
     before = os.path.getsize(log)
     b.accept()
     end = time.monotonic() + 30
@@ -545,19 +546,19 @@ def caller_gone_while_connecting(s, how):
         time.sleep(0.002)
     gone = time.monotonic()
     if how == "dies":
-        a.kill()
+        goes.kill()
     else:
-        if how == "unheard":  # what the caller sends the callee from here is written nowhere
-            inbox = os.path.join(s.out, f"{s.name}-inbox", "inbox-" + b.account.replace(":", "_"))
+        if how == "unheard":  # what who goes sends the other from here is written nowhere
+            inbox = os.path.join(s.out, f"{s.name}-inbox", "inbox-" + stays.account.replace(":", "_"))
             os.rename(inbox, inbox + ".closed")
             with open(inbox, "w", encoding="utf-8"):
                 pass
-        a.leave()
-    ended = until([b], lambda st: st["b"].get("phase") == "Idle", 120, step=0.1)
-    s.results["callee_idle_after_s"] = round(time.monotonic() - gone, 1)
+        goes.leave()
+    ended = until([stays], lambda st: st[stays.name].get("phase") == "Idle", 120, step=0.1)[stays.name]
+    s.results["idle_after_s"] = round(time.monotonic() - gone, 1)
     s.results["media_had_come"] = grew_with(log, before, "CallMediaLeg media ready")
-    s.expect("b: the call ended", ended["b"].get("phase") == "Idle", ended["b"])
-    s.results["callee_end_reason"] = call_row(ended["b"], placed.get("call_id")).get("end_reason")
+    s.expect(f"{stays.name}: the call ended", ended.get("phase") == "Idle", ended)
+    s.results["end_reason"] = call_row(ended, placed.get("call_id")).get("end_reason")
 
 
 def grew_with(path, since, text):
@@ -2091,11 +2092,12 @@ SCENARIOS = {
     "C61": own_node_at_a_hostname,
     "C62": own_node_a_guest_asks_late,
     "C63": own_node_that_never_answers_a_guest_who_asks_late,
-    "C64": lambda s: caller_gone_while_connecting(s, "hangs up"),
-    "C65": lambda s: caller_gone_while_connecting(s, "unheard"),
-    "C66": lambda s: caller_gone_while_connecting(s, "dies"),
+    "C64": lambda s: one_gone_while_connecting(s, "hangs up"),
+    "C65": lambda s: one_gone_while_connecting(s, "unheard"),
+    "C66": lambda s: one_gone_while_connecting(s, "dies"),
     "C67": first_answer_of_one_who_missed_the_add,
     "C68": answer_from_a_device_not_known_yet,
+    "C69": lambda s: one_gone_while_connecting(s, "unheard", who="b"),
 }
 
 # Run again between versions (CL004): which devices take the older build, each way round.
@@ -2122,6 +2124,7 @@ VERSIONS = {
     "C64": [{"a": "old"}, {"b": "old"}],
     "C67": [{"d": "old"}, {"c": "old"}],
     "C68": [{"a": "old"}, {"b": "old"}],
+    "C69": [{"a": "old"}, {"b": "old"}],
 }
 
 

@@ -53,6 +53,11 @@ struct LivePairConnectHooks {
    * when Abort / Start ran after the sequence ended. Never runs for Abort.
    */
   std::function<void(LiveTransportRoe result)> on_finished;
+  /**
+   * The peer said that the session is over there (LiveTransportErr::OverThere). True: nobody is left to connect to, and
+   * the sequence ends with that code. False, or unset: it is the end of that attempt alone, as any refusal.
+   */
+  std::function<bool()> ends_when_over_there;
 };
 
 /**

@@ -41,6 +41,12 @@ struct LiveInboundPorts {
   /** Session exists and still wants media; false → reject the hello. */
   std::function<bool(const std::string& session_id)> session_open;
   /**
+   * Of a session that is not open: whether it is one this device was in, over here now, and the device that dialed
+   * (`peer_key`, as the mesh authenticates it) belongs to someone who was in it. That device alone is told so; any
+   * other hears a plain refusal, as for a session never heard of. Unset: no.
+   */
+  std::function<bool(const std::string& session_id, const std::string& peer_key)> session_over;
+  /**
    * The session still takes a pair: false once its relay has it (seated, or a take on its way; LS009 change 7) — the
    * hello is refused, as one for a session no longer open. Unset: it does.
    */

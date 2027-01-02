@@ -26,6 +26,14 @@ constexpr int kConnectAttemptTimeoutMs = 15000;
 constexpr int kRetryDelayMs = 1500;
 /** The retries of a sequence that wait for nothing: a link this end had just made went, as when the peer dialled too. */
 constexpr int kAtOnceRetries = 2;
+/** What the peer's next reach may take: a dial that runs its budget out (12 s), and its relay after it. */
+constexpr int64_t kPeerReachAllowanceMs = 15000;
+/**
+ * The hold a later attempt asks for while it waits for the peer's link: what the peer's own attempt under way may still
+ * take, its wait before the next, and that one's reach. The reach may go on longer for work of its own. A first attempt
+ * holds as long as the request says.
+ */
+constexpr int64_t kLaterAwaitHoldMs = int64_t{kConnectAttemptTimeoutMs} + kRetryDelayMs + kPeerReachAllowanceMs;
 
 std::atomic<uint32_t> g_inbound_unbound_drops{0};
 
@@ -262,6 +270,7 @@ void LivePairPath::BeginAttempt(const int attempt) {
   const bool relay_only = request_.params.relay_only || PathPolicy().relay_only;
   if (attempt > 1) {
     reach.exclude_direct = false; // one escalation per sequence, inside what the policy allows
+    reach.await_hold_ms = std::min(reach.await_hold_ms, kLaterAwaitHoldMs);
   }
   reach.exclude_direct = reach.exclude_direct || relay_only;
   reach.fresh_link = std::exchange(fresh_link_next_, false);
@@ -371,7 +380,9 @@ void LivePairPath::OnAttemptFinished(const int attempt, LiveTransportRoe connect
     log().info << "next attempt needs a fresh link peer=" << pp::logging::LogId(request_.params.peer_key)
                << " attempt=" << attempt;
   }
-  if (attempt >= kConnectAttempts) {
+  const bool over = connected.error().GetCode() == LiveTransportErr::OverThere && hooks_.ends_when_over_there &&
+                    hooks_.ends_when_over_there();
+  if (over || attempt >= kConnectAttempts) {
     Finish(connected.error());
     return;
   }

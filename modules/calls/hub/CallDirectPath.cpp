@@ -1365,9 +1365,19 @@ LivePairConnectHooks CallDirectPath::MakeConnectHooks(const std::string& call_id
       CommitDirectConnected(call_id);
       return;
     }
-    if (!result) {
+    if (!result && !peer_ended_) {
       FailUnlessDirectRecovered(call_id, result.error().message);
     }
+  };
+  // A call of two is over with the peer's word, as with its bye. In a group's the word is of the pair alone: the peer
+  // is out of the call on its device, and who is in the call says so on the control lane.
+  hooks.ends_when_over_there = [this, call_id] {
+    auto session = sessions_.LoadSession(call_id);
+    if (!session || !session->has_value() || (*session)->origin_group_id) {
+      return false;
+    }
+    OnPeerEnded(call_id);
+    return peer_ended_;
   };
   return hooks;
 }

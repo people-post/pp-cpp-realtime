@@ -327,6 +327,64 @@ TEST_F(LivePairPathTest, GivesUpAfterAllAttempts) {
   EXPECT_FALSE(connect_->InFlight());
 }
 
+// The peer says that the session is over there. The product says what that means for the sequence: nobody is left to
+// reach, and it ends with that word; or it was this attempt's end alone.
+TEST_F(LivePairPathTest, TheWordThatItIsOverThereEndsTheSequenceWhenTheProductSaysSo) {
+  transport_->fail_first_n = 100;
+  transport_->fail_code = LiveTransportErr::OverThere;
+  int asked = 0;
+  auto hooks = Hooks();
+  hooks.ends_when_over_there = [&] {
+    ++asked;
+    return true;
+  };
+  OnMediaSessionsOwner([&] { Connect(Request(), std::move(hooks)); });
+  ASSERT_TRUE(PumpUntil([&] { return finished_ > 0; }, std::chrono::seconds(20)));
+  PumpFor(std::chrono::milliseconds(50));
+  ASSERT_TRUE(result_ && !*result_);
+  EXPECT_EQ(result_->error().GetCode(), LiveTransportErr::OverThere);
+  EXPECT_EQ(finished_, 1);
+  EXPECT_EQ(asked, 1);
+  EXPECT_EQ(transport_->connect_calls, 1);
+  EXPECT_FALSE(connect_->InFlight());
+}
+
+TEST_F(LivePairPathTest, TheWordThatItIsOverThereIsElseThatAttemptsEndAlone) {
+  transport_->fail_code = LiveTransportErr::OverThere;
+  for (const bool answers : {false, true}) {
+    transport_->active = false;
+    transport_->connect_calls = finished_ = 0;
+    transport_->fail_first_n = 2;
+    auto hooks = Hooks();
+    if (answers) {
+      hooks.ends_when_over_there = [] { return false; };
+    }
+    OnMediaSessionsOwner([&] { Connect(Request(), std::move(hooks)); });
+    ASSERT_TRUE(PumpUntil([&] { return finished_ > 0; }, std::chrono::seconds(20)));
+    ASSERT_TRUE(result_ && *result_) << answers;
+    EXPECT_EQ(transport_->connect_calls, 3) << answers;
+  }
+}
+
+TEST_F(LivePairPathTest, OnlyThatWordAsksTheProductWhetherItIsOver) {
+  for (const LiveTransportErr ends_as : {LiveTransportErr::HelloRejected, LiveTransportErr::Dropped}) {
+    transport_->active = false;
+    transport_->connect_calls = finished_ = 0;
+    transport_->fail_first_n = 1;
+    transport_->fail_code = ends_as;
+    int asked = 0;
+    auto hooks = Hooks();
+    hooks.ends_when_over_there = [&] {
+      ++asked;
+      return true;
+    };
+    OnMediaSessionsOwner([&] { Connect(Request(), std::move(hooks)); });
+    ASSERT_TRUE(PumpUntil([&] { return finished_ > 0; }, std::chrono::seconds(20)));
+    EXPECT_TRUE(result_ && *result_);
+    EXPECT_EQ(asked, 0);
+  }
+}
+
 // --- the connect sequence's lines of the Diag channel --------------------------------------------------------
 
 /** A circuit step that finds the target parked on no relay, as field reports read. */

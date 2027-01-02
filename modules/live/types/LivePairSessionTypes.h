@@ -61,6 +61,11 @@ struct LivePairConnectParams {
    * (LiveInboundPorts::relay_only), whatever reach the peer dialed with.
    */
   bool relay_only = false;
+  /**
+   * In a refusal (an inbound hello's answer with no media key): the session is over here, and the peer was in it
+   * (LiveInboundPorts::session_over). The peer is told so, in place of a plain refusal.
+   */
+  bool session_over = false;
 };
 
 /** Kind of mesh link the active call-media channels are bound on (path label truth). */

@@ -126,6 +126,20 @@ TEST(LiveBundleLogicTest, AnAnswerersHelloRefusedForGlareYieldsToThePeersHello) 
   EXPECT_EQ(DecideLiveHelloAck(ctx), LiveHelloAckDecision::Fail);
 }
 
+// A session that is over there has no hello of theirs on its way: the leg fails, whoever offered it.
+TEST(LiveBundleLogicTest, AHelloForASessionThatIsOverThereFailsTheLeg) {
+  LiveHelloAckContext ctx;
+  ctx.phase = LiveBundlePhase::OutboundHello;
+  ctx.from_outbound_control = true;
+  ctx.over_there = true;
+  for (const bool offerer : {true, false}) {
+    ctx.offerer = offerer;
+    EXPECT_EQ(DecideLiveHelloAck(ctx), LiveHelloAckDecision::Fail) << offerer;
+  }
+  ctx.phase = LiveBundlePhase::InboundHello; // the peer's own hello took the leg meanwhile
+  EXPECT_EQ(DecideLiveHelloAck(ctx), LiveHelloAckDecision::IgnoreStale);
+}
+
 TEST(LiveBundleLogicTest, PhaseMapsMatchSessionVocabulary) {
   EXPECT_EQ(LiveBundlePhaseToSessionPhase(LiveBundlePhase::OutboundHello), LivePairSessionPhase::HelloOutbound);
   EXPECT_EQ(LiveBundlePhaseToSessionPhase(LiveBundlePhase::MediaReady), LivePairSessionPhase::MediaReady);

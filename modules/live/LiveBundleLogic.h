@@ -75,6 +75,8 @@ struct LiveHelloAckContext {
   bool local_wins_glare = true;
   /** The refusal said "glare": the peer won the race, and its own hello is on its way. */
   bool refused_for_glare = false;
+  /** The refusal said "ended": the session is over there, and no hello of theirs is on its way. */
+  bool over_there = false;
 };
 
 LiveHelloAckDecision DecideLiveHelloAck(const LiveHelloAckContext& ctx);

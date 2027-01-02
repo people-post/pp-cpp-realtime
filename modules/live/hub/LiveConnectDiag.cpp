@@ -180,6 +180,8 @@ logging::ShareWord MediaErrWord(const LiveTransportErr code) {
       return "channel_failed";
     case LiveTransportErr::HelloRejected:
       return "hello_rejected";
+    case LiveTransportErr::OverThere:
+      return "over_there";
     case LiveTransportErr::Timeout:
       return "timeout";
     case LiveTransportErr::Closed:

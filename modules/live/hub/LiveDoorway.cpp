@@ -71,8 +71,11 @@ void LiveDoorway::OnHello(std::shared_ptr<LiveInboundReply> hello) {
   log().info << "Inbound hello call_id=" << pp::logging::LogId(params.session_id) << " epoch=" << params.media_epoch
              << " peer=" << (params.peer_key.empty() ? "(empty)" : params.peer_key);
   if (shut_down_.load(std::memory_order_acquire) || !ports_.session_open || !ports_.session_open(params.session_id)) {
-    log().warning << "Inbound rejected: no open session call_id=" << pp::logging::LogId(params.session_id);
-    hello->Reject();
+    const bool over = !shut_down_.load(std::memory_order_acquire) && ports_.session_over &&
+                      ports_.session_over(params.session_id, params.peer_key);
+    log().warning << "Inbound rejected: " << (over ? "the session is over here" : "no open session")
+                  << " call_id=" << pp::logging::LogId(params.session_id);
+    over ? hello->RejectOver() : hello->Reject();
     return;
   }
   if (ports_.takes_pair && !ports_.takes_pair(params.session_id)) {
