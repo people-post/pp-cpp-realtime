@@ -73,7 +73,7 @@ is a stop for what held the first, in the same order.
   pending `NotStarted` (one still queued on the lane too), and ends every set. Paths someone still holds after it reach
   nothing: each call answers `NotStarted`.
 - A set's handle (`LivePathSet`) holds the service weakly.
-- `SignalingPunchExchange`: its bursts' completions hold a ticket (`alive_`) that its destructor invalidates.
+- `SignalingPunchExchange`: its bursts' completions hold a ticket (`alive_`) that its destructor closes.
 - `LiveMeshNetwork` makes the pair transport on them. `LiveHost::StopTransport` stops it before the mesh stops;
   `ReleaseTransport` frees it, which may come after: a stopped transport touches nothing of the mesh.
 
