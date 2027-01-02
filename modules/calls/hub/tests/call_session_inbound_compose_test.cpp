@@ -4352,6 +4352,19 @@ TEST_F(CallDoorwayGateTest, OneWhoseRowIsStillToComeIsTakenOnceItCame) {
   EXPECT_TRUE(TakesHello(call_id, "12D3KooWDan"));
 }
 
+// Whose a device is cannot be read for a moment: no hello is taken then, and the next one goes by the table.
+TEST_F(CallDoorwayGateTest, WhileThePeopleCannotBeReadNoHelloIsTaken) {
+  const std::string call_id = "call:doorway-unreadable";
+  SeedCall(call_id);
+  Learn("account:~bob", "12D3KooWBob");
+  sessions_->fail_participants = true;
+  EXPECT_FALSE(TakesHello(call_id, "12D3KooWBob", 1));
+  EXPECT_FALSE(TakesHello(call_id, "12D3KooWNotKnown", 1));
+  sessions_->fail_participants = false;
+  EXPECT_TRUE(TakesHello(call_id, "12D3KooWBob", 1));
+  EXPECT_TRUE(TakesHello(call_id, "12D3KooWNotKnown", 1));
+}
+
 TEST_F(CallDoorwayGateTest, InACallOfTwoAnUnknownDeviceIsLeftToTheKey) {
   const std::string call_id = "call:doorway-two";
   ASSERT_NO_FATAL_FAILURE(SeedConnectedCall(call_id, /*group=*/false));

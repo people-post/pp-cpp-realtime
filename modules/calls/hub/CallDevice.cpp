@@ -705,7 +705,10 @@ LiveInboundPorts CallDevice::MakeDoorwayPorts() {
     std::string identity = peer_key;
     if (identity.rfind("account:", 0) != 0) {
       auto mapped = RelayIdentityForMeshPeerId(call_id, peer_key);
-      if (!mapped || !mapped->has_value() || (*mapped)->empty()) {
+      if (!mapped) {
+        return false; // whose it is could not be read: the offerer tries again
+      }
+      if (!mapped->has_value() || (*mapped)->empty()) {
         return workflow_.TakesPairFromUnknownDevice(call_id);
       }
       identity = **mapped;

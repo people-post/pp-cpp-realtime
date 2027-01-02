@@ -310,7 +310,7 @@ Every way the call's key leaves this device passes one gate, `CallSessionWorkflo
 | Taken out (`Removed`) | Refused | Refused |
 | None | Refused until the row comes | Refused until the row comes |
 
-  A device whose account is not known here is taken while the table refuses nobody who has a row in the call. Once it refuses someone, the device waits: the accept that names it makes it known, and its next hello goes by the table. A refused offerer waits for the peer's own hello, and this device dials the one who answered, so the pair connects by whichever comes first.
+  A device whose account is not known here is taken while the table refuses nobody who has a row in the call. Once it refuses someone, the device waits: the accept that names it makes it known, and its next hello goes by the table. Both hellos of a pair are between the one who rang and the one who answered, and the accept goes to the one who rang, so it comes to the device that waits for it; the one who answered knows the other's device from the invite. When whose device it is cannot be read, the hello is refused. A refused offerer waits for the peer's own hello, and this device dials the one who answered, so the pair connects by whichever comes first.
 
 ## Topology rules (V021 + V026 + V038)
 

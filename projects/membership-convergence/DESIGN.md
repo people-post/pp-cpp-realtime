@@ -135,8 +135,7 @@ Merging is a max per identity, so order and repeats do not matter, and nothing i
 
 **The direct pair's doorway** takes a hello only under the current epoch, or the previous one within the key ring's
 3 s grace after a rotation, and only from who may be in the call (the table in
-[CALLS.md § Key gate](../../docs/architecture/CALLS.md#key-gate)). Today it loads whatever epoch the hello names
-that this device still stores.
+[CALLS.md § Key gate](../../docs/architecture/CALLS.md#key-gate)).
 
 **Not covered here** (each would be its own decision):
 

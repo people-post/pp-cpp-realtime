@@ -372,7 +372,8 @@ public:
   /**
    * Whether a pair hello from a device of `identity` is taken (CALLS.md, "The direct pair's doorway": its table). One
    * who is in the call here or asked into it is, whatever this device's copy of the group says (MC002 5); of the
-   * others, whom the gate lets hold the key. One taken out, and one with no row here, is not.
+   * others, whom the gate lets hold the key. One taken out, and one with no row here, is not. Asked of an open call: the
+   * doorway has refused one that is over before it asks.
    */
   bool TakesPairFrom(const std::string& call_id, const std::string& identity) const;
   /**
