@@ -4147,6 +4147,218 @@ TEST_F(CallRemovedSetComposeTest, TheDoorwayTakesTheCurrentEpochOrTheOneBeforeIn
       << "the doorway's peer check: the removed guest's hello is refused at once";
 }
 
+/** Pair hellos through the device's own doorway (CALLS.md, "The direct pair's doorway"). */
+class CallDoorwayGateTest : public CallRemovedSetComposeTest {
+protected:
+  /** A hello under the call's key as this device holds it, or under `epoch`. */
+  bool TakesHello(const std::string& call_id, const std::string& device, const uint32_t epoch = 0) {
+    LivePairConnectParams hello;
+    hello.session_id = call_id;
+    hello.media_epoch = epoch != 0 ? epoch : MediaEpoch(call_id);
+    hello.peer_key = device;
+    hello.offerer = true;
+    LivePairCallbacks callbacks;
+    EXPECT_TRUE(transport_->inbound.DeliverAndWait(hello, callbacks));
+    return !hello.media_key.empty();
+  }
+  void Learn(const std::string& account, const std::string& device) {
+    OnCallsOwner([&] { device_->NoteMeshPeerIdForRelay(account, device); });
+  }
+  void PutRow(const std::string& call_id, const std::string& who, const CallParticipantState state,
+              const std::string& brought_by = {}) {
+    CallParticipant row;
+    row.call_id = call_id;
+    row.identity = who;
+    row.state = state;
+    row.brought_by = brought_by;
+    ASSERT_TRUE(sessions_->UpsertParticipant(row));
+  }
+  /** `who` answers from `device`, which the answer names. */
+  Roe<void> ReceiveAcceptFrom(const std::string& call_id, const std::string& who, const std::string& device) {
+    CallAcceptDetail accept;
+    accept.call_id = call_id;
+    accept.identity = who;
+    accept.libp2p_peer_id = device;
+    return Receive(CallControlType::CallAccept, CallControlCodec::EncodeAccept(accept).value(), who);
+  }
+  /** A group call among members and ~erin, a guest: nobody of it is refused. */
+  void SeedCall(const std::string& call_id) {
+    SeedWithGuestIn(call_id, CallParticipantState::Joined);
+    for (const char* gone : {"account:peer", "account:bob", "account:erin"}) {
+      standings_[gone] = MemberStanding(true);
+    }
+  }
+};
+
+// The table's lines for a device whose account is known here.
+TEST_F(CallDoorwayGateTest, AHelloIsTakenByItsSendersRowHere) {
+  const std::string call_id = "call:doorway-gate";
+  SeedCall(call_id);
+  const struct {
+    const char* who;
+    std::optional<CallParticipantState> state;
+    bool member;
+    const char* brought_by;
+    bool taken;
+  } rows[] = {
+      {"account:~joined", CallParticipantState::Joined, true, "", true},
+      {"account:~rings", CallParticipantState::Ringing, true, "", true},
+      {"account:~asked", CallParticipantState::Invited, true, "", true},
+      {"account:~left", CallParticipantState::Left, true, "", true},
+      {"account:~declined", CallParticipantState::Declined, true, "", true},
+      {"account:~missed", CallParticipantState::Missed, true, "", true},
+      // This device's copy of the group does not have them (MC002 5).
+      {"account:~unlisted-joined", CallParticipantState::Joined, false, "", true},
+      {"account:~unlisted-rings", CallParticipantState::Ringing, false, "", true},
+      {"account:~unlisted-asked", CallParticipantState::Invited, false, "", true},
+      {"account:~unlisted-left", CallParticipantState::Left, false, "", false},
+      {"account:~unlisted-declined", CallParticipantState::Declined, false, "", false},
+      {"account:~unlisted-missed", CallParticipantState::Missed, false, "", false},
+      {"account:~guest-left", CallParticipantState::Left, false, "account:~bob", true},
+      {"account:~taken-out", CallParticipantState::Removed, false, "account:~bob", false},
+      {"account:~taken-out-since-a-member", CallParticipantState::Removed, true, "account:~bob", false},
+      {"account:~never-asked", std::nullopt, true, "", false},
+      {"account:~nobody", std::nullopt, false, "", false},
+  };
+  for (const auto& row : rows) {
+    SCOPED_TRACE(row.who);
+    if (row.state) {
+      PutRow(call_id, row.who, *row.state, row.brought_by);
+    }
+    if (row.member) {
+      standings_[row.who] = MemberStanding(true);
+    }
+    Learn(row.who, std::string("12D3KooW") + row.who);
+    EXPECT_EQ(TakesHello(call_id, std::string("12D3KooW") + row.who), row.taken);
+  }
+}
+
+// A call of several with no group has no list to be missing from: who left it may come back.
+TEST_F(CallDoorwayGateTest, InACallWithNoGroupWhoLeftIsTaken) {
+  const std::string call_id = "call:doorway-no-group";
+  ASSERT_NO_FATAL_FAILURE(SeedConnectedCall(call_id, /*group=*/false, {"account:peer", "account:~bob"}));
+  PutRow(call_id, "account:~bob", CallParticipantState::Left);
+  Learn("account:~bob", "12D3KooWBob");
+  EXPECT_TRUE(TakesHello(call_id, "12D3KooWBob"));
+  EXPECT_TRUE(TakesHello(call_id, "12D3KooWNotKnown"));
+}
+
+// A device whose account is not known here is taken while the table refuses nobody who has a row.
+TEST_F(CallDoorwayGateTest, AnUnknownDeviceIsTakenWhileNobodyOfTheCallIsRefused) {
+  const std::string call_id = "call:doorway-unknown";
+  SeedCall(call_id);
+  const struct {
+    CallParticipantState state;
+    bool member;
+    bool unknown_taken;
+  } rows[] = {
+      {CallParticipantState::Joined, false, true},    {CallParticipantState::Ringing, false, true},
+      {CallParticipantState::Invited, false, true},   {CallParticipantState::Left, true, true},
+      {CallParticipantState::Left, false, false},     {CallParticipantState::Declined, true, true},
+      {CallParticipantState::Declined, false, false}, {CallParticipantState::Missed, false, false},
+      {CallParticipantState::Removed, false, false},
+  };
+  for (const auto& row : rows) {
+    SCOPED_TRACE(CallParticipantStateToString(row.state) + (row.member ? " in the group" : " not in the group"));
+    standings_["account:~cara"] = row.member ? MemberStanding(true) : CallGroupStanding{};
+    PutRow(call_id, "account:~cara", row.state);
+    EXPECT_EQ(TakesHello(call_id, "12D3KooWNotKnown"), row.unknown_taken);
+  }
+}
+
+// Somebody was taken out, and ~dan's device dials before his answer came: it waits for the answer, which names it. One
+// that no answer names is never taken.
+TEST_F(CallDoorwayGateTest, OnceSomeoneIsOutADeviceWaitsForTheAnswerThatNamesIt) {
+  const std::string call_id = "call:doorway-before-the-answer";
+  SeedCall(call_id);
+  standings_[local_identity_] = OwnerStanding();
+  standings_["account:~dan"] = MemberStanding(true);
+  PutRow(call_id, "account:~dan", CallParticipantState::Ringing);
+  ASSERT_TRUE(OnCallsOwner([&] { return csm_->RemoveFromCall(call_id, "account:~erin"); }));
+  for (int tries = 0; tries < 5; ++tries) {
+    EXPECT_FALSE(TakesHello(call_id, "12D3KooWDan"));
+    EXPECT_FALSE(TakesHello(call_id, "12D3KooWNobodyNames"));
+  }
+
+  ASSERT_TRUE(ReceiveAcceptFrom(call_id, "account:~dan", "12D3KooWDan"));
+  ASSERT_EQ(StateOf(call_id, "account:~dan"), CallParticipantState::Joined);
+  EXPECT_TRUE(TakesHello(call_id, "12D3KooWDan")) << "the next try";
+  for (int tries = 0; tries < 5; ++tries) {
+    EXPECT_FALSE(TakesHello(call_id, "12D3KooWNobodyNames"));
+  }
+}
+
+// The one taken out names their own other device: it is theirs, and out as they are.
+TEST_F(CallDoorwayGateTest, AnAnswerOfTheOneTakenOutBringsNoDeviceIn) {
+  const std::string call_id = "call:doorway-answer-of-one-out";
+  SeedRemovedGuest(call_id);
+  ASSERT_TRUE(ReceiveAcceptFrom(call_id, "account:~erin", "12D3KooWErinsOther"));
+  EXPECT_FALSE(TakesHello(call_id, "12D3KooWErinsOther"));
+  EXPECT_FALSE(TakesHello(call_id, "12D3KooWErinsThird"));
+}
+
+// The word that someone is out is here, and no new key is: the key they hold still opens the call, and the doorway
+// refuses them all the same.
+TEST_F(CallDoorwayGateTest, OneTakenOutIsRefusedWhileNoNewKeyIsHere) {
+  const std::string call_id = "call:doorway-no-new-key";
+  SeedCall(call_id);
+  PutRow(call_id, "account:!ann", CallParticipantState::Joined); // the lowest: the new key is hers to make
+  standings_["account:!ann"] = MemberStanding(true);
+  Learn("account:~erin", "12D3KooWErin");
+  Learn("account:~bob", "12D3KooWBob");
+  ASSERT_TRUE(TakesHello(call_id, "12D3KooWErin")) << "in the call";
+
+  ASSERT_TRUE(ReceiveSet(call_id, {{"account:~erin", 1}}, "account:~owner"));
+  ASSERT_EQ(StateOf(call_id, "account:~erin"), CallParticipantState::Removed);
+  ASSERT_EQ(MediaEpoch(call_id), 1u) << "no new key came";
+  EXPECT_FALSE(TakesHello(call_id, "12D3KooWErin"));
+  EXPECT_FALSE(TakesHello(call_id, "12D3KooWErinsOther"));
+  EXPECT_TRUE(TakesHello(call_id, "12D3KooWBob"));
+}
+
+// The same for a member taken off the group during the call, and the key before the new one, inside its grace.
+TEST_F(CallDoorwayGateTest, OneTakenOffTheGroupIsRefusedUnderTheKeyBeforeTheNewOne) {
+  const std::string call_id = "call:doorway-off-the-group";
+  SeedCall(call_id);
+  Learn("account:~bob", "12D3KooWBob");
+  Learn("account:~owner", "12D3KooWOwner");
+  device_->LiveCallsForTest().AdmitPlaced(call_id, {"account:~bob", "account:~owner"});
+  ASSERT_TRUE(TakesHello(call_id, "12D3KooWBob"));
+
+  standings_["account:~bob"] = CallGroupStanding{};
+  OnCallsOwner([&] { device_->Workflow().OnGroupMembersGone("group:g", "account:~bob"); });
+  ASSERT_EQ(StateOf(call_id, "account:~bob"), CallParticipantState::Left);
+  ASSERT_EQ(MediaEpoch(call_id), 2u);
+  EXPECT_FALSE(TakesHello(call_id, "12D3KooWBob", 1));
+  EXPECT_FALSE(TakesHello(call_id, "12D3KooWBobsOther", 1));
+  EXPECT_TRUE(TakesHello(call_id, "12D3KooWOwner", 1)) << "the key has not reached them yet";
+}
+
+// Someone another participant asked in, whose hello comes before the roster that has them.
+TEST_F(CallDoorwayGateTest, OneWhoseRowIsStillToComeIsTakenOnceItCame) {
+  const std::string call_id = "call:doorway-early";
+  SeedCall(call_id);
+  standings_["account:~dan"] = MemberStanding(true);
+  Learn("account:~dan", "12D3KooWDan");
+  EXPECT_FALSE(TakesHello(call_id, "12D3KooWDan"));
+  CallRosterDetail roster;
+  roster.call_id = call_id;
+  roster.media_epoch = MediaEpoch(call_id);
+  CallRosterEntry dan;
+  dan.identity = "account:~dan";
+  dan.state = CallParticipantState::Joined;
+  roster.participants.push_back(dan);
+  ASSERT_TRUE(Receive(CallControlType::CallRoster, CallControlCodec::EncodeRoster(roster).value(), "account:~bob"));
+  EXPECT_TRUE(TakesHello(call_id, "12D3KooWDan"));
+}
+
+TEST_F(CallDoorwayGateTest, InACallOfTwoAnUnknownDeviceIsLeftToTheKey) {
+  const std::string call_id = "call:doorway-two";
+  ASSERT_NO_FATAL_FAILURE(SeedConnectedCall(call_id, /*group=*/false));
+  EXPECT_TRUE(TakesHello(call_id, "12D3KooWNotKnown"));
+  EXPECT_FALSE(TakesHello(call_id, "12D3KooWNotKnown", MediaEpoch(call_id) + 1)) << "a key not taken here";
+}
+
 TEST_F(CallGuestNeverJoinedTest, APlainMemberStillRemovesNoGuestWhoDeclined) {
   const std::string call_id = "call:member-remove-decliner";
   SeedWithGuestIn(call_id, CallParticipantState::Declined);

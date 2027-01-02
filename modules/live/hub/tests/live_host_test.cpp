@@ -103,6 +103,48 @@ TEST_F(LiveHostDoorwayTest, AHelloGoesToTheProductWhoseNamespaceNamesItsSession)
   EXPECT_EQ(calls.accepted + game.accepted, 2);
 }
 
+// Each question a product answers reaches it with the hello's own session and peer, and its answer counts.
+TEST_F(LiveHostDoorwayTest, EveryQuestionOfAHelloReachesItsProduct) {
+  std::vector<std::string> asked;
+  std::string refuses;
+  const auto answer = [&](const std::string& question, const std::string& about) {
+    asked.push_back(question + " " + about);
+    return question != refuses;
+  };
+  LiveInboundPorts ports;
+  ports.session_open = [&](const std::string& session) { return answer("open", session); };
+  ports.takes_pair = [&](const std::string& session) { return answer("pair", session); };
+  ports.may_take = [&](const std::string& session, const std::string& peer) {
+    return answer("take", session + " " + peer);
+  };
+  ports.load_key = [&](const std::string& session, const uint32_t epoch) -> std::optional<ByteVector> {
+    return answer("key", session + " " + std::to_string(epoch)) ? std::optional(ByteVector(32, 0x22)) : std::nullopt;
+  };
+  ports.frame_context = [&](const std::string& session) {
+    (void)answer("context", session);
+    return std::string("context");
+  };
+  ports.relay_only = [&](const std::string& session) { return !answer("relay", session); };
+  ports.on_accepted = [&](const LiveInboundHello& hello) {
+    (void)answer("accepted", hello.session_id + " " + hello.peer_id);
+    return LivePairCallbacks{};
+  };
+  OnMediaSessionsOwner([&] { ASSERT_TRUE(host_->Register("call:", std::move(ports))); });
+
+  const std::vector<std::string> all = {"open call:1",    "pair call:1",  "take call:1 12D3KooWPeer",    "key call:1 1",
+                                        "context call:1", "relay call:1", "accepted call:1 12D3KooWPeer"};
+  EXPECT_TRUE(Hello("call:1"));
+  EXPECT_EQ(asked, all);
+  size_t up_to = 0;
+  for (const char* question : {"open", "pair", "take", "key"}) {
+    refuses = question;
+    asked.clear();
+    EXPECT_FALSE(Hello("call:1")) << question;
+    EXPECT_EQ(asked, std::vector<std::string>(all.begin(), all.begin() + static_cast<std::ptrdiff_t>(++up_to)))
+        << question << " is the last one asked";
+  }
+}
+
 TEST_F(LiveHostDoorwayTest, ANamespaceIsOneProductsAndAnUnregisteredOneIsRefused) {
   ProductAnswers calls;
   OnMediaSessionsOwner([&] {

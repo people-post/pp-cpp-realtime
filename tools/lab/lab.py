@@ -490,6 +490,22 @@ def punched_call(s):
     hang_up(s, a, b, call_id)
 
 
+def pair_goes_live(s, pair, timeout):
+    """From now, the answer: both of `pair` in the call with media; `<name>_live_after_s` says how soon each was."""
+    answered = time.monotonic()
+    live = {}
+
+    def both_live(states):
+        for name, state in states.items():
+            if in_call(state):
+                live.setdefault(name, round(time.monotonic() - answered, 2))
+        return len(live) == 2
+
+    states = until(pair, both_live, timeout, step=0.02)
+    s.expect("both in the call, media live", len(live) == 2, states)
+    s.results.update({f"{name}_live_after_s": after for name, after in live.items()})
+
+
 def call_by_account_alone(s):
     """C60 — C3's shape, and the caller knows the callee by their account alone: no device, no address, nothing learned
     yet (a device that was restarted). The accept says where the callee is; the call connects and media flows."""
@@ -503,18 +519,7 @@ def call_by_account_alone(s):
     rang = until([b], lambda st: st["b"].get("ringing"), 20, step=0.05)
     s.expect("b rings", rang["b"].get("ringing") == placed.get("call_id"), rang["b"])
     b.accept()
-    answered = time.monotonic()
-    live = {}
-
-    def both_live(states):
-        for name, state in states.items():
-            if in_call(state):
-                live.setdefault(name, round(time.monotonic() - answered, 2))
-        return len(live) == 2
-
-    states = until([a, b], both_live, 60, step=0.02)
-    s.expect("both in the call, media live", len(live) == 2, states)
-    s.results.update({f"{name}_live_after_s": after for name, after in live.items()})
+    pair_goes_live(s, [a, b], 60)
     steady(s, [a, b])
     hang_up(s, a, b, placed.get("call_id"))
 
@@ -1719,6 +1724,57 @@ def missed_add_added_calls(s):
     missed_add(s, "d")
 
 
+def first_answer_of_one_who_missed_the_add(s):
+    """C67 — C17's group (c missed that d was added), and only c answers d's call: the two are a pair. c's copy of the
+    list does not have d. Expect both in the call, hearing each other."""
+    seeds, ips = behind_nats(s, ["c", "d"], "cone", routed=True)
+    c, d = nodes = devices(s, ["c", "d"], seeds)
+    introduce([(n, ips[n.name]) for n in nodes])
+    d.group("g1", [c, d], epoch=2)
+    c.group("g1", [c], epoch=1)
+    placed = d.call(c, group_id="g1")
+    s.expect("the group call is placed", placed.get("ok"), placed)
+    rang = until([c], lambda st: st["c"].get("ringing"), 20, step=0.05)
+    s.expect("c rings", rang["c"].get("ringing") == placed.get("call_id"), rang["c"])
+    c.accept()
+    pair_goes_live(s, nodes, 90)
+    steady(s, nodes)
+    for node in nodes:
+        node.leave()
+    until(nodes, lambda st: all(x.get("phase") == "Idle" for x in st.values()), 20)
+
+
+def answer_from_a_device_not_known_yet(s):
+    """C68 — a group call in which one who declined is taken off the group while another still rings. The caller knows
+    that other by their account alone (C60), and their accept comes 1.5 s late: their device is not known when it first
+    dials. Expect both in the call, hearing each other."""
+    seeds, ips = behind_nats(s, ["a", "b", "e"], "cone", routed=True)
+    a, b, e = nodes = devices(s, ["a", "b", "e"], seeds)
+    for one, other, by_account in ((a, b, True), (a, e, False), (b, a, False), (e, a, False)):
+        known = one.contact(other, ips[other.name], by_account=by_account)
+        s.expect(f"{one.name} knows {other.name}", known.get("ok"), known)
+    for node in nodes:
+        node.group("g1", nodes)
+    a.late_accepts(1500)
+    placed = a.call(b, e, group_id="g1")
+    call_id = placed.get("call_id")
+    s.expect("the group call is placed", placed.get("ok"), placed)
+    rang = until([b, e], lambda st: all(x.get("ringing") for x in st.values()), 20, step=0.05)
+    for name, state in rang.items():
+        s.expect(f"{name} rings", state.get("ringing") == call_id, state)
+    e.decline()
+    said = until([a], lambda st: any(r.get("id") == e.account and r.get("state") == "Declined"
+                                     for r in st["a"].get("roster", [])), 20, step=0.05)
+    s.expect("a has e's answer", any(r.get("state") == "Declined" for r in said["a"].get("roster", [])), said["a"])
+    a.group("g1", [a, b])
+    b.accept()
+    pair_goes_live(s, [a, b], 90)
+    steady(s, [a, b])
+    for node in (a, b):
+        node.leave()
+    until([a, b], lambda st: all(x.get("phase") == "Idle" for x in st.values()), 20)
+
+
 def live_product(s):
     """C11 — a product without calls (live-products LP002): three devices on a LAN take the seat their link names on
     a serving node outside and signal inside the session. Expect each seated; a's data and its signal reach the two
@@ -2038,6 +2094,8 @@ SCENARIOS = {
     "C64": lambda s: caller_gone_while_connecting(s, "hangs up"),
     "C65": lambda s: caller_gone_while_connecting(s, "unheard"),
     "C66": lambda s: caller_gone_while_connecting(s, "dies"),
+    "C67": first_answer_of_one_who_missed_the_add,
+    "C68": answer_from_a_device_not_known_yet,
 }
 
 # Run again between versions (CL004): which devices take the older build, each way round.
@@ -2062,6 +2120,8 @@ VERSIONS = {
     "C60": [{"a": "old"}, {"b": "old"}],
     "C61": [{"a": "old", "b": "old"}, {"c": "old"}],
     "C64": [{"a": "old"}, {"b": "old"}],
+    "C67": [{"d": "old"}, {"c": "old"}],
+    "C68": [{"a": "old"}, {"b": "old"}],
 }
 
 

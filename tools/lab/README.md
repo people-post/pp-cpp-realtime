@@ -165,6 +165,8 @@ counters and fails on hearing is a finding.
 | C64 | The caller hangs up once the callee has answered and before media flows | The callee's call ends; how long after is in the results |
 | C65 | C64, but the hang-up reaches no one | As C64 |
 | C66 | C64, but the caller's device dies | As C64 |
+| C67 | C17's group on C3's network, and only the device that missed the add answers: the two are a pair | Both are in the call, hearing each other; how long after the accept each side is live |
+| C68 | A group call on C3's network; one who declined is taken off the group while another rings; the caller knows that other by their account alone, and their CallAccept reaches it 1.5 s late | As C67, about when the accept comes |
 
 Versions (`VERSIONS` in `lab.py`): C1 with either device older, C7 with the joiner older or the two others older, C9
 with the rejoiner or the one who stayed older, C10 with an answerer or the owner older, C16 with the device that missed
@@ -175,7 +177,8 @@ nodes, so it has the node as a seed. C30 and C32 with either older: with the one
 makes no new try, so its call stays on the relay (C30); an older called one that moves has 40 s (the second punch).
 C11–C15 have no older runs: no released build has the live mode, and calls do not use the signal channel. C17 has none
 either: an older lab node holds no copy of a group's list (`epoch`), so its invites carry none and the device behind
-would not ring. C18–C20 have none: an older node has no devices and no emulated phone.
+would not ring. C18–C20 have none: an older node has no devices and no emulated phone. C67 and C68 with either device
+older; C68's caller needs a lab node that knows `late_accepts`.
 
 Only a node started with `--serve` says it carries others' group calls. An older lab node (v1.7.3 and before) says so
 without it and refuses who comes: a run in which the caller takes the group onto itself then fails on the lab's account.

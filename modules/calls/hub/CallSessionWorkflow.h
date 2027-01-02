@@ -370,6 +370,17 @@ public:
    */
   bool MayHoldCallKey(const std::string& call_id, const std::string& identity, KeyHandout why) const;
   /**
+   * Whether a pair hello from a device of `identity` is taken (CALLS.md, "The direct pair's doorway": its table). One
+   * who is in the call here or asked into it is, whatever this device's copy of the group says (MC002 5); of the
+   * others, whom the gate lets hold the key. One taken out, and one with no row here, is not.
+   */
+  bool TakesPairFrom(const std::string& call_id, const std::string& identity) const;
+  /**
+   * The same for a device whose account is not known here: taken while TakesPairFrom refuses nobody who has a row. Once
+   * it does, the device waits for the accept that names it.
+   */
+  bool TakesPairFromUnknownDevice(const std::string& call_id) const;
+  /**
    * MC007: a removed set carried with a key, an invite or a roster from `sender_identity` — each entry through the one
    * sender check (TakesRemovalFrom), merged by its larger count, then applied (ApplyRemovedSet).
    */

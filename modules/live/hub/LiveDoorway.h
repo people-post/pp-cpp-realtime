@@ -46,8 +46,9 @@ struct LiveInboundPorts {
    */
   std::function<bool(const std::string& session_id)> takes_pair;
   /**
-   * Whether the peer that dialed (`peer_key`, as the mesh authenticates it) may hold the session's key; false: the
-   * hello is refused, as one with no key. Unset: any.
+   * Whether the session takes a pair from the device that dialed (`peer_key`, as the mesh authenticates it); false: the
+   * hello is refused, as one with no key. The product may answer otherwise later: the next hello is asked anew. Unset:
+   * any.
    */
   std::function<bool(const std::string& session_id, const std::string& peer_key)> may_take;
   /**

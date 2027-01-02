@@ -108,6 +108,22 @@ bool CallSessionWorkflow::MayHoldCallKey(const std::string& call_id, const std::
   return why == KeyHandout::InFreshInvite || (has_row && !(*row)->brought_by.empty());
 }
 
+bool CallSessionWorkflow::TakesPairFrom(const std::string& call_id, const std::string& identity) const {
+  auto row = sessions_.FindParticipant(call_id, identity);
+  if (row && row->has_value() &&
+      ((*row)->state == CallParticipantState::Joined || (*row)->state == CallParticipantState::Ringing ||
+       (*row)->state == CallParticipantState::Invited)) {
+    return true;
+  }
+  return MayHoldCallKey(call_id, identity, KeyHandout::ToTheirRow);
+}
+
+bool CallSessionWorkflow::TakesPairFromUnknownDevice(const std::string& call_id) const {
+  auto rows = sessions_.ListParticipants(call_id);
+  return rows &&
+         std::ranges::all_of(*rows, [&](const CallParticipant& row) { return TakesPairFrom(call_id, row.identity); });
+}
+
 Roe<void> CallSessionWorkflow::WriteParticipant(const CallParticipant& row, const bool fresh_invite) {
   if (row.state != CallParticipantState::Removed && !fresh_invite) {
     if (auto held = sessions_.FindParticipant(row.call_id, row.identity);
