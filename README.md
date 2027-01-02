@@ -67,6 +67,10 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v2.6.0**: on pp-cpp-mesh v16.38.1, pp-cpp-amp v10.5.0 and pp-cpp-core v9.7.1. Who a call takes a direct pair from:
+  by the row here of the account the device belongs to, and by this device's copy of the group's list (CALLS.md, "The
+  direct pair's doorway"). A host with sessions of its own may answer `LiveInboundPorts::may_take` for them; unset,
+  everyone is taken. Nothing new on the wire.
 - **v2.5.0**: on pp-cpp-mesh v16.38.1, pp-cpp-amp v10.5.0 and pp-cpp-core v9.7.1. A call's media keys go when the call
   is over for this device: a call of two's at its end, a group call's a day after its end or after this device left it.
   A store answers two new questions for it, each with a default: `ICallMediaKeyStore::KeepOnly` and

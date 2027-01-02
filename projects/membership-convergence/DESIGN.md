@@ -134,8 +134,8 @@ Merging is a max per identity, so order and repeats do not matter, and nothing i
 - *Bounded:* 32 identities per call; anyone without a row labelled a guest here gives way first.
 
 **The direct pair's doorway** takes a hello only under the current epoch, or the previous one within the key ring's
-3 s grace after a rotation, and only from a peer the key gate allows. Today it loads whatever epoch the hello names
-that this device still stores.
+3 s grace after a rotation, and only from who may be in the call (the table in
+[CALLS.md § Key gate](../../docs/architecture/CALLS.md#key-gate)).
 
 **Not covered here** (each would be its own decision):
 

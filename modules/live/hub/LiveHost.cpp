@@ -113,27 +113,33 @@ const LiveInboundPorts* LiveHost::PortsFor(const std::string& session_id) const 
 LiveInboundPorts LiveHost::RoutedPorts() {
   // Each question goes to the product whose namespace names the session; none: the session is not open here.
   LiveInboundPorts routed;
-  routed.session_open = [this](const std::string& session_id) {
+  // All of them by name: a question added to LiveInboundPorts does not build here until it is named, and passed on.
+  auto& [session_open, takes_pair, may_take, load_key, frame_context, relay_only, on_accepted] = routed;
+  session_open = [this](const std::string& session_id) {
     const LiveInboundPorts* ports = PortsFor(session_id);
     return ports && ports->session_open && ports->session_open(session_id);
   };
-  routed.takes_pair = [this](const std::string& session_id) {
+  takes_pair = [this](const std::string& session_id) {
     const LiveInboundPorts* ports = PortsFor(session_id);
     return !ports || !ports->takes_pair || ports->takes_pair(session_id);
   };
-  routed.load_key = [this](const std::string& session_id, const uint32_t epoch) -> std::optional<ByteVector> {
+  may_take = [this](const std::string& session_id, const std::string& peer_key) {
+    const LiveInboundPorts* ports = PortsFor(session_id);
+    return !ports || !ports->may_take || ports->may_take(session_id, peer_key);
+  };
+  load_key = [this](const std::string& session_id, const uint32_t epoch) -> std::optional<ByteVector> {
     const LiveInboundPorts* ports = PortsFor(session_id);
     return ports && ports->load_key ? ports->load_key(session_id, epoch) : std::nullopt;
   };
-  routed.frame_context = [this](const std::string& session_id) {
+  frame_context = [this](const std::string& session_id) {
     const LiveInboundPorts* ports = PortsFor(session_id);
     return ports && ports->frame_context ? ports->frame_context(session_id) : std::string{};
   };
-  routed.relay_only = [this](const std::string& session_id) {
+  relay_only = [this](const std::string& session_id) {
     const LiveInboundPorts* ports = PortsFor(session_id);
     return ports && ports->relay_only && ports->relay_only(session_id);
   };
-  routed.on_accepted = [this](const LiveInboundHello& hello) {
+  on_accepted = [this](const LiveInboundHello& hello) {
     const LiveInboundPorts* ports = PortsFor(hello.session_id);
     return ports && ports->on_accepted ? ports->on_accepted(hello) : LivePairCallbacks{};
   };
