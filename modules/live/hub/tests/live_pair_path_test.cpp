@@ -246,6 +246,36 @@ TEST_F(LivePairPathTest, LinksThatGoUnderEveryAttemptAreTriedAtOnceTwice) {
   }
 }
 
+// A reach that made no link ends the connect with its code, whatever that is: only an attempt that had a link is followed
+// at once.
+TEST_F(LivePairPathTest, AReachWhoseTransportFailedEndsTheConnectAndIsNotFollowed) {
+  const OwnerOutbox<ConnectEvent> plain = events_->Get();
+  OwnerOutbox<ConnectEvent>::Sink sink;
+  int reaches = 0;
+  sink.emit = [&](ConnectEvent event) {
+    if (auto* link = std::get_if<connect_event::LinkReady>(&event)) {
+      ++reaches;
+      link->reached =
+          mesh::PeerReachCoordinator::Failure::Of(mesh::PeerReachCoordinator::Err::TransportFailed, "no transport");
+    }
+    plain.Emit(std::move(event));
+  };
+  sink.after = [&](std::chrono::milliseconds delay, ConnectEvent event) {
+    return plain.After(delay, std::move(event));
+  };
+  sink.cancel = [&](OwnerExecutor::TimerId id) { plain.Cancel(id); };
+  connect_->SetConnectOutbox(OwnerOutbox<ConnectEvent>(std::move(sink)));
+  OnMediaSessionsOwner([&] { Connect(Request()); });
+  ASSERT_TRUE(PumpUntil([&] { return finished_ > 0; }, std::chrono::seconds(10)));
+  ASSERT_TRUE(result_ && !*result_);
+  EXPECT_EQ(result_->error().GetCode(), LiveTransportErr::StaleLink);
+  PumpFor(std::chrono::milliseconds(100));
+  connect_->SetConnectOutbox(plain);
+  EXPECT_EQ(finished_, 1);
+  EXPECT_EQ(reaches, 1);
+  EXPECT_EQ(transport_->connect_calls, 0);
+}
+
 // An attempt on a link of its own that ends any other way says nothing of its link: the next one waits.
 TEST_F(LivePairPathTest, AnAttemptThatEndsWithItsLinkInPlaceIsFollowedAfterTheWait) {
   for (const LiveTransportErr ends_as :

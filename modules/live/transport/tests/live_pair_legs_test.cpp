@@ -1273,6 +1273,46 @@ TEST_F(LivePairLegsTest, FramesCountersAndAStartNeverWaitForTheLane) {
   EXPECT_EQ(frames.load(), 1) << "the frame posted while the lane was held went";
 }
 
+// A link that goes while its channel is being opened ends the open as StaleLink, and the link is out of Amp's table by
+// then: the next attempt's look at the peer's links does not find it.
+TEST_F(LivePairLegsTest, ALinkThatGoesUnderAnOpenIsOutOfTheTableWhenTheOpenEnds) {
+  pp::amp::AmpRuntime& a = *harness_->runtime_a;
+  a.EnsureAssociation("b", [](auto) {});
+  harness_->PumpUntil([&] { return a.IsConnected("b"); });
+  ASSERT_TRUE(a.IsConnected("b"));
+
+  LivePairConnectParams params;
+  params.peer_key = "b";
+  params.session_id = "call-link-goes-under-open";
+  params.media_key = ByteVector(32, 0x2d);
+  params.frame_context = "frames|pair";
+  params.offerer = true;
+  std::optional<LiveTransportErr> ended;
+  bool connected_then = true;
+  ASSERT_TRUE(a_call_->StartLink(
+      params, {},
+      [&](LiveTransportRoe r) {
+        ended = r ? LiveTransportErr::Ok : r.error().GetCode();
+        connected_then = a.IsConnected("b");
+      },
+      5000));
+  const auto pump_a = [&](const int rounds) { // B says nothing: the open stays unanswered
+    for (int i = 0; i < rounds && !ended; ++i) {
+      harness_->clock->Advance(1);
+      a.Pump();
+      a.Tick();
+    }
+  };
+  pump_a(20);
+  ASSERT_FALSE(ended) << "the open waits for the peer";
+  ASSERT_TRUE(a.IsConnected("b"));
+  ASSERT_EQ(a.RequestDropLink("b"), 1U);
+  pump_a(200);
+  ASSERT_TRUE(ended);
+  EXPECT_EQ(*ended, LiveTransportErr::StaleLink);
+  EXPECT_FALSE(connected_then);
+}
+
 // What a live-paths failure reads as at the call: a stale link is the paths' LinkGone (the link went under the open:
 // the next attempt dials fresh); the link kinds fold punched into direct.
 TEST(LivePairLegsCodesTest, APathsFailureReadsAsTheCallsCode) {

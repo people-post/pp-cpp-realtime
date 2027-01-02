@@ -2222,6 +2222,38 @@ TEST_F(CallDirectPathTest, APeerThatArrivesConnectsTheCallThatWaitsForItsPeerId)
   EXPECT_NO_FATAL_FAILURE(ExpectNothingReached());
 }
 
+// The caller's leg ends before media was ready while the answerer still waits for the caller's PeerId: the call goes on,
+// and when neither the caller nor its PeerId comes, the connect's give-up time ends it, once.
+TEST_F(CallDirectPathTest, ALegThatEndsWhileThePeerIdIsAwaitedLeavesTheEndToTheGiveUpTime) {
+  UseManualClock();
+  const std::string call_id = "call:peer-id-leg-ends";
+  ASSERT_NO_FATAL_FAILURE(StartWithNoPeerId(call_id, /*offerer=*/false));
+  LivePairConnectParams params;
+  params.session_id = call_id;
+  params.media_epoch = 1;
+  params.peer_key = "12D3KooWLeaves";
+  auto answer = transport_->inbound.Deliver(params);
+  AppRuntime::RunUIAndOwnerTasks();
+  ASSERT_TRUE(answer);
+  ASSERT_TRUE(test::InboundHelloFake::Answered(answer));
+  answer->cbs.on_failed(LiveTransportFailure::Of(LiveTransportErr::StreamClosed, "peer_close"));
+  AppRuntime::RunUIAndOwnerTasks();
+  EXPECT_EQ(host_->connect_failed_reports, 0);
+  EXPECT_TRUE(bridge_->IsConnectWorkerInflight());
+
+  manual_clock_.Advance(CallDirectPath::kMeshConnectTimeoutMs - 1);
+  HealthTick();
+  EXPECT_EQ(host_->connect_failed_reports, 0);
+  manual_clock_.Advance(60'000);
+  HealthTick();
+  HealthTick();
+  EXPECT_EQ(host_->connect_failed_reports, 1);
+  ASSERT_TRUE(host_->last_failure);
+  EXPECT_EQ(host_->last_failure->kind, CallMediaErrorKind::ConnectTimeout);
+  EXPECT_FALSE(media_->IsActive());
+  EXPECT_FALSE(bridge_->IsConnectWorkerInflight());
+}
+
 // H013: the caller's give-up ends an answerer that waits for the caller's PeerId, as it ends one that waits for its link.
 TEST_F(CallDirectPathTest, TheCallersGiveUpEndsAWaitForItsPeerId) {
   const std::string call_id = "call:peer-id-gave-up";
