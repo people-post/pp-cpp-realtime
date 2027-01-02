@@ -352,6 +352,9 @@ Roe<CallsWithKeys> CallsWhoseKeysStay(const ICallSessionReader& sessions, const 
       kept.call_ids.push_back(session.call_id);
     } else if (*(*self)->left_at > gone_by) {
       keep_since(session.call_id, *(*self)->left_at);
+      if (*(*self)->left_at > now_ms) {
+        kept.left_ahead.push_back(**self);
+      }
     }
   }
   auto ended = sessions.ListGroupCallsEndedAfter(gone_by);

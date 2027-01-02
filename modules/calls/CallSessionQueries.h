@@ -77,8 +77,8 @@ bool SenderMayJoin(const ICallSessionReader& sessions, const std::string& call_i
 inline constexpr int64_t kJoinableGroupCallMs = 6LL * 60 * 60 * 1000;
 
 /**
- * How long a group call's media keys stay after it ended for this device: past the time it can be joined again
- * (kJoinableGroupCallMs), so that a key of an earlier stay is known then.
+ * How long a group call's media keys stay after it ended for this device (it ended, or this device left it): it can be
+ * joined again meanwhile (MC008).
  */
 inline constexpr int64_t kGroupCallKeysStayMs = 24LL * 60 * 60 * 1000;
 
@@ -92,6 +92,8 @@ struct CallsWithKeys {
   std::optional<int64_t> next_end_ms;
   /** Of those, the ended ones whose end is later than `now_ms`: the clock went back since. */
   std::vector<CallSession> ended_ahead;
+  /** This device's rows in those it left later than `now_ms`, the same. */
+  std::vector<CallParticipant> left_ahead;
 };
 /** Fails when a read of `sessions` fails: then nothing is known to have ended. */
 Roe<CallsWithKeys> CallsWhoseKeysStay(const ICallSessionReader& sessions, const std::string& local_identity,

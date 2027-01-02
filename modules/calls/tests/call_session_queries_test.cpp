@@ -392,16 +392,29 @@ TEST_F(CallSessionQueriesTest, WhoseMediaKeysStay) {
   goes_on("call:left-gone", CallParticipantState::Left, gone);
   goes_on("call:removed-gone", CallParticipantState::Removed, gone);
   goes_on("call:left-no-time", CallParticipantState::Left, std::nullopt);
+  goes_on("call:left-ahead", CallParticipantState::Left, now + 1);
+  goes_on("call:removed-ahead", CallParticipantState::Removed, std::numeric_limits<int64_t>::max());
+  goes_on("call:left-now", CallParticipantState::Left, now);
   goes_on("call:back-in", CallParticipantState::Joined, gone);
+  goes_on("call:back-in-ahead", CallParticipantState::Joined, now + 1);
 
   auto kept = call_queries::CallsWhoseKeysStay(*calls_, "account:me", now);
   ASSERT_TRUE(kept);
   std::sort(kept->call_ids.begin(), kept->call_ids.end());
-  EXPECT_EQ(kept->call_ids, (std::vector<std::string>{"call:back-in", "call:group-ahead", "call:group-last",
-                                                      "call:group-no-end", "call:left", "call:left-no-time", kCall}));
+  EXPECT_EQ(kept->call_ids,
+            (std::vector<std::string>{"call:back-in", "call:back-in-ahead", "call:group-ahead", "call:group-last",
+                                      "call:group-no-end", "call:left", "call:left-ahead", "call:left-no-time",
+                                      "call:left-now", kCall, "call:removed-ahead"}));
   EXPECT_EQ(kept->next_end_ms, now + 1);
   ASSERT_EQ(kept->ended_ahead.size(), 1u);
   EXPECT_EQ(kept->ended_ahead[0].call_id, "call:group-ahead");
+  std::vector<std::string> left_ahead;
+  for (const CallParticipant& self : kept->left_ahead) {
+    EXPECT_EQ(self.identity, "account:me");
+    left_ahead.push_back(self.call_id);
+  }
+  std::sort(left_ahead.begin(), left_ahead.end());
+  EXPECT_EQ(left_ahead, (std::vector<std::string>{"call:left-ahead", "call:removed-ahead"}));
 }
 
 // A store that does not list a group's calls by their end says so: nothing is known to have ended, and no key goes.

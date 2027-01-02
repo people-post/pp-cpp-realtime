@@ -3742,6 +3742,84 @@ TEST_F(CallKeysGoTest, AnEndAheadOfTheClockIsPutToNow) {
   EXPECT_GE(*(*session)->ended_at, util::NowUnixMs() - kHour);
 }
 
+// A group call left by a clock that has gone back since, the same; where this device stands in it stays.
+TEST_F(CallKeysGoTest, ALeaveAheadOfTheClockIsPutToNow) {
+  const std::string call_id = "call:left-ahead";
+  SeedInLiveGroupCall(call_id);
+  LeaveAgo(call_id, -72 * kHour);
+  LookAtKeys();
+  EXPECT_TRUE(StoredKey(call_id, 1));
+  auto self = sessions_->FindParticipant(call_id, local_identity_);
+  ASSERT_TRUE(self && self->has_value() && (*self)->left_at);
+  EXPECT_EQ((*self)->state, CallParticipantState::Left);
+  EXPECT_LE(*(*self)->left_at, util::NowUnixMs());
+  EXPECT_GE(*(*self)->left_at, util::NowUnixMs() - kHour);
+}
+
+// Two call each other at once and theirs wins: ours ends in the turn in which theirs brings its key. Ours has no key
+// after the look that follows, theirs has its own.
+TEST_F(CallKeysGoTest, ACallThatEndsAsAnothersFirstKeyComesTakesOnlyItsOwn) {
+  CallChat chat;
+  chat.id = "thread-dm-crossed";
+  chat.kind = CallChatKind::Direct;
+  chats_->Put(chat);
+  auto ours = OnCallsOwner([&] { return csm_->StartCall(chat.id, false, {"account:peer"}); });
+  ASSERT_TRUE(ours) << ours.error().message;
+  const std::string theirs = "!call:theirs"; // lower than any of ours
+  ASSERT_LT(theirs, ours->call_id);
+  CallInviteDetail invite;
+  invite.call_id = theirs;
+  invite.inviter_identity = "account:peer";
+  invite.invitee_identity = local_identity_;
+  invite.media_epoch = 4;
+  invite.media_key_id = "mk:invite";
+  invite.media_key_b64 = Base64Encode(ByteVector(kCallMediaKeyBytes, 0x44));
+  invite.expires_at = util::NowUnixMs() + kDefaultCallInviteTtlMs;
+  ASSERT_TRUE(Receive(CallControlType::CallInvite, CallControlCodec::EncodeInvite(invite).value(), "account:peer"));
+  ASSERT_EQ(SessionState(ours->call_id), CallSessionState::Ended);
+  DrainUntil([&] { return !StoredKey(ours->call_id, 1); });
+  EXPECT_FALSE(StoredKey(ours->call_id, 1));
+  EXPECT_EQ(StoredKey(theirs, 4), ByteVector(kCallMediaKeyBytes, 0x44));
+}
+
+// A call of several with no group: over for this device when it ended, and no invite to it rings again, so its keys go
+// at its end; left while it goes on, they have their day.
+TEST_F(CallKeysGoTest, ACallOfSeveralWithNoGroupHasNoKeyOnceItEnded) {
+  const std::string over = "call:several-over";
+  SeedConnectedCall(over, /*group=*/false, {"account:peer", "account:hal"});
+  OnCallsOwner([&] {
+    auto row = sessions_->LoadSession(over);
+    ASSERT_TRUE(row && row->has_value());
+    (*row)->state = CallSessionState::Ended;
+    (*row)->ended_at = util::NowUnixMs();
+    ASSERT_TRUE(sessions_->UpsertSession(**row));
+  });
+  LookAtKeys();
+  EXPECT_FALSE(StoredKey(over, 1));
+  CallInviteDetail again;
+  again.call_id = over;
+  again.inviter_identity = "account:peer";
+  again.invitee_identity = local_identity_;
+  again.media_epoch = 2;
+  again.media_key_id = "mk:invite";
+  again.media_key_b64 = Base64Encode(ByteVector(kCallMediaKeyBytes, 0x22));
+  again.expires_at = util::NowUnixMs() + kDefaultCallInviteTtlMs;
+  (void)Receive(CallControlType::CallInvite, CallControlCodec::EncodeInvite(again).value(), "account:peer");
+  EXPECT_EQ(SessionState(over), CallSessionState::Ended);
+  EXPECT_FALSE(StoredKey(over, 2));
+}
+
+TEST_F(CallKeysGoTest, TheKeysOfACallOfSeveralLeftStayADayAfterTheLeave) {
+  const std::string left = "call:several-left";
+  SeedConnectedCall(left, /*group=*/false, {"account:peer", "account:hal"});
+  LeaveAgo(left, 23 * kHour);
+  LookAtKeys();
+  EXPECT_TRUE(StoredKey(left, 1));
+  SetLeftAgo(left, 24 * kHour);
+  LookAtKeys();
+  EXPECT_FALSE(StoredKey(left, 1));
+}
+
 // A device that runs on with no other call looks again when the first group call's day is over, with one timer.
 TEST_F(CallKeysGoTest, TheNextLookIsWhenTheFirstGroupCallsKeysGo) {
   std::vector<int64_t> waits;

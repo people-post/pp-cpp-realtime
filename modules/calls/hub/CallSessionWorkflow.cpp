@@ -1889,6 +1889,10 @@ void CallSessionWorkflow::DropKeysOfEndedCalls() {
     session.ended_at = now;
     (void)sessions_.UpsertSession(session); // else its keys would stay until the clock is there again
   }
+  for (CallParticipant& self : kept->left_ahead) {
+    self.left_at = now;
+    (void)sessions_.UpsertParticipant(self); // the same
+  }
   if (auto dropped = key_exchange_.KeepOnly(kept->call_ids); !dropped) {
     log().warning << "The keys of ended calls stay: " << dropped.error().message;
   }
