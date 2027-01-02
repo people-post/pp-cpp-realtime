@@ -45,6 +45,9 @@ LiveHelloAckDecision DecideLiveHelloAck(const LiveHelloAckContext& ctx) {
   if (ctx.ack_ok) {
     return LiveHelloAckDecision::ProceedToMedia;
   }
+  if (ctx.over_there) {
+    return LiveHelloAckDecision::Fail;
+  }
   // Dual-dial: peer may RejectGlare our outbound even when identities were briefly unknown.
   // Yield so inbound adopt can proceed instead of failing the leg. A refusal for glare means the peer's own hello is
   // on its way: wait for it, whatever our role — it may come after the refusal (Amp keeps no order across a link's

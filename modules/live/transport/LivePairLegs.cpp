@@ -570,6 +570,7 @@ struct LivePairLegs::Impl : std::enable_shared_from_this<Impl> {
     ctx.offerer = call->offerer;
     ctx.local_wins_glare = LocalWins(*call, {});
     ctx.refused_for_glare = !ack.ok && ack.error == "glare";
+    ctx.over_there = !ack.ok && ack.error == "ended";
     switch (DecideLiveHelloAck(ctx)) {
       case LiveHelloAckDecision::IgnoreStale:
         return;
@@ -582,7 +583,7 @@ struct LivePairLegs::Impl : std::enable_shared_from_this<Impl> {
         return;
       case LiveHelloAckDecision::Fail:
         TearDown(*call, false, false,
-                 Fail(LiveTransportErr::HelloRejected,
+                 Fail(ctx.over_there ? LiveTransportErr::OverThere : LiveTransportErr::HelloRejected,
                       "amp call-media: hello rejected" + (ack.error.empty() ? std::string() : " (" + ack.error + ")")));
         return;
       case LiveHelloAckDecision::ProceedToMedia: {
@@ -828,7 +829,7 @@ struct LivePairLegs::Impl : std::enable_shared_from_this<Impl> {
       return;
     }
     if (answer_params.media_key.empty() || answer_params.session_id.empty()) {
-      set->SendControl(Utf8Body(EncodeLiveHelloAck(false, "rejected")));
+      set->SendControl(Utf8Body(EncodeLiveHelloAck(false, answer_params.session_over ? "ended" : "rejected")));
       TearDown(*call, false, false, Fail(LiveTransportErr::HelloRejected, "amp call-media: inbound rejected"));
       return;
     }

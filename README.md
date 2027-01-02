@@ -67,6 +67,11 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v2.7.0**: on pp-cpp-mesh v16.38.1, pp-cpp-amp v10.5.0 and pp-cpp-core v9.7.1. A hello for a call that is over on the
+  device it reaches is told so (`ended`), when it comes from someone who was in that call: a call of two then ends, and
+  in any other call that attempt alone. A later attempt's wait for the caller's link is a sum of what the caller may
+  still take. New in live: `LiveInboundPorts::session_over`, `LiveInboundReply::RejectOver`,
+  `LiveTransportErr::OverThere` and `LivePairConnectParams::session_over`; unset, a host says and hears `rejected`.
 - **v2.6.0**: on pp-cpp-mesh v16.38.1, pp-cpp-amp v10.5.0 and pp-cpp-core v9.7.1. Who a call takes a direct pair from:
   by the row here of the account the device belongs to, and by this device's copy of the group's list (CALLS.md, "The
   direct pair's doorway"). A host with sessions of its own may answer `LiveInboundPorts::may_take` for them; unset,

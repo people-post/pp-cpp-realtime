@@ -382,6 +382,11 @@ public:
    */
   bool TakesPairFromUnknownDevice(const std::string& call_id) const;
   /**
+   * Whether `call_id` is a call this device was in, over here now, and `identity` was in it too (joined, or left since)
+   * and was not taken out. Such a one may be told that it is over; nobody else learns that this device knows the call.
+   */
+  bool WasOverHereWith(const std::string& call_id, const std::string& identity) const;
+  /**
    * MC007: a removed set carried with a key, an invite or a roster from `sender_identity` — each entry through the one
    * sender check (TakesRemovalFrom), merged by its larger count, then applied (ApplyRemovedSet).
    */

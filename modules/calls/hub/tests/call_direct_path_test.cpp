@@ -1640,6 +1640,57 @@ TEST_F(CallDirectPathTest, APeerThatClosesEveryAttemptEndsAtTheConnectsBound) {
   EXPECT_FALSE(bridge_->IsConnectWorkerInflight());
 }
 
+struct WhoIsInACallOverThere {
+  const char* name;
+  bool of_group;
+  std::optional<CallParticipantState> third;
+  bool ends;
+};
+class CallOverThereTest : public CallDirectPathTest, public ::testing::WithParamInterface<WhoIsInACallOverThere> {};
+
+// A call of two is over with the word that it is over there. In a group's call, and in a call of two that a third was
+// asked into, the word is of that peer's device alone: the attempt ends, as with any refusal, and who is in the call is
+// the control lane's to say.
+TEST_P(CallOverThereTest, TheWordEndsACallOfTwoAndTheAttemptAloneInAnyOther) {
+  const std::string call_id = "call:over-there";
+  SeedActiveCall(call_id);
+  if (GetParam().of_group) {
+    CallSession session = **sessions_->LoadSession(call_id);
+    session.origin_group_id = "group:g";
+    ASSERT_TRUE(sessions_->UpsertSession(session));
+  }
+  if (GetParam().third) {
+    CallParticipant third;
+    third.call_id = call_id;
+    third.identity = "account:third";
+    third.state = *GetParam().third;
+    ASSERT_TRUE(sessions_->UpsertParticipant(third));
+  }
+  ASSERT_TRUE(keys_->PutEpochKey(call_id, 1, TestMediaKey()));
+  dial_->connected["12D3KooWPeer"] = true;
+  transport_->fail_first_n_connects = 1;
+  transport_->connect_fail_code = LiveTransportErr::OverThere;
+  Answered(call_id);
+  host_->live.NotePath(call_id, CallMediaPath::Direct);
+  OnCallsOwner([&] { bridge_->ScheduleDirectStart(call_id, "account:peer", /*offerer=*/false); });
+  if (GetParam().ends) {
+    ASSERT_TRUE(PumpUntil([&] { return host_->peer_ended_reports == 1; }));
+  } else {
+    ASSERT_TRUE(PumpUntil([&] { return host_->live.Status() == CallMediaStatus::Live; }));
+  }
+  EXPECT_EQ(transport_->connect_async_calls, GetParam().ends ? 1 : 2);
+  EXPECT_EQ(host_->peer_ended_reports, GetParam().ends ? 1 : 0);
+  EXPECT_EQ(host_->connect_failed_reports, 0);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    WhoIsInIt, CallOverThereTest,
+    ::testing::Values(WhoIsInACallOverThere{"ACallOfTwo", false, std::nullopt, true},
+                      WhoIsInACallOverThere{"AGroupsCall", true, std::nullopt, false},
+                      WhoIsInACallOverThere{"AThirdIsIn", false, CallParticipantState::Joined, false},
+                      WhoIsInACallOverThere{"AThirdStillRings", false, CallParticipantState::Ringing, false}),
+    [](const auto& row) { return std::string(row.param.name); });
+
 // The peer lets its pair leg go for a relay the call moves to, media never ready on the pair: the call is kept, and no
 // pair attempt follows.
 TEST_F(CallDirectPathTest, APeersCloseForARelayKeepsTheCallAndEndsThePairsAttempts) {

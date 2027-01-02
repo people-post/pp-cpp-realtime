@@ -114,10 +114,14 @@ LiveInboundPorts LiveHost::RoutedPorts() {
   // Each question goes to the product whose namespace names the session; none: the session is not open here.
   LiveInboundPorts routed;
   // All of them by name: a question added to LiveInboundPorts does not build here until it is named, and passed on.
-  auto& [session_open, takes_pair, may_take, load_key, frame_context, relay_only, on_accepted] = routed;
+  auto& [session_open, session_over, takes_pair, may_take, load_key, frame_context, relay_only, on_accepted] = routed;
   session_open = [this](const std::string& session_id) {
     const LiveInboundPorts* ports = PortsFor(session_id);
     return ports && ports->session_open && ports->session_open(session_id);
+  };
+  session_over = [this](const std::string& session_id, const std::string& peer_key) {
+    const LiveInboundPorts* ports = PortsFor(session_id);
+    return ports && ports->session_over && ports->session_over(session_id, peer_key);
   };
   takes_pair = [this](const std::string& session_id) {
     const LiveInboundPorts* ports = PortsFor(session_id);

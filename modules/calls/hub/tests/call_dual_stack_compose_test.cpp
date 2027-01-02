@@ -954,6 +954,97 @@ TEST_F(CallDualStackComposeTest, APeersByeWithoutItsLeaveEndsTheCallAsTheirs) {
   EXPECT_EQ(end->call_id, call_id);
 }
 
+// The peer's device answers the pair's hello that the call is over there, and its leave is lost: the call ends as the
+// peer's end, as after its bye, at the first such word. Whoever of the two hears it: the one who answered (the caller
+// hung up while the two were connecting), or the caller (the one who answered gave up first).
+TEST_F(CallDualStackComposeTest, TheWordThatTheCallIsOverThereEndsItAsTheirsForEitherSide) {
+  for (const bool caller_hears : {false, true}) {
+    SCOPED_TRACE(caller_hears ? "the caller hears it" : "the one who answered hears it");
+    StackSide& hears = caller_hears ? offer_ : answer_;
+    StackSide& other = caller_hears ? answer_ : offer_;
+    hears.transport->fail_connects = other.transport->fail_connects = true;
+    hears.transport->connects_fail_as = LiveTransportErr::OverThere;
+    other.transport->connects_fail_as = LiveTransportErr::Timeout;
+    hears.transport->connect_async_calls = 0;
+    hears.stack->Device()->Workflow().SetPeerByeLeaveGraceForTest(std::chrono::milliseconds(300));
+    const std::string call_id = PlaceAndRing(caller_hears ? "thread-over-caller" : "thread-over-callee");
+    ASSERT_FALSE(call_id.empty());
+    answer_.ui->Apply(CallLifecycleEvent::InviteSeen, call_id);
+    answer_.ui->Apply(CallLifecycleEvent::AcceptClicked, call_id);
+    bool looked_failed = false;
+    DrainUntil([&]() {
+      if (!Live(hears, call_id) || hears.transport->connect_async_calls == 0) {
+        PumpWire();
+      }
+      looked_failed |= hears.ui->FailedCallId() == call_id;
+      const LiveCall* call = Live(hears, call_id);
+      return call && call->State() == LiveCallState::Ended;
+    });
+    ExpectLive(hears, call_id, LiveCallState::Ended, LiveCallEndReason::RemoteEnded, "the one who hears it");
+    EXPECT_EQ(hears.transport->connect_async_calls, 1) << "nobody is left to try for";
+    EXPECT_FALSE(looked_failed);
+    EXPECT_TRUE(hears.ui->TakeRemoteEnd().has_value()) << "told who ended it";
+    other.ui->Apply(CallLifecycleEvent::LeaveClicked, call_id);
+    DrainUntil([&]() {
+      PumpWire();
+      return other.ui->Phase() == CallPhase::Idle && hears.ui->Phase() == CallPhase::Idle;
+    });
+    offer_inbox_.clear();
+    answer_inbox_.clear();
+  }
+}
+
+// The one who answered gave up at its own bound; the caller, who had the accept late, says hello after that. It is told
+// that the call is over there, and its call ends at that word. The late hello leaves nothing behind where it came.
+TEST_F(CallDualStackComposeTest, ACallerTooLateForTheOneWhoAnsweredIsToldThatItIsOver) {
+  answer_.transport->fail_connects = true;
+  hold_to_offer_ = [](const CallControl&) { return true; };
+  const std::string call_id = PlaceAndRing("thread-late-caller");
+  ASSERT_FALSE(call_id.empty());
+  answer_.ui->Apply(CallLifecycleEvent::InviteSeen, call_id);
+  answer_.ui->Apply(CallLifecycleEvent::AcceptClicked, call_id);
+  DrainUntil(
+      [&]() {
+        PumpWire();
+        const LiveCall* call = Live(answer_, call_id);
+        return call && call->State() == LiveCallState::Ended;
+      },
+      30000);
+  ExpectLive(answer_, call_id, LiveCallState::Ended, LiveCallEndReason::MediaUnavailable, "the one who answered");
+
+  LivePairConnectParams hello;
+  hello.session_id = call_id;
+  hello.media_epoch = 1;
+  hello.peer_key = offer_.mesh_peer_id;
+  hello.offerer = true;
+  LivePairCallbacks callbacks;
+  ASSERT_TRUE(answer_.transport->inbound.DeliverAndWait(hello, callbacks));
+  EXPECT_TRUE(hello.media_key.empty());
+  EXPECT_TRUE(hello.session_over);
+  EXPECT_FALSE(callbacks.on_connected);
+  EXPECT_FALSE(answer_.transport->IsActive());
+  EXPECT_FALSE(answer_.stack->HasActiveLocalCall());
+  EXPECT_EQ(answer_.ui->Phase(), CallPhase::Idle);
+
+  offer_.transport->fail_connects = true;
+  offer_.transport->connects_fail_as = LiveTransportErr::OverThere; // what that answer is to the caller's transport
+  offer_.stack->Device()->Workflow().SetPeerByeLeaveGraceForTest(std::chrono::milliseconds(300));
+  hold_to_offer_ = {};
+  for (auto& msg : held_to_offer_any_) {
+    if (msg.type == CallControlType::CallAccept) { // its leave is the one that is lost
+      offer_inbox_.push_back(msg);
+    }
+  }
+  held_to_offer_any_.clear();
+  DrainUntil([&]() {
+    PumpWire();
+    const LiveCall* call = Live(offer_, call_id);
+    return call && call->State() == LiveCallState::Ended;
+  });
+  ExpectLive(offer_, call_id, LiveCallState::Ended, LiveCallEndReason::RemoteEnded, "the caller");
+  EXPECT_EQ(offer_.transport->connect_async_calls, 1);
+}
+
 // K014: a call reconnecting after a lost path (the peer's `bye` lost with it) ends
 // as the peer's end when its leave arrives — not as a failed connection.
 TEST_F(CallDualStackComposeTest, ALeaveWhileReconnectingEndsTheCallAsTheirs) {

@@ -587,6 +587,40 @@ TEST_F(LivePairLegsTest, FailAfterDetachDoesNotCallOnFailed) {
   EXPECT_EQ(local_failed.load(), 0);
 }
 
+// A refusal says whether the session is over there, over the wire; the offerer's leg ends with the one code or the
+// other.
+TEST_F(LivePairLegsTest, ARefusalSaysWhetherTheSessionIsOverThere) {
+  for (const bool over : {false, true}) {
+    for (const bool offerer : {false, true}) {
+      b_call_->SetInboundHandler(AnswerInline([over](LivePairConnectParams& params, LivePairCallbacks&) {
+        params.media_key.clear();
+        params.session_over = over;
+      }));
+      LivePairConnectParams params;
+      params.peer_key = "b";
+      params.session_id = std::string("call-refused-") + (over ? "over" : "plain") + (offerer ? "-o" : "-a");
+      params.media_epoch = 1;
+      params.media_key = ByteVector(32, 0x42);
+      params.frame_context = "frames|pair";
+      params.offerer = offerer;
+      LinkCompletion done;
+      (void)a_call_->StartLink(params, {}, done.Fn(), 5000);
+      if (over || !offerer) {
+        done.PumpUntilDone(*harness_);
+        ASSERT_FALSE(done.result);
+        EXPECT_EQ(done.code, over ? LiveTransportErr::OverThere : LiveTransportErr::HelloRejected);
+        EXPECT_EQ(a_call_->Phase(), LivePairSessionPhase::Idle);
+      } else {
+        // An offerer refused plainly leaves the leg to the peer's own hello, for as long as the connect may take.
+        harness_->PumpUntil([&] { return done.finished.load(); }, 200);
+        EXPECT_FALSE(done.finished.load());
+        a_call_->DetachAll();
+        harness_->PumpBoth();
+      }
+    }
+  }
+}
+
 TEST_F(LivePairLegsTest, ConnectTimeoutReturnsIdle) {
   ASSERT_TRUE(static_cast<bool>(
       harness_->runtime_a->RegisterEndpoint("blackhole", "/ip4/10.0.0.99/udp/59999/adp/2/p2p/QmBob")));

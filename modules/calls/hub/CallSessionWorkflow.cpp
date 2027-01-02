@@ -124,6 +124,21 @@ bool CallSessionWorkflow::TakesPairFromUnknownDevice(const std::string& call_id)
          std::ranges::all_of(*rows, [&](const CallParticipant& row) { return TakesPairFrom(call_id, row.identity); });
 }
 
+bool CallSessionWorkflow::WasOverHereWith(const std::string& call_id, const std::string& identity) const {
+  auto session = sessions_.LoadSession(call_id);
+  auto local =
+      host_.wire.local_account_identity ? host_.wire.local_account_identity() : Roe<std::string>(std::string());
+  if (!session || !session->has_value() || (*session)->state != CallSessionState::Ended || !local) {
+    return false;
+  }
+  const auto was_in = [&](const std::string& who) {
+    auto row = sessions_.FindParticipant(call_id, who);
+    return row && row->has_value() &&
+           ((*row)->state == CallParticipantState::Joined || (*row)->state == CallParticipantState::Left);
+  };
+  return was_in(*local) && was_in(identity);
+}
+
 Roe<void> CallSessionWorkflow::WriteParticipant(const CallParticipant& row, const bool fresh_invite) {
   if (row.state != CallParticipantState::Removed && !fresh_invite) {
     if (auto held = sessions_.FindParticipant(row.call_id, row.identity);

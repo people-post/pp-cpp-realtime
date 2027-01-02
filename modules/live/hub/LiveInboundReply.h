@@ -27,6 +27,11 @@ public:
   void Accept(LivePairCallbacks cbs) { Answer(std::move(cbs), /*accept=*/true); }
   /** NACK (an empty media key): the offerer retries. */
   void Reject() { Answer({}, /*accept=*/false); }
+  /** NACK, saying that the session is over here: the offerer, who was in it, has nobody to retry for. */
+  void RejectOver() {
+    params_.session_over = true;
+    Answer({}, /*accept=*/false);
+  }
 
 private:
   void Answer(LivePairCallbacks cbs, const bool accept) {

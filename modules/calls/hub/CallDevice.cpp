@@ -685,10 +685,26 @@ void CallDevice::BuildDoorway(ILiveTransport& transport) {
 }
 
 LiveInboundPorts CallDevice::MakeDoorwayPorts() {
+  // The account of the device that dialed; none: not known here.
+  const auto account_of = [this](const std::string& call_id,
+                                 const std::string& peer_key) -> Roe<std::optional<std::string>> {
+    if (peer_key.rfind("account:", 0) == 0) {
+      return std::optional(peer_key);
+    }
+    auto mapped = RelayIdentityForMeshPeerId(call_id, peer_key);
+    if (mapped && mapped->has_value() && (*mapped)->empty()) {
+      return std::optional<std::string>();
+    }
+    return mapped;
+  };
   LiveInboundPorts ports;
   ports.session_open = [this](const std::string& call_id) {
     auto session = sessions_.LoadSession(call_id);
     return session && session->has_value() && (*session)->state != CallSessionState::Ended;
+  };
+  ports.session_over = [this, account_of](const std::string& call_id, const std::string& peer_key) {
+    const auto account = account_of(call_id, peer_key);
+    return account && *account && workflow_.WasOverHereWith(call_id, **account);
   };
   ports.takes_pair = [this](const std::string& call_id) {
     // The relay has the call (seated, or a take on its way): a pair hello is refused as one for an ended call (LS009
@@ -701,19 +717,12 @@ LiveInboundPorts CallDevice::MakeDoorwayPorts() {
   ports.relay_only = [this](const std::string& call_id) { return live_policy_.PathPolicy(call_id).relay_only; };
   // Who was taken out holds an older key: a hello under it is refused after the rotation's grace, and one from them at
   // once (MC007; CALLS.md, "The direct pair's doorway": its table).
-  ports.may_take = [this](const std::string& call_id, const std::string& peer_key) {
-    std::string identity = peer_key;
-    if (identity.rfind("account:", 0) != 0) {
-      auto mapped = RelayIdentityForMeshPeerId(call_id, peer_key);
-      if (!mapped) {
-        return false; // whose it is could not be read: the offerer tries again
-      }
-      if (!mapped->has_value() || (*mapped)->empty()) {
-        return workflow_.TakesPairFromUnknownDevice(call_id);
-      }
-      identity = **mapped;
+  ports.may_take = [this, account_of](const std::string& call_id, const std::string& peer_key) {
+    const auto account = account_of(call_id, peer_key);
+    if (!account) {
+      return false; // whose it is could not be read: the offerer waits for our hello, and tries again
     }
-    return workflow_.TakesPairFrom(call_id, identity);
+    return *account ? workflow_.TakesPairFrom(call_id, **account) : workflow_.TakesPairFromUnknownDevice(call_id);
   };
   ports.load_key = [this](const std::string& call_id, const uint32_t epoch) -> std::optional<ByteVector> {
     if (!workflow_.TakesHelloEpoch(call_id, epoch, util::MonotonicNowMs())) {

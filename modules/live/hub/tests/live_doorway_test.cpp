@@ -57,6 +57,8 @@ protected:
 /** Ports backed by test state (read on the calls owner). */
 struct InboundFixture {
   std::atomic<bool> session_open{true};
+  std::atomic<bool> session_over{false};
+  std::string over_asked_about; // the peer the last session_over named
   std::atomic<bool> takes_pair{true};
   std::atomic<bool> key_stored{false};
   std::atomic<bool> may_take{true};
@@ -68,6 +70,11 @@ struct InboundFixture {
   LiveInboundPorts Ports() {
     LiveInboundPorts ports;
     ports.session_open = [this](const std::string&) { return session_open.load(); };
+    ports.session_over = [this](const std::string&, const std::string& peer_key) {
+      std::lock_guard lock(mu);
+      over_asked_about = peer_key;
+      return session_over.load();
+    };
     ports.takes_pair = [this](const std::string&) { return takes_pair.load(); };
     ports.may_take = [this](const std::string&, const std::string& peer_key) {
       std::lock_guard lock(mu);
@@ -113,6 +120,46 @@ TEST_F(LiveDoorwayTest, InboundRejectedWithoutOpenSession) {
   ASSERT_TRUE(transport_->DeliverHello(params, cbs));
   EXPECT_TRUE(params.media_key.empty()) << "empty key → transport NACKs";
   EXPECT_FALSE(cbs.on_connected);
+  EXPECT_EQ(fx.accepted.load(), 0);
+}
+
+// A session that is over here says so to who was in it, as the product answers of the device that dialed. Every other
+// refusal is a plain one.
+TEST_F(LiveDoorwayTest, OnlyASessionThatIsOverHereIsRefusedAsOver) {
+  InboundFixture fx;
+  fx.key_stored = true;
+  const auto refused_as_over = [&] {
+    auto params = InboundParams();
+    LivePairCallbacks cbs;
+    EXPECT_TRUE(transport_->DeliverHello(params, cbs));
+    EXPECT_TRUE(params.media_key.empty());
+    EXPECT_FALSE(cbs.on_connected);
+    return params.session_over;
+  };
+  doorway_->SetPorts(fx.Ports());
+  fx.session_open = false;
+  EXPECT_FALSE(refused_as_over()) << "not heard of, or not theirs";
+  fx.session_over = true;
+  EXPECT_TRUE(refused_as_over());
+  {
+    std::lock_guard lock(fx.mu);
+    EXPECT_EQ(fx.over_asked_about, kPeer) << "asked about the dialer, as the mesh authenticates it";
+  }
+  fx.session_open = true;
+  fx.takes_pair = false;
+  EXPECT_FALSE(refused_as_over()) << "the relay has it";
+  fx.takes_pair = true;
+  fx.may_take = false;
+  EXPECT_FALSE(refused_as_over()) << "not to be taken";
+  fx.may_take = true;
+  fx.key_stored = false;
+  EXPECT_FALSE(refused_as_over()) << "no key here";
+
+  LiveInboundPorts unanswered = fx.Ports();
+  unanswered.session_over = nullptr;
+  doorway_->SetPorts(std::move(unanswered));
+  fx.session_open = false;
+  EXPECT_FALSE(refused_as_over()) << "a product that does not say";
   EXPECT_EQ(fx.accepted.load(), 0);
 }
 

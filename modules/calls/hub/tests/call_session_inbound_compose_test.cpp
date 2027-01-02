@@ -4152,6 +4152,15 @@ class CallDoorwayGateTest : public CallRemovedSetComposeTest {
 protected:
   /** A hello under the call's key as this device holds it, or under `epoch`. */
   bool TakesHello(const std::string& call_id, const std::string& device, const uint32_t epoch = 0) {
+    return !AnswerTo(call_id, device, epoch).media_key.empty();
+  }
+  /** Whether a hello from `device` is refused with the word that the call is over here. */
+  bool SaysOver(const std::string& call_id, const std::string& device) {
+    const LivePairConnectParams answer = AnswerTo(call_id, device, 1);
+    EXPECT_TRUE(answer.media_key.empty());
+    return answer.session_over;
+  }
+  LivePairConnectParams AnswerTo(const std::string& call_id, const std::string& device, const uint32_t epoch) {
     LivePairConnectParams hello;
     hello.session_id = call_id;
     hello.media_epoch = epoch != 0 ? epoch : MediaEpoch(call_id);
@@ -4159,7 +4168,14 @@ protected:
     hello.offerer = true;
     LivePairCallbacks callbacks;
     EXPECT_TRUE(transport_->inbound.DeliverAndWait(hello, callbacks));
-    return !hello.media_key.empty();
+    return hello;
+  }
+  /** The call is over on this device, its rows as they stand. */
+  void End(const std::string& call_id) {
+    auto session = sessions_->LoadSession(call_id);
+    ASSERT_TRUE(session && session->has_value());
+    (*session)->state = CallSessionState::Ended;
+    ASSERT_TRUE(sessions_->UpsertSession(**session));
   }
   void Learn(const std::string& account, const std::string& device) {
     OnCallsOwner([&] { device_->NoteMeshPeerIdForRelay(account, device); });
@@ -4363,6 +4379,64 @@ TEST_F(CallDoorwayGateTest, WhileThePeopleCannotBeReadNoHelloIsTaken) {
   sessions_->fail_participants = false;
   EXPECT_TRUE(TakesHello(call_id, "12D3KooWBob", 1));
   EXPECT_TRUE(TakesHello(call_id, "12D3KooWNotKnown", 1));
+}
+
+// Who hears that a call is over here: a device of someone who was in it, from a device that was in it itself.
+TEST_F(CallDoorwayGateTest, ACallThatIsOverHereSaysSoToWhoWasInItAlone) {
+  const std::string call_id = "call:doorway-over";
+  SeedCall(call_id);
+  const struct {
+    const char* who;
+    std::optional<CallParticipantState> state;
+    bool told;
+  } rows[] = {
+      {"account:~joined", CallParticipantState::Joined, true},
+      {"account:~left", CallParticipantState::Left, true},
+      {"account:~rings", CallParticipantState::Ringing, false},
+      {"account:~asked", CallParticipantState::Invited, false},
+      {"account:~declined", CallParticipantState::Declined, false},
+      {"account:~missed", CallParticipantState::Missed, false},
+      {"account:~taken-out", CallParticipantState::Removed, false},
+      {"account:~never-asked", std::nullopt, false},
+  };
+  for (const auto& row : rows) {
+    if (row.state) {
+      PutRow(call_id, row.who, *row.state);
+    }
+    Learn(row.who, std::string("12D3KooW") + row.who);
+  }
+  EXPECT_FALSE(OnCallsOwner([&] { return device_->Workflow().WasOverHereWith(call_id, "account:~joined"); }))
+      << "the call is open";
+  ASSERT_NO_FATAL_FAILURE(End(call_id));
+  for (const auto& row : rows) {
+    EXPECT_EQ(SaysOver(call_id, std::string("12D3KooW") + row.who), row.told) << row.who;
+  }
+  EXPECT_FALSE(SaysOver(call_id, "12D3KooWNotKnown")) << "whose device it is, is not known here";
+  EXPECT_FALSE(SaysOver("call:doorway-never-heard-of", "12D3KooWaccount:~joined"));
+
+  sessions_->fail_participants = true;
+  EXPECT_FALSE(SaysOver(call_id, "12D3KooWaccount:~joined")) << "whose device it is cannot be read";
+  sessions_->fail_participants = false;
+  EXPECT_TRUE(SaysOver(call_id, "12D3KooWaccount:~joined"));
+}
+
+// A call is with one device of each account. On another of them it rang and was answered elsewhere, was declined or
+// missed: it is over there too, and that device does not say so to who is in the call.
+TEST_F(CallDoorwayGateTest, ADeviceThatWasNotInTheCallDoesNotSayItIsOver) {
+  const std::string call_id = "call:doorway-over-elsewhere";
+  SeedCall(call_id);
+  Learn("account:~bob", "12D3KooWBob");
+  PutRow(call_id, "account:~bob", CallParticipantState::Joined);
+  ASSERT_NO_FATAL_FAILURE(End(call_id));
+  ASSERT_TRUE(SaysOver(call_id, "12D3KooWBob"));
+  for (const CallParticipantState own :
+       {CallParticipantState::Ringing, CallParticipantState::Invited, CallParticipantState::Declined,
+        CallParticipantState::Missed, CallParticipantState::Removed}) {
+    PutRow(call_id, local_identity_, own);
+    EXPECT_FALSE(SaysOver(call_id, "12D3KooWBob")) << CallParticipantStateToString(own);
+  }
+  PutRow(call_id, local_identity_, CallParticipantState::Left);
+  EXPECT_TRUE(SaysOver(call_id, "12D3KooWBob"));
 }
 
 TEST_F(CallDoorwayGateTest, InACallOfTwoAnUnknownDeviceIsLeftToTheKey) {

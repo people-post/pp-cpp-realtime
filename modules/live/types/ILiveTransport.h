@@ -46,6 +46,8 @@ enum class LiveTransportErr : int32_t {
    * link went. The call was connected, then dropped: never a connect failure.
    */
   Dropped,
+  /** The peer answered the hello that the session is over there, and that it was in it. */
+  OverThere,
 };
 using LiveTransportFailure = CodedFailure<LiveTransportErr>;
 using LiveTransportRoe = CodedRoe<void, LiveTransportErr>;

@@ -113,6 +113,9 @@ TEST_F(LiveHostDoorwayTest, EveryQuestionOfAHelloReachesItsProduct) {
   };
   LiveInboundPorts ports;
   ports.session_open = [&](const std::string& session) { return answer("open", session); };
+  ports.session_over = [&](const std::string& session, const std::string& peer) {
+    return answer("over", session + " " + peer);
+  };
   ports.takes_pair = [&](const std::string& session) { return answer("pair", session); };
   ports.may_take = [&](const std::string& session, const std::string& peer) {
     return answer("take", session + " " + peer);
@@ -135,8 +138,12 @@ TEST_F(LiveHostDoorwayTest, EveryQuestionOfAHelloReachesItsProduct) {
                                         "context call:1", "relay call:1", "accepted call:1 12D3KooWPeer"};
   EXPECT_TRUE(Hello("call:1"));
   EXPECT_EQ(asked, all);
-  size_t up_to = 0;
-  for (const char* question : {"open", "pair", "take", "key"}) {
+  refuses = "open";
+  asked.clear();
+  EXPECT_FALSE(Hello("call:1"));
+  EXPECT_EQ(asked, (std::vector<std::string>{"open call:1", "over call:1 12D3KooWPeer"}));
+  size_t up_to = 1;
+  for (const char* question : {"pair", "take", "key"}) {
     refuses = question;
     asked.clear();
     EXPECT_FALSE(Hello("call:1")) << question;

@@ -213,7 +213,7 @@ private:
   void Forget(const std::string& session_id);
   // At this end, on arrival.
   void OnHello(const std::string& from, SimPathKind kind, LivePairConnectParams params, uint64_t offer_generation);
-  void OnAnswer(const std::string& session_id, uint64_t generation, bool accepted);
+  void OnAnswer(const std::string& session_id, uint64_t generation, bool accepted, bool over);
   void OnMedia(const std::string& from, const std::string& session_id, uint8_t channel, const LiveFrameInfo& info,
                const std::vector<uint8_t>& payload);
   void OnPathChange(const std::string& session_id, SimPathKind kind, SimPathChange change);

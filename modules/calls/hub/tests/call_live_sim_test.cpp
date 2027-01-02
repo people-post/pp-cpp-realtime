@@ -239,6 +239,63 @@ TEST_F(PairOnTheSimulatorTest, AStopUnderACallNotBeingLeftIsALostPathToThePeer) 
   EXPECT_EQ(sim_.Trace().Count("B", "remote ended"), 0u);
 }
 
+// The one who answered waits for the caller's link: at its first attempt for as long as a caller may need to come, at a
+// later one for the caller's attempt under way, the pause before the next, and that one's reach.
+TEST_F(PairOnTheSimulatorTest, TheAnswerersFirstWaitIsTheWholeOne) {
+  net_.SetLinkUp("A", "B", false);
+  AnswerAndStart();
+  const int64_t began = sim_.ElapsedMs();
+  const auto failed = [&] { return sim_.Trace().Count("A", "report media-failed connect-failed") > 0; };
+  ASSERT_TRUE(sim_.AdvanceUntil(failed, 90'000)) << sim_.Trace().Text();
+  EXPECT_GE(sim_.ElapsedMs() - began, 60'000);
+  EXPECT_LE(sim_.ElapsedMs() - began, 62'000);
+}
+
+TEST_F(PairOnTheSimulatorTest, ALaterWaitOfTheAnswererEndsAfterTheCallersOwnCycle) {
+  const auto failed = [&] { return sim_.Trace().Count("A", "report media-failed connect-failed") > 0; };
+  bridge_->SetDialWaitBudgetMsForTest(200); // the reach's own work is over at once: what is left is the hold
+  const int64_t refused = AnswerRefusedOnceThenLinkDown();
+  ASSERT_TRUE(sim_.AdvanceUntil(failed, 90'000)) << sim_.Trace().Text();
+  EXPECT_GE(sim_.ElapsedMs() - refused, kLaterWaitMs);
+  EXPECT_LE(sim_.ElapsedMs() - refused, kLaterWaitMs + 2'000);
+}
+
+// The reach's own work, a dial and a punch for their whole time, may take a later wait past its hold; never to a first
+// one's.
+TEST_F(PairOnTheSimulatorTest, ALaterWaitWithTheReachsOwnWorkIsStillShorterThanAFirstOne) {
+  const auto failed = [&] { return sim_.Trace().Count("A", "report media-failed connect-failed") > 0; };
+  const int64_t refused = AnswerRefusedOnceThenLinkDown();
+  ASSERT_TRUE(sim_.AdvanceUntil(failed, 90'000)) << sim_.Trace().Text();
+  EXPECT_GE(sim_.ElapsedMs() - refused, kLaterWaitMs);
+  EXPECT_LE(sim_.ElapsedMs() - refused, 50'000);
+}
+
+// A caller whose attempt ran its whole time out, that dials again after its pause and gets through only over a relay
+// once that dial ran out too, still finds the answerer there.
+TEST_F(PairOnTheSimulatorTest, ACallerWhoseAttemptRanOutIsStillTakenByALaterWait) {
+  bridge_->SetDialWaitBudgetMsForTest(200);
+  const int64_t refused = AnswerRefusedOnceThenLinkDown();
+  sim_.Advance(15'000 + 1'500 + 12'000 + 2'000 - (sim_.ElapsedMs() - refused));
+  ASSERT_EQ(sim_.Trace().Count("A", "report media-failed connect-failed"), 0u);
+  net_.SetAssociated("A", "B", SimPathKind::Direct, false);
+  net_.SetLinkUp("A", "B", true);
+  net_.SetAssociated("A", "B", SimPathKind::Direct, true); // the caller's link, which the answerer waits for
+  ASSERT_TRUE(sim_.AdvanceUntil([&] { return DirectLive(); }, 5'000)) << sim_.Trace().Text();
+}
+
+// The peer answers a hello that the call is over there. A call of two is over with that word, as with the peer's bye:
+// no further attempt, and no failure. Before media was ready, and after it.
+TEST_F(PairOnTheSimulatorTest, TheWordThatTheCallIsOverThereEndsACallOfTwoAsThePeersEnd) {
+  RefuseAsOver();
+  PlaceAndStart();
+  ASSERT_TRUE(sim_.AdvanceUntil([&] { return sim_.Trace().Count("A", "report peer-ended") == 1; }, 5'000))
+      << sim_.Trace().Text();
+  sim_.Advance(30'000);
+  EXPECT_EQ(sim_.Trace().Count("A", "report peer-ended"), 1u);
+  EXPECT_EQ(sim_.Trace().Count("A", "report media-failed"), 0u) << sim_.Trace().Text();
+  EXPECT_EQ(a_.Connects(), 1) << "nobody is left to try for";
+}
+
 // --- The group path ------------------------------------------------------------------------------------------------
 
 TEST_F(HopOnTheSimulatorTest, AGuestAttachesThroughTheRelayAndEveryoneGetsEveryonesFrames) {

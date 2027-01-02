@@ -437,10 +437,10 @@ void SimPairTransport::OnHello(const std::string& from, SimPathKind kind, LivePa
   SimPairs* pairs = &pairs_;
   SimNet* net = &net_;
   const std::string me = name_;
-  const auto reply = [pairs, net, me, from, kind, session_id, offer_generation](bool accepted) {
-    net->Send(me, from, kind, /*reliable=*/true, [pairs, from, session_id, offer_generation, accepted]() {
+  const auto reply = [pairs, net, me, from, kind, session_id, offer_generation](bool accepted, bool over = false) {
+    net->Send(me, from, kind, /*reliable=*/true, [pairs, from, session_id, offer_generation, accepted, over]() {
       if (SimPairTransport* offerer = pairs->Find(from)) {
-        offerer->OnAnswer(session_id, offer_generation, accepted);
+        offerer->OnAnswer(session_id, offer_generation, accepted, over);
       }
     });
   };
@@ -465,8 +465,8 @@ void SimPairTransport::OnHello(const std::string& from, SimPathKind kind, LivePa
       }
       const bool accepted = !answer_params.media_key.empty();
       if (!accepted) {
-        Note("hello " + session_id + " nacked");
-        reply(false);
+        Note("hello " + session_id + (answer_params.session_over ? " nacked: over" : " nacked"));
+        reply(false, answer_params.session_over);
         return;
       }
       Forget(session_id);
@@ -496,7 +496,7 @@ void SimPairTransport::OnHello(const std::string& from, SimPathKind kind, LivePa
   inbound_(std::move(params), std::move(answer));
 }
 
-void SimPairTransport::OnAnswer(const std::string& session_id, uint64_t generation, bool accepted) {
+void SimPairTransport::OnAnswer(const std::string& session_id, uint64_t generation, bool accepted, bool over) {
   Bundle* bundle = Find(session_id);
   if (!bundle || bundle->generation != generation || bundle->state != State::Pending) {
     return;
@@ -506,7 +506,8 @@ void SimPairTransport::OnAnswer(const std::string& session_id, uint64_t generati
     Forget(session_id);
     Note("connect " + session_id + " refused");
     if (done) {
-      done(LiveTransportFailure::Of(LiveTransportErr::HelloRejected, "sim: the peer refused the hello"));
+      done(LiveTransportFailure::Of(over ? LiveTransportErr::OverThere : LiveTransportErr::HelloRejected,
+                                    "sim: the peer refused the hello"));
     }
     return;
   }
