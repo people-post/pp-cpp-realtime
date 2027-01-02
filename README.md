@@ -67,6 +67,9 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v2.7.1**: on pp-cpp-common v1.19.0, pp-cpp-mesh v16.39.1, pp-cpp-amp v10.5.1 and pp-cpp-core v9.7.2. Takes the four
+  libraries; what calls say to each other, and when, stays as in v2.7.0. A host that pins pp-cpp-common itself pins
+  v1.19.0 or newer.
 - **v2.7.0**: on pp-cpp-mesh v16.38.1, pp-cpp-amp v10.5.0 and pp-cpp-core v9.7.1. A hello for a call that is over on the
   device it reaches is told so (`ended`), when it comes from someone who was in that call: a call of two then ends, and
   in any other call that attempt alone. A later attempt's wait for the caller's link is a sum of what the caller may
