@@ -67,6 +67,10 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v2.5.0**: on pp-cpp-mesh v16.38.1, pp-cpp-amp v10.5.0 and pp-cpp-core v9.7.1. A call's media keys go when the call
+  is over for this device: a call of two's at its end, a group call's a day after its end or after this device left it.
+  A store answers two new questions for it, each with a default: `ICallMediaKeyStore::KeepOnly` and
+  `ICallSessionReader::ListGroupCallsEndedAfter`; without them every key stays, as before. Nothing new on the wire.
 - **v2.4.0**: on pp-cpp-mesh v16.38.1, pp-cpp-amp v10.5.0 and pp-cpp-core v9.7.1. In a 1:1 call an attempt that ends
   before media is ready is the end of that attempt alone: the connect goes on with its next one, after 1.5 s, or at once
   (twice at most) on the link that stands when the attempt's own link went. A reach that fails ends the connect, and a
