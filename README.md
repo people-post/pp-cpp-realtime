@@ -67,6 +67,11 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v2.4.0**: on pp-cpp-mesh v16.38.1, pp-cpp-amp v10.5.0 and pp-cpp-core v9.7.1. In a 1:1 call an attempt that ends
+  before media is ready is the end of that attempt alone: the connect goes on with its next one, after 1.5 s, or at once
+  (twice at most) on the link that stands when the attempt's own link went. A reach that fails ends the connect, and a
+  hang-up ends the call at once, as before. `LivePairCallbacks::on_failed` before media was ready says no more than that;
+  `ILiveRelayPathHost::HoldsRelayAddr` answers false by default. Nothing new on the wire.
 - **v2.3.0**: on pp-cpp-mesh v16.37.0, pp-cpp-amp v10.4.0 and pp-cpp-core v9.7.1. An IP address of a relay that only a
   participant states is booked behind what this device holds for it, for one quote or attach. While it rings, the relay
   an invite names is asked only for a caller inside the Direct connections audience; a product that gives calls no gate
