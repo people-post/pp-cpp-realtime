@@ -627,6 +627,23 @@ This is the whole current rule for a group call's SFU hop. The decisions linked 
 5. **The owner asks while it rings** ([V071](../../projects/p2p-av-calls/DECISIONS.md#v071--a-persons-nodes-can-carry-their-group-calls); `LiveHopQuestions`): at a group's `StartCall`, its planned hop, the next two of its order and its own nodes, a quote each, all at once, 5 s; no seat is taken. A relay whose question failed goes after all the rest, the planned one too, and is still tried then; the walk looks again before each relay. A question still open at its relay's turn is waited for, for the rest of its 5 s. The own nodes' turn: wait until the first in order has answered well or their time is over, then one attach within 8 s (quote and attach together); if it fails the others go after the rest. Own nodes nobody asked while it rang are asked at their turn. A pick ends its questions.
 6. **Monotonic** (V050): pick once at the third join, adjust once for an unreachable report, re-pick only for a newcomer the hop cannot serve; nobody leaving re-evaluates. When the hop is the owner's own node, a member who cannot use it moves the call only to a durable relay or to one a participant has reached; with none, that member alone is refused, whoever answered first (the joiner at the join, one who is in already at its attach), and told that the call is on a relay their device cannot reach here (`call.error.hop_out_of_reach_here`).
 
+**Whose word an address of a relay is:** one this device holds for that relay (its dial book, the directory, the DHT, a
+seed, a relay or a node set here, compared as an address and not as text) is its own, and is registered. An IP address
+that only a participant states is booked behind what this device holds (`IDialRegistry::BookBehind`) for that one quote or
+attach, 60 s at most, and the relay's backoff is kept. While it rings, at most 8 of one inviter's addresses are booked
+at a time; past that the relay is asked without the address. An address that is not booked is no failure: the relay is
+then reached as this device knows it, or over a circuit. Wherever these rules ask whether a relay can be dialled, they
+count this device's own addresses of it and a link that is up. A quote or an attach that booked an address counts what
+is booked for the relay then too; one that booked none never counts what another question booked. After the answer a call
+holds one booking at most: it attaches to one relay at a time, and a notice that comes meanwhile books nothing.
+
+**Whose invite may choose what is asked while it rings:** the relay an invite names is asked before the answer only for a
+caller inside the Direct connections audience (the account the invite was signed by; a product that gives calls no gate
+has nobody inside it). For a caller outside it, the relays this device contacts while it rings do not depend on what the
+invite names: the two it ranks best, at its own addresses of them, the named one only if it is one of those. The accept
+says nothing of a named relay that was not asked, except that a private address off this device's LAN is out of reach.
+After the answer the relay is used as for anyone.
+
 Not yet: a desktop Node in the call offering itself (first in its `reachable_hops`) for a small all-LAN call; load / RTT hints to choose among durable relays.
 
 History: [V021](../../projects/p2p-av-calls/DECISIONS.md#v021--blind-media-forwarder-11-p2p-soft-migrate-to-group-sfu) · V023 · V028 · V029 · V035 · V050 · [V054](../../projects/p2p-av-calls/DECISIONS.md#v054--one-hop-picker-durable-relays-first-for-the-group-sfu) (which retired two earlier overrides: a phone owner deferring its pick to a "durable media_relay Node", and a non-owner Node picking itself).

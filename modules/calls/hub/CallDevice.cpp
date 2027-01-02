@@ -297,6 +297,9 @@ CallSessionWorkflow::ReachPorts CallDevice::MakeWorkflowReachPorts() {
   ports.may_learn_our_address = [this](const std::string& peer) {
     return !node_.may_learn_our_address || node_.may_learn_our_address(peer);
   };
+  ports.in_direct_audience = [this](const std::string& peer) {
+    return node_.in_direct_audience && node_.in_direct_audience(peer);
+  };
   ports.local_peer_caps = [this]() -> CallPeerCaps {
     return node_.local_peer_caps ? node_.local_peer_caps() : CallPeerCaps{};
   };

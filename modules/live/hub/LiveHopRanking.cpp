@@ -8,6 +8,9 @@
 #include "mesh/types/MeshHopDial.h"
 
 #include "live/hub/LiveRelayCaps.h"
+#include "live/transport/RelayAddress.h"
+
+#include "amp/link/AdpMultiaddr.h"
 
 #include <algorithm>
 #include <memory>
@@ -38,10 +41,18 @@ std::vector<std::string> ListedAddresses(const std::string& peer_id,
   return {};
 }
 
+/** One address, however it is written; a hostname is itself alone. */
+bool SameAddress(const std::string& a, const std::string& b) {
+  const auto pa = amp::ParseAdpMultiaddr(a);
+  const auto pb = amp::ParseAdpMultiaddr(b);
+  return pa && pb && pa->peer_id == pb->peer_id && pa->hostname == pb->hostname && pa->host_family == pb->host_family &&
+         pa->endpoint == pb->endpoint;
+}
+
 } // namespace
 
 std::string LiveHopRanking::HeldAddress(const std::string& peer_id) const {
-  return deps_ && deps_->dial ? deps_->dial->PreferredMultiaddr(peer_id).value_or(std::string{}) : std::string{};
+  return deps_ && deps_->dial ? deps_->dial->HeldMultiaddr(peer_id).value_or(std::string{}) : std::string{};
 }
 
 void LiveHopRanking::FillDialInfo(std::vector<mesh::MeshHopCandidate>& ranked,
@@ -53,7 +64,7 @@ void LiveHopRanking::FillDialInfo(std::vector<mesh::MeshHopCandidate>& ranked,
     if (hop.multiaddr.empty()) {
       hop.multiaddr = HeldAddress(hop.peer_id);
     }
-    hop.dialable = deps_->dial->IsDialable(hop.peer_id);
+    hop.dialable = deps_->dial->IsDialableByOwnAddress(hop.peer_id);
     if (published_ma_is_dialable) {
       hop.dialable = hop.dialable || !hop.multiaddr.empty();
     } else if (!hop.dialable && !hop.multiaddr.empty() &&
@@ -252,7 +263,7 @@ std::vector<mesh::MeshHopCandidate> LiveHopRanking::OwnCandidates(const std::vec
       continue;
     }
     // Without an address it is reached by its PeerId, as the mesh can.
-    hop.dialable = !hop.multiaddr.empty() || (deps_->dial && deps_->dial->IsDialable(node.peer_id)) ||
+    hop.dialable = !hop.multiaddr.empty() || (deps_->dial && deps_->dial->IsDialableByOwnAddress(node.peer_id)) ||
                    deps_->circuit_reach != nullptr;
     out.push_back(std::move(hop));
   }
@@ -334,12 +345,12 @@ std::set<std::string> LiveHopRanking::DurableHopIds() const {
 }
 
 bool LiveHopRanking::IsDialable(const mesh::MeshHopCandidate& hop) const {
-  return hop.dialable || (deps_ && deps_->dial && deps_->dial->IsDialable(hop.peer_id));
+  return hop.dialable || (deps_ && deps_->dial && deps_->dial->IsDialableByOwnAddress(hop.peer_id));
 }
 
 bool LiveHopRanking::CanReach(const std::string& hop_peer_id) const {
   return deps_ && deps_->dial && !hop_peer_id.empty() &&
-         (deps_->dial->IsDialable(hop_peer_id) || !HopMultiaddr(hop_peer_id).empty());
+         (deps_->dial->IsDialableByOwnAddress(hop_peer_id) || !HopMultiaddr(hop_peer_id).empty());
 }
 
 bool LiveHopRanking::OnOurLan(const std::string& peer_id) const {
@@ -376,6 +387,31 @@ std::optional<std::string> LiveHopRanking::GuestHopMa(const std::string& hop_pee
     own = here != held.end() ? *here : std::string{};
   }
   return own.empty() ? std::nullopt : std::optional<std::string>(std::move(own));
+}
+
+bool LiveHopRanking::HoldsAddress(const std::string& hop_peer_id, const std::string& multiaddr) const {
+  if (!deps_ || hop_peer_id.empty() || !IsAddressOfRelay(multiaddr, hop_peer_id)) {
+    return false;
+  }
+  const auto is_it = [&](const std::string& held) { return SameAddress(held, multiaddr); };
+  const auto lists_it = [&](const std::function<std::vector<mesh::MeshDirectoryNode>()>& list) {
+    const std::vector<mesh::MeshDirectoryNode> nodes = list ? list() : std::vector<mesh::MeshDirectoryNode>{};
+    return std::any_of(nodes.begin(), nodes.end(), [&](const mesh::MeshDirectoryNode& node) {
+      return node.peer_id == hop_peer_id && std::any_of(node.multiaddrs.begin(), node.multiaddrs.end(), is_it);
+    });
+  };
+  if (is_it(HeldAddress(hop_peer_id)) || lists_it(deps_->list_directory_nodes) || lists_it(deps_->list_dht_nodes)) {
+    return true;
+  }
+  const std::vector<mesh::MeshSeed> seeds =
+      deps_->effective_seeds ? deps_->effective_seeds() : std::vector<mesh::MeshSeed>{};
+  const std::vector<std::string> set = deps_->own_relays ? deps_->own_relays() : std::vector<std::string>{};
+  const std::vector<LiveOwnNode> nodes = OwnNodes();
+  return std::any_of(seeds.begin(), seeds.end(), [&](const mesh::MeshSeed& seed) { return is_it(seed.multiaddr); }) ||
+         std::any_of(set.begin(), set.end(), is_it) ||
+         std::any_of(nodes.begin(), nodes.end(), [&](const LiveOwnNode& node) {
+           return node.peer_id == hop_peer_id && std::any_of(node.multiaddrs.begin(), node.multiaddrs.end(), is_it);
+         });
 }
 
 std::string LiveHopRanking::HopMultiaddr(const std::string& hop_peer_id) const {

@@ -26,7 +26,20 @@ public:
     return {};
   }
   bool IsDialable(const std::string& peer_key) const override {
+    return IsDialableByOwnAddress(peer_key) || booked_by_another || (open_bookings > 0 && !hide_bookings);
+  }
+  bool IsDialableByOwnAddress(const std::string& peer_key) const override {
     return endpoints.count(peer_key) > 0 || relay_routes.count(peer_key) > 0;
+  }
+  Roe<mesh::DialBooking> BookBehind(const std::string& peer_id, const std::string& multiaddr,
+                                    std::chrono::milliseconds most) override {
+    if (refuse_bookings) {
+      return Error("book behind: refused");
+    }
+    booked.push_back(peer_id + " " + multiaddr);
+    booked_for = most;
+    ++open_bookings;
+    return mesh::DialBooking([this]() { --open_bookings; });
   }
   std::optional<std::string> PreferredMultiaddr(const std::string& peer_key) const override {
     if (auto it = endpoints.find(peer_key); it != endpoints.end()) {
@@ -41,6 +54,15 @@ public:
   std::unordered_map<std::string, std::string> endpoints;
   std::unordered_set<std::string> relay_routes;
   int clear_backoff = 0;
+  /** What was booked behind, each as "<peer> <address>"; how many of them have not ended. */
+  std::vector<std::string> booked;
+  std::chrono::milliseconds booked_for{0};
+  int open_bookings = 0;
+  bool refuse_bookings = false;
+  /** As on the mesh's io lane: the book takes the address after the booking is returned. */
+  bool hide_bookings = false;
+  /** An address is there by a booking that is not this attach's. */
+  bool booked_by_another = false;
 };
 
 /** Service reach: registers a protocol-keyed route (dialable) when `lands`. */
@@ -79,6 +101,9 @@ public:
                                                           const mesh::MediaRelayQuoteRequest& request,
                                                           int timeout_ms) override {
     ++quotes;
+    if (on_ask) {
+      on_ask();
+    }
     quote_timeout_ms = timeout_ms;
     std::this_thread::sleep_for(quote_takes);
     last_quote_hop = hop;
@@ -99,6 +124,9 @@ public:
                                                                     std::function<void(mesh::MediaDataFrame)> on_frame,
                                                                     int timeout_ms) override {
     ++attaches;
+    if (on_ask) {
+      on_ask();
+    }
     attach_timeout_ms = timeout_ms;
     last_attach = {hop, quote_id, session_id, auth};
     frame_sink = std::move(on_frame);
@@ -124,6 +152,8 @@ public:
   struct AttachArgs {
     std::string hop, quote_id, session_id, auth;
   };
+  /** Runs at each quote and each attach asked for. */
+  std::function<void()> on_ask;
   bool quote_ok = true;
   bool attach_ok = true;
   double rate = 0.0;
@@ -253,6 +283,148 @@ TEST_F(MediaRelayAttachTest, OnlyAnAddressOfTheRelayIsRegistered) {
     EXPECT_TRUE(dial_.endpoints.empty());
     EXPECT_EQ(dial_.clear_backoff, 0);
   }
+}
+
+MediaRelayAttachRequest Stated(MediaRelayAttachRequest request) {
+  request.hop_multiaddr_stated = true;
+  return request;
+}
+
+// Another participant's word is booked behind what the dial book holds, while the attach or the quote runs: nothing is
+// registered and no backoff cleared. However it ends, the booking ends with it, and the caller hears of it after that.
+TEST_F(MediaRelayAttachTest, AStatedAddressIsBookedBehindForTheAttachAlone) {
+  const std::vector<std::string> one = {std::string(kHop) + " " + kAt};
+  std::vector<int> open_at_each_ask;
+  relay_.on_ask = [&] { open_at_each_ask.push_back(dial_.open_bookings); };
+  MediaRelayAttachHooks refusing;
+  refusing.accept_quote = [](const mesh::MediaRelayQuote&) -> Roe<void> { return Error("too dear"); };
+  MediaRelayAttachHooks unwanted;
+  unwanted.still_wanted = [] { return false; };
+  struct Way {
+    const char* name;
+    bool quote_ok, attach_ok;
+    MediaRelayAttachHooks hooks;
+    std::vector<int> asks;
+    bool ok;
+  };
+  const std::vector<Way> ways = {{"seated", true, true, {}, {1, 1}, true},
+                                 {"the quote refused", false, true, {}, {1}, false},
+                                 {"the quote not taken", true, true, refusing, {1}, false},
+                                 {"no longer wanted", true, true, unwanted, {1}, false},
+                                 {"the attach refused", true, false, {}, {1, 1}, false}};
+  for (const Way& way : ways) {
+    SCOPED_TRACE(way.name);
+    relay_.quote_ok = way.quote_ok;
+    relay_.attach_ok = way.attach_ok;
+    dial_.booked.clear();
+    open_at_each_ask.clear();
+    std::optional<bool> ok;
+    int open_when_told = -1;
+    AttachToMediaRelayAsync(Ports(), Stated(Request(kAt)), way.hooks, [&](mesh::MediaRelayRoe<MediaRelayAttached> r) {
+      ok = static_cast<bool>(r);
+      open_when_told = dial_.open_bookings;
+    });
+    EXPECT_EQ(ok, way.ok);
+    EXPECT_EQ(dial_.booked, one);
+    EXPECT_EQ(open_at_each_ask, way.asks);
+    EXPECT_EQ(open_when_told, 0);
+    EXPECT_EQ(dial_.open_bookings, 0);
+  }
+  EXPECT_EQ(dial_.booked_for, mesh::IDialRegistry::kBookBehindMost);
+
+  relay_.quote_ok = true;
+  dial_.booked.clear();
+  open_at_each_ask.clear();
+  QuoteMediaRelayAsync(Ports(), Stated(Request(kAt)), [](mesh::MediaRelayRoe<mesh::MediaRelayQuote>) {});
+  EXPECT_EQ(dial_.booked, one);
+  EXPECT_EQ(open_at_each_ask, std::vector<int>{1});
+  EXPECT_EQ(dial_.open_bookings, 0);
+  EXPECT_TRUE(dial_.endpoints.empty());
+  EXPECT_EQ(dial_.clear_backoff, 0);
+  EXPECT_EQ(reach_.calls, 0) << "the booked address is the way: no circuit is asked for";
+}
+
+// A hostname is looked up at the dial: the relay is registered at it, whoever names it.
+TEST_F(MediaRelayAttachTest, AHostnameIsRegisteredWhoeverNamesIt) {
+  for (const char* host : {"/dns4/relay.example", "/dns6/relay.example", "/dns/relay.example"}) {
+    SCOPED_TRACE(host);
+    const std::string named = std::string(host) + "/udp/1/adp/2/p2p/" + kHop;
+    dial_.endpoints.clear();
+    const auto seated = Run(Stated(Request(named)));
+    ASSERT_TRUE(seated && *seated);
+    EXPECT_EQ(dial_.endpoints[kHop], named);
+    EXPECT_TRUE(dial_.booked.empty());
+  }
+}
+
+// A booking refused is no failure: the attach goes on with what the dial book holds, or through a circuit.
+TEST_F(MediaRelayAttachTest, AStatedAddressNotBookedLeavesTheWayThereIs) {
+  dial_.refuse_bookings = true;
+  const auto through_a_circuit = Run(Stated(Request(kAt)));
+  ASSERT_TRUE(through_a_circuit && *through_a_circuit);
+  EXPECT_EQ(reach_.calls, 1);
+  EXPECT_TRUE(dial_.endpoints.empty());
+
+  const std::string ours = std::string("/ip4/198.51.100.4/udp/1/adp/2/p2p/") + kHop;
+  dial_.endpoints[kHop] = ours;
+  const auto at_ours = Run(Stated(Request(kAt)));
+  ASSERT_TRUE(at_ours && *at_ours);
+  EXPECT_EQ(reach_.calls, 1);
+  EXPECT_EQ(dial_.endpoints[kHop], ours);
+}
+
+// What another question booked for the relay is not this one's way to it: it goes through a circuit as if nothing were
+// there, and says the relay is not dialable when there is no circuit.
+TEST_F(MediaRelayAttachTest, AnotherQuestionsBookingIsNoWayOfThisOne) {
+  dial_.booked_by_another = true;
+  const auto seated = Run(Request(""));
+  ASSERT_TRUE(seated && *seated);
+  EXPECT_EQ(reach_.calls, 1);
+
+  dial_.relay_routes.clear();
+  dial_.refuse_bookings = true;
+  const auto refused_its_own = Run(Stated(Request(kAt)));
+  ASSERT_TRUE(refused_its_own && *refused_its_own);
+  EXPECT_EQ(reach_.calls, 2);
+
+  dial_.relay_routes.clear();
+  mesh::MediaRelayReachPorts no_circuit = Ports();
+  no_circuit.service_reach = nullptr;
+  const int asked = relay_.quotes;
+  int answers = 0;
+  AttachToMediaRelayAsync(no_circuit, Request(""), {}, [&](mesh::MediaRelayRoe<MediaRelayAttached> r) {
+    ++answers;
+    ASSERT_FALSE(r);
+    EXPECT_EQ(r.error().GetCode(), mesh::MediaRelayErr::HopNoEndpoint);
+  });
+  QuoteMediaRelayAsync(no_circuit, Request(""), [&](mesh::MediaRelayRoe<mesh::MediaRelayQuote> r) {
+    ++answers;
+    ASSERT_FALSE(r);
+    EXPECT_EQ(r.error().GetCode(), mesh::MediaRelayErr::HopNoEndpoint);
+  });
+  EXPECT_EQ(answers, 2);
+  EXPECT_EQ(relay_.quotes, asked);
+}
+
+// A question that is dropped without an answer takes the booking with it.
+TEST_F(MediaRelayAttachTest, AStatedAddressIsNotKeptByAQuestionThatIsDropped) {
+  {
+    std::function<void(mesh::MediaRelayRoe<MediaRelayAttached>)> done = [](const auto&) { FAIL() << "answered"; };
+    struct Silent final : mesh::ICircuitHopReach {
+      mesh::CircuitReachRoe TryEnsureHopReachable(const std::string&) override { return {}; }
+      mesh::CircuitReachRoe TryEnsurePeerReachable(const std::string&) override { return {}; }
+      void TryEnsureHopReachableAsync(const std::string&, mesh::CircuitReachDone on_done) override {
+        held = std::move(on_done);
+      }
+      mesh::CircuitReachDone held;
+    } silent;
+    mesh::MediaRelayReachPorts ports = Ports();
+    ports.service_reach = &silent;
+    dial_.hide_bookings = true;
+    AttachToMediaRelayAsync(ports, Stated(Request(kAt)), {}, std::move(done));
+    EXPECT_EQ(dial_.open_bookings, 1);
+  }
+  EXPECT_EQ(dial_.open_bookings, 0) << "dropped with the question";
 }
 
 TEST_F(MediaRelayAttachTest, AnAddressOfTheRelayIsAWholeOneThatNamesIt) {

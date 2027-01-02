@@ -42,13 +42,19 @@ Failure HopNotDialable() {
   return Failure::Of(Err::HopNoEndpoint, "hop not dialable");
 }
 
-void QuoteThenAttach(mesh::MediaRelayReachPorts ports, MediaRelayAttachRequest request, MediaRelayAttachHooks hooks,
+/** The dial book has a way to the hop: an address of its own, or any booked for it while this request `booked` one. */
+bool IsDialable(const mesh::MediaRelayReachPorts& ports, const MediaRelayAttachRequest& request, const bool booked) {
+  return booked ? ports.dial->IsDialable(request.hop_peer_id) : ports.dial->IsDialableByOwnAddress(request.hop_peer_id);
+}
+
+void QuoteThenAttach(mesh::MediaRelayReachPorts ports, MediaRelayAttachRequest request, const bool booked,
+                     MediaRelayAttachHooks hooks,
                      std::function<void(mesh::MediaRelayRoe<MediaRelayAttached>)> on_done) {
   if (!ports.Live()) {
     on_done(PortsGoneError());
     return;
   }
-  if (!ports.dial->IsDialable(request.hop_peer_id)) {
+  if (!IsDialable(ports, request, booked)) {
     on_done(HopNotDialable());
     return;
   }
@@ -114,17 +120,47 @@ void QuoteThenAttach(mesh::MediaRelayReachPorts ports, MediaRelayAttachRequest r
       quote_timeout_ms);
 }
 
+/** The request's address is booked behind the dial book, and not registered. */
+bool IsBookedBehind(const MediaRelayAttachRequest& request) {
+  return request.hop_multiaddr_stated && IsIpAddress(request.hop_multiaddr);
+}
+
+/**
+ * A stated address, booked behind what the dial book holds for the hop until `on_done` is called or dropped. True: it
+ * is.
+ */
+template <typename Result>
+bool BookUntilDone(const mesh::MediaRelayReachPorts& ports, const MediaRelayAttachRequest& request,
+                   std::function<void(Result)>& on_done) {
+  if (!IsBookedBehind(request)) {
+    return false;
+  }
+  auto booked =
+      ports.dial->BookBehind(request.hop_peer_id, request.hop_multiaddr, mesh::IDialRegistry::kBookBehindMost);
+  if (!booked) {
+    AttachLog().info << "stated address not booked hop=" << logging::LogId(request.hop_peer_id)
+                     << " err=" << booked.error().message;
+    return false;
+  }
+  on_done = [booking = std::make_shared<mesh::DialBooking>(std::move(*booked)),
+             told = std::move(on_done)](Result result) {
+    booking->End(); // what the peer's link stands at stays in the dial book
+    told(std::move(result));
+  };
+  return true;
+}
+
 /**
  * Register the hop hint and make its service reachable (circuit when not dialable), then `next` off
  * the IO strand. Registration is posted to Amp IO: quoting right after it would find no endpoint.
  */
-void ReachHopService(const mesh::MediaRelayReachPorts& ports, const MediaRelayAttachRequest& request,
+void ReachHopService(const mesh::MediaRelayReachPorts& ports, const MediaRelayAttachRequest& request, const bool booked,
                      std::function<void()> next) {
-  if (IsAddressOfRelay(request.hop_multiaddr, request.hop_peer_id)) {
+  if (!IsBookedBehind(request) && IsAddressOfRelay(request.hop_multiaddr, request.hop_peer_id)) {
     (void)ports.dial->RegisterEndpoint(request.hop_peer_id, request.hop_multiaddr);
     ports.dial->ClearDialBackoff(request.hop_peer_id);
   }
-  if (!ports.dial->IsDialable(request.hop_peer_id) && ports.service_reach) {
+  if (!IsDialable(ports, request, booked) && ports.service_reach) {
     // Service reach finishes on Amp IO; quote / attach take the relay client's lock, so continue on
     // the mesh's `work` executor, not the IO strand.
     ports.service_reach->TryEnsureHopReachableAsync(
@@ -152,11 +188,12 @@ void AttachToMediaRelayAsync(const mesh::MediaRelayReachPorts& ports, MediaRelay
     on_done(Failure::Of(Err::BadRequest, "missing hop_peer_id"));
     return;
   }
+  const bool booked = BookUntilDone(ports, request, on_done);
   const MediaRelayAttachRequest reach_request = request;
   ReachHopService(
-      ports, reach_request,
-      [ports, request = std::move(request), hooks = std::move(hooks), on_done = std::move(on_done)]() mutable {
-        QuoteThenAttach(ports, std::move(request), std::move(hooks), std::move(on_done));
+      ports, reach_request, booked,
+      [ports, request = std::move(request), booked, hooks = std::move(hooks), on_done = std::move(on_done)]() mutable {
+        QuoteThenAttach(ports, std::move(request), booked, std::move(hooks), std::move(on_done));
       });
 }
 
@@ -173,18 +210,21 @@ void QuoteMediaRelayAsync(const mesh::MediaRelayReachPorts& ports, MediaRelayAtt
     on_done(Failure::Of(Err::BadRequest, "missing hop_peer_id"));
     return;
   }
+  const bool booked = BookUntilDone(ports, request, on_done);
   const MediaRelayAttachRequest reach_request = request;
-  ReachHopService(ports, reach_request, [ports, request = std::move(request), on_done = std::move(on_done)]() mutable {
-    if (!ports.Live()) {
-      on_done(PortsGoneError());
-      return;
-    }
-    if (!ports.dial->IsDialable(request.hop_peer_id)) {
-      on_done(HopNotDialable());
-      return;
-    }
-    ports.relay->RequestQuoteAsync(request.hop_peer_id, request.quote, std::move(on_done), kQuoteTimeoutMs);
-  });
+  ReachHopService(ports, reach_request, booked,
+                  [ports, request = std::move(request), booked, on_done = std::move(on_done)]() mutable {
+                    if (!ports.Live()) {
+                      on_done(PortsGoneError());
+                      return;
+                    }
+                    if (!IsDialable(ports, request, booked)) {
+                      on_done(HopNotDialable());
+                      return;
+                    }
+                    ports.relay->RequestQuoteAsync(request.hop_peer_id, request.quote, std::move(on_done),
+                                                   kQuoteTimeoutMs);
+                  });
 }
 
 } // namespace pp::live

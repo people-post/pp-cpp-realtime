@@ -224,13 +224,14 @@ def expect_media(s, name, state, seconds, publishers=1, max_gap_ms=STEADY_MAX_GA
 # --- Shapes -----------------------------------------------------------------------------------------------------------
 
 
-def devices(s, names, seeds, phone=None, rules=None, without=None, own=(), cold=()):
+def devices(s, names, seeds, phone=None, rules=None, without=None, own=(), cold=(), nobody=()):
     """Start a device in each namespace of `names`, its seeds `seeds`, all on this scenario's inbox. A current device
     sends the tone at its place (--tone) and says whose it hears; `phone` ("ios", "android") gives each current device
     an emulated phone (--phone), under `rules` (the iPhone's variants, --rules). An older build takes none of these.
     `without`: a device's name to the nodes it does not know. `own`: serving nodes each device's person owns
     (--own-node: one node's addresses with commas between); an older build has no such list, so there the node is a seed,
-    at its last address. `cold`: devices that do not park at it at their start."""
+    at its last address. `cold`: devices that do not park at it at their start. `nobody`: devices whose Direct connections
+    audience is Nobody (--audience); an older build has Everyone."""
     inbox = os.path.join(s.out, f"{s.name}-inbox")
     shutil.rmtree(inbox, ignore_errors=True)
     os.makedirs(inbox)
@@ -245,6 +246,8 @@ def devices(s, names, seeds, phone=None, rules=None, without=None, own=(), cold=
                 args += ["--seed", node.split(",")[-1]] if s.versions.get(name) == "old" else ["--own-node", node]
         if name in cold and s.versions.get(name) != "old":
             args += ["--own-nodes-cold"]
+        if name in nobody and s.versions.get(name) != "old":
+            args += ["--audience", "nobody"]
         audio = []
         if s.versions.get(name) != "old":
             audio = ["--tone", str(i % len(TONES_HZ))]
@@ -1232,6 +1235,26 @@ def own_node_nobody_has_a_link_to_after_a_long_ring(s):
     own_node_nobody_has_a_link_to(s, rings_for=6)
 
 
+def third_is_told_while_two_are_on_the_node(s, a, b, c, began):
+    """C58's end: the two are on the node, hearing each other, while the third tries; then it is told."""
+    on_the_node = lambda x: in_call(x) and x.get("media_status") == "Live" and x.get("media_path") == "hop"
+    until([a, b], lambda st: all(on_the_node(x) for x in st.values()), 5)
+    s.results["two_on_the_relay_after_s"] = round(time.monotonic() - began, 1)
+    ended = lambda x: x.get("phase") == "Idle" and any(call.get("end_reason") for call in x.get("calls", []))
+    left = c.state()
+    while not ended(left) and time.monotonic() - began < 45:
+        for node in (a, b):
+            state = node.state()
+            s.expect(f"{node.name}: on the node, Live, while the third tries", on_the_node(state), state)
+        time.sleep(0.2)
+        left = c.state()
+    s.results["told_after_s"] = round(time.monotonic() - began, 1)
+    s.results["end_reasons"] = [call.get("end_reason") for call in left.get("calls", [])]
+    s.expect("c: told it cannot be in the call", ended(left), left)
+    s.expect("within 18 s", time.monotonic() - began < 18, s.results["told_after_s"])
+    steady(s, [a, b], seconds=5, publishers=1)
+
+
 def own_node_that_answers_no_guest(s, cold=()):
     """C58 — C45, but the node stops hearing the third device while it rings. That device has the node in its own list,
     so it dials it, three times of 5 s at most (the first and the owner's two hints to try again); then it is told that
@@ -1260,22 +1283,7 @@ def own_node_that_answers_no_guest(s, cold=()):
         drop_udp_from("relay1", ips["c"])
     c.accept()
     began = time.monotonic()
-    on_the_node = lambda x: in_call(x) and x.get("media_status") == "Live" and x.get("media_path") == "hop"
-    until([a, b], lambda st: all(on_the_node(x) for x in st.values()), 5)
-    s.results["two_on_the_relay_after_s"] = round(time.monotonic() - began, 1)
-    ended = lambda x: x.get("phase") == "Idle" and any(call.get("end_reason") for call in x.get("calls", []))
-    left = c.state()
-    while not ended(left) and time.monotonic() - began < 45:
-        for node in (a, b):
-            state = node.state()
-            s.expect(f"{node.name}: on the node, Live, while the third tries", on_the_node(state), state)
-        time.sleep(0.2)
-        left = c.state()
-    s.results["told_after_s"] = round(time.monotonic() - began, 1)
-    s.results["end_reasons"] = [call.get("end_reason") for call in left.get("calls", [])]
-    s.expect("c: told it cannot be in the call", ended(left), left)
-    s.expect("within 18 s", time.monotonic() - began < 18, s.results["told_after_s"])
-    steady(s, [a, b], seconds=5, publishers=1)
+    third_is_told_while_two_are_on_the_node(s, a, b, c, began)
 
 
 def own_node_that_never_answers_a_guest(s):
@@ -1326,6 +1334,53 @@ def own_node_on_the_internet(s, seed=True):
 def own_node_alone_on_the_internet(s):
     """C51 — C50 with no seed: the person's node is the only relay there is, for circuits and for the group."""
     own_node_on_the_internet(s, seed=False)
+
+
+def own_node_at_a_hostname(s, without=("c",), nobody=(), unheard=False):
+    """C61 — C51, the person's node set by a hostname, which every device can look up; the third device does not know the
+    node, and learns of it from the call. The three are in the call on the node. `unheard`: the node hears nothing of the
+    third device, which is told that it cannot be in the call; the two others are on the node all that while."""
+    names = ["a", "b", "c"]
+    _, ips = behind_nats(s, names, "cone", relays=0)
+    s.net.host("own", "inet0", "11.0.0.50/24")
+    own = s.node("own", "own", "--serve")
+    with open("/etc/hosts", "a", encoding="utf-8") as hosts:  # the container's: every namespace reads it
+        hosts.write("11.0.0.50 node.lab\n")
+    named = s.addr(own, "11.0.0.50").replace("/ip4/11.0.0.50/", "/dns4/node.lab/")
+    if unheard:
+        drop_udp_from("own", "11.0.0.102")  # the third device's router
+    a, b, c = devices(s, names, [], own=[named], without={name: [named] for name in without}, nobody=nobody)
+    linked_to_their_node(s, [n for n in (a, b, c) if n.name not in without])
+    introduce([(a, ips["a"]), (b, ips["b"]), (c, ips["c"])])
+    for node in (a, b, c):
+        node.group("g1", [a, b, c])
+    placed = a.call(b, c, group_id="g1")
+    s.expect("the group call is placed", placed.get("ok"), placed)
+    until([b, c], lambda st: all(x.get("ringing") for x in st.values()), 20)
+    b.accept()
+    until([a, b], lambda st: all(in_call(x) for x in st.values()), 45)
+    c.accept()
+    began = time.monotonic()
+    if unheard:
+        third_is_told_while_two_are_on_the_node(s, a, b, c, began)
+        return
+    three = until([a, b, c], lambda st: all(in_call(x) and x.get("media_path") == "hop" and len(publishers(x)) >= 2
+                                            for x in st.values()), 60)
+    s.results["on_the_relay_after_s"] = round(time.monotonic() - began, 1)
+    for name, state in three.items():
+        s.expect(f"{name}: in the call on the relay", in_call(state) and state.get("media_path") == "hop", state)
+    steady(s, [a, b, c], seconds=5, publishers=2)
+
+
+def own_node_a_guest_asks_late(s):
+    """C62 — C61, but the third device's person lets nobody connect directly: it asks the node only once it has
+    answered, and is in the call on it all the same."""
+    own_node_at_a_hostname(s, nobody=("c",))
+
+
+def own_node_that_never_answers_a_guest_who_asks_late(s):
+    """C63 — C62, but the node hears nothing of the third device: it is told within C58's time."""
+    own_node_at_a_hostname(s, nobody=("c",), unheard=True)
 
 
 def group_moves_to_a_relay_in_the_room(s, without=()):
@@ -1934,6 +1989,9 @@ SCENARIOS = {
     "C58": own_node_that_answers_no_guest,
     "C59": own_node_that_never_answers_a_guest,
     "C60": call_by_account_alone,
+    "C61": own_node_at_a_hostname,
+    "C62": own_node_a_guest_asks_late,
+    "C63": own_node_that_never_answers_a_guest_who_asks_late,
 }
 
 # Run again between versions (CL004): which devices take the older build, each way round.
@@ -1955,6 +2013,7 @@ VERSIONS = {
     "C52": [{"b": "old"}],
     "C47": [{"b": "old", "c": "old"}],
     "C50": [{"b": "old", "c": "old"}],
+    "C61": [{"a": "old", "b": "old"}, {"c": "old"}],
 }
 
 

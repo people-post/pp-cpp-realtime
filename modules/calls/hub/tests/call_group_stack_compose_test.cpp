@@ -77,6 +77,7 @@ protected:
       options.seed_dial_ok = true;
       options.relay = relays_[i].get();
       options.mesh_peer_id = MeshPeerIdOf(i);
+      options.disclosure = Disclosure();
       options.group_members = [this, i](const std::string& /*group_id*/) -> std::optional<std::set<std::string>> {
         if (dissolved_) {
           return std::set<std::string>{}; // a dissolved group: a roster with nobody in it
@@ -109,6 +110,13 @@ protected:
         DeliverDirectHello(i, std::move(params));
       };
     }
+  }
+
+  /** Every side's Direct connections setting; none: a side without a gate. */
+  virtual std::optional<mesh::AddressDisclosurePolicy> Disclosure() const {
+    mesh::AddressDisclosurePolicy everyone;
+    everyone.audience = mesh::DirectAudience::Everyone;
+    return everyone;
   }
 
   void TearDown() override {
@@ -856,6 +864,62 @@ TEST_F(CallGroupStackComposeTest, GuestAddedByANonInitiatorFormsTheGroupFromTheR
       },
       20000);
   EXPECT_TRUE(GroupLive(call_id)) << "A waited for an accept that only B receives:" << Describe(call_id);
+}
+
+// Whose invite it is decides whether the relay it names is asked while it rings: the one who signed it, not one it lists.
+TEST_F(CallGroupStackComposeTest, TheNamedRelayIsAskedWhileItRingsOnlyForACallerInTheAudience) {
+  for (const size_t side : {kB, kC}) {
+    sides_[side].mesh_config.bootstrap_peers.clear(); // the relay is known from the invite alone
+    sides_[side].stack->RebindMeshMedia();
+  }
+  const auto only = [this](const size_t contact) {
+    mesh::AddressDisclosurePolicy contacts;
+    contacts.audience = mesh::DirectAudience::Contacts;
+    contacts.contacts = {sides_[contact].local_identity};
+    return contacts;
+  };
+  sides_[kB].mesh->disclosure.Publish(only(kC)); // in the call, and not its caller
+  sides_[kC].mesh->disclosure.Publish(only(kA));
+  const std::string call_id = StartGroupCall();
+  ASSERT_FALSE(call_id.empty());
+  DrainUntil([&]() {
+    PumpWire();
+    return relays_[kC]->QuoteCalls() > 0;
+  });
+  EXPECT_EQ(relays_[kC]->QuotedHops(), std::vector<std::string>{kHopPeerId});
+  auto rings = sides_[kB].ui->TopPendingInvite();
+  ASSERT_TRUE(rings && rings->has_value());
+  EXPECT_EQ(relays_[kB]->QuoteCalls(), 0);
+
+  AcceptInvite(kB, call_id);
+  AcceptInvite(kC, call_id);
+  DrainUntil(
+      [&]() {
+        PumpWire();
+        return GroupLive(call_id);
+      },
+      20000);
+  EXPECT_TRUE(GroupLive(call_id)) << "after the answer it is used as for anyone:" << Describe(call_id);
+}
+
+/** Sides whose product gives calls no gate to ask. */
+class CallGroupNoGateComposeTest : public CallGroupStackComposeTest {
+protected:
+  std::optional<mesh::AddressDisclosurePolicy> Disclosure() const override { return std::nullopt; }
+};
+
+TEST_F(CallGroupNoGateComposeTest, WithoutAGateTheNamedRelayIsNotAskedWhileItRings) {
+  sides_[kB].mesh_config.bootstrap_peers.clear();
+  sides_[kB].stack->RebindMeshMedia();
+  const std::string call_id = StartGroupCall();
+  ASSERT_FALSE(call_id.empty());
+  DrainUntil([&]() {
+    PumpWire();
+    return relays_[kC]->QuoteCalls() > 0; // it has the relay itself
+  });
+  auto rings = sides_[kB].ui->TopPendingInvite();
+  ASSERT_TRUE(rings && rings->has_value());
+  EXPECT_EQ(relays_[kB]->QuoteCalls(), 0);
 }
 
 // The first to answer accepts while only the planned hop has answered it (with a no): what else it reaches is not known

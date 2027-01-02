@@ -136,6 +136,8 @@ public:
     std::function<std::vector<std::string>()> local_listen_multiaddrs;
     /** Privacy: our listen addresses go only to peers this allows (unset = all). */
     std::function<bool(const std::string& peer)> may_learn_our_address;
+    /** The Direct connections audience lets `peer` in, by a gate that is there (unset: it does not). */
+    std::function<bool(const std::string& peer)> in_direct_audience;
     std::function<CallPeerCaps()> local_peer_caps;
     std::function<std::string()> local_mesh_peer_id;
   };

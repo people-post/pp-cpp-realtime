@@ -3,7 +3,10 @@
 // closed one that answers empty and tells no address, and the network change as the app passes it on.
 #include "live/hub/LiveMeshNetwork.h"
 #include "live/hub/LiveDevice.h"
+#include "live/hub/LiveHopPlanning.h"
+#include "live/hub/LiveHopRanking.h"
 #include "live/hub/LiveHost.h"
+#include "live/testing/FakeRelayClient.h"
 #include "live/testing/LiveTestMesh.h"
 #include "live/testing/PairPathFakes.h"
 #include "live/transport/LivePathsTransport.h"
@@ -21,6 +24,7 @@
 
 #include "mesh/host/LocalNetworkChange.h"
 
+#include "core/people/IContactBook.h"
 #include "core/product/MeshConfig.h"
 #include "core/types/NetworkChange.h"
 
@@ -396,6 +400,16 @@ private:
   std::shared_ptr<pp::adp::DatagramIo> reopens_as_;
 };
 
+class NoContacts final : public IContactBook {
+public:
+  Roe<std::vector<Contact>> List() const override { return std::vector<Contact>{}; }
+  Roe<std::optional<Contact>> FindByIdentity(const std::string& /*identity*/,
+                                             std::optional<core::ContactIdKind> /*kind*/) const override {
+    return std::optional<Contact>{};
+  }
+  Roe<Contact> Upsert(const Contact& /*contact*/) override { return Error("read only"); }
+};
+
 /** A running mesh of one device, on a network in memory. */
 class LiveMeshNetworkOnAHostTest : public ::testing::Test {
 protected:
@@ -550,6 +564,61 @@ TEST_F(LiveMeshNetworkOnAHostTest, ARelayThatDidNotAnswerIsMarkedThoughNotHeldDo
   EXPECT_TRUE(hops.reach_unanswered(*relay));
   EXPECT_FALSE(hops.reach_held_down(*relay));
   EXPECT_FALSE(hops.reach_unanswered(host_.LocalPeerId())) << "nobody else";
+}
+
+// On the mesh's own dial book: an address booked on an inviter's word is not this device's own while it is booked, and
+// one this device holds stays its own when an inviter states it too.
+TEST_F(LiveMeshNetworkOnAHostTest, AnAddressIsOursByWhatWeHoldNotByWhatIsBooked) {
+  LiveMeshNetwork::Deps of_mesh = mesh_.Deps();
+  of_mesh.host = [this] { return &host_; };
+  auto network = LiveMeshNetwork::Make(std::move(of_mesh));
+  ASSERT_TRUE(network);
+  LiveDevice device;
+  LiveHopRelayDeps hops = (*network)->HopRelay(device);
+  live_testing::FakeMediaRelayClient client;
+  client.hold_quotes = true;
+  hops.relay = &client;
+  NoContacts contacts;
+  LiveHopRanking ranking(contacts);
+  ranking.SetMediaRelayDeps(&hops);
+  LivePlannedHop planned;
+  LiveHopPlanning planning([&](const LiveSessionId&) { return planned; }, ranking);
+  planning.SetMediaRelayDeps(&hops);
+
+  const auto a_relay = [](const uint8_t last) {
+    auto keys = pp::crypto::MlDsa::GenerateKeyPair();
+    const std::string id = pp::crypto::PeerIdFromMlDsaPublicKey(keys->public_key).value();
+    return LivePlannedHop{id,
+                          pp::amp::FormatAdpMultiaddr(pp::adp::IpEndpoint::V4(203, 0, 113, last, 1000), id).value()};
+  };
+  const auto settle = [&] {
+    for (int i = 0; i < 5; ++i) {
+      clock_->Advance(10);
+      host_.Tick();
+    }
+  };
+
+  planned = a_relay(9);
+  planning.ProbeInvite("call:1", "acct:b", /*inside_audience=*/true);
+  settle();
+  ASSERT_TRUE(hops.dial->IsDialable(planned.peer_id)) << "booked for the question";
+  EXPECT_FALSE(ranking.HoldsAddress(planned.peer_id, planned.multiaddr));
+  EXPECT_TRUE(ranking.HopMultiaddr(planned.peer_id).empty());
+  EXPECT_FALSE(ranking.CanReach(planned.peer_id));
+
+  planned = a_relay(10);
+  ASSERT_TRUE(host_.RegisterEndpoint(planned.peer_id, planned.multiaddr));
+  settle();
+  EXPECT_TRUE(ranking.HoldsAddress(planned.peer_id, planned.multiaddr));
+  auto stated = hops.dial->BookBehind(planned.peer_id, planned.multiaddr, mesh::IDialRegistry::kBookBehindMost);
+  ASSERT_TRUE(stated);
+  settle();
+  EXPECT_TRUE(ranking.HoldsAddress(planned.peer_id, planned.multiaddr));
+  EXPECT_TRUE(ranking.CanReach(planned.peer_id));
+  stated->End();
+  settle();
+  EXPECT_TRUE(ranking.HoldsAddress(planned.peer_id, planned.multiaddr));
+  (*network)->Close();
 }
 
 // The redial's hold, the failover and the heartbeats read these from the paths: a time the host's settings name must

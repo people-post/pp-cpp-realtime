@@ -67,6 +67,12 @@ projects, each with its decisions and current state: [projects/](projects/README
 
 ## Versions
 
+- **v2.3.0**: on pp-cpp-mesh v16.37.0, pp-cpp-amp v10.4.0 and pp-cpp-core v9.7.1. An IP address of a relay that only a
+  participant states is booked behind what this device holds for it, for one quote or attach. While it rings, the relay
+  an invite names is asked only for a caller inside the Direct connections audience; a product that gives calls no gate
+  has nobody inside it. New: `CallNodePorts::in_direct_audience`, `MediaRelayAttachRequest::hop_multiaddr_stated`,
+  `ILiveRelayPathHost::HoldsRelayAddr`; `LiveHopPlanning::ProbeInvite` takes the inviter and whether they are inside.
+  Nothing new on the wire.
 - **v2.2.0**: the joins of a call are ordered by a count: who lets someone in stamps their join above every stamp seen in
   the call. A ring, a missed group call and a call the audience setting drops are of when the invite came by this
   device's clock, less how long the relay says it held it; `BlockedCallInvite::created_at_ms` is always set. New:

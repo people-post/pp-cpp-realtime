@@ -9,6 +9,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include "live/types/Names.h"
@@ -36,12 +37,17 @@ public:
   ~SimDial() override;
 
   Roe<void> RegisterEndpoint(const std::string& peer_key, const std::string& multiaddr) override;
+  /** Registers it when `peer_key` has no address yet, until the booking ends with no association to it. */
+  Roe<mesh::DialBooking> BookBehind(const std::string& peer_id, const std::string& multiaddr,
+                                    std::chrono::milliseconds most) override;
   bool IsDialable(const std::string& peer_key) const override;
+  bool IsDialableByOwnAddress(const std::string& peer_key) const override;
   bool IsConnected(const std::string& peer_key) const override;
   bool IsConnectedDirect(const std::string& peer_key) const override;
   bool IsConnectedRelayed(const std::string& peer_key) const override;
   void EnsureAssociation(const std::string& peer_key, mesh::DialCb on_done) override;
   std::optional<std::string> PreferredMultiaddr(const std::string& peer_key) const override;
+  std::optional<std::string> HeldMultiaddr(const std::string& peer_key) const override;
   void ClearDialBackoff(const std::string& /*peer_key*/) override {}
   void AbortInflightDial(const std::string& /*peer_key*/) override {}
   void DropLink(const std::string& peer_key) override;
@@ -61,6 +67,7 @@ private:
   const std::string name_;
   const SimMeshTiming timing_;
   std::unordered_map<std::string, std::string> registered_;
+  std::set<std::string> booked_; // the registered_ rows that are a booking's alone
   int dials_ = 0;
   std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 };

@@ -2308,6 +2308,10 @@ std::string CallHopPath::RelayAddr(const std::string& relay) {
   return ranking_.HopMultiaddr(relay);
 }
 
+bool CallHopPath::HoldsRelayAddr(const std::string& relay, const std::string& addr) {
+  return ranking_.HoldsAddress(relay, addr);
+}
+
 bool CallHopPath::MayHostSeats() {
   return hops_.MayHostHop();
 }

@@ -21,6 +21,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <functional>
 #include <limits>
@@ -57,7 +58,18 @@ public:
     registered.push_back(peer + " " + ma);
     return {};
   }
-  bool IsDialable(const std::string& peer) const override { return dialable.count(peer) > 0; }
+  Roe<mesh::DialBooking> BookBehind(const std::string& peer, const std::string& ma,
+                                    std::chrono::milliseconds /*most*/) override {
+    booked.push_back(peer + " " + ma);
+    return mesh::DialBooking();
+  }
+  bool IsDialable(const std::string& peer) const override {
+    return dialable.count(peer) > 0 || on_anothers_word.count(peer) > 0;
+  }
+  bool IsDialableByOwnAddress(const std::string& peer) const override { return dialable.count(peer) > 0; }
+  std::optional<std::string> HeldMultiaddr(const std::string& peer) const override {
+    return on_anothers_word.count(peer) > 0 ? std::nullopt : PreferredMultiaddr(peer);
+  }
   std::optional<std::string> PreferredMultiaddr(const std::string& peer) const override {
     if (no_address.count(peer) > 0) {
       return std::nullopt;
@@ -72,9 +84,11 @@ public:
   void ClearPeerCircuitHop(const std::string& /*peer*/) override {}
 
   std::set<std::string> dialable;
+  std::set<std::string> on_anothers_word; // an address booked behind alone: dialled, and not this device's own
   std::set<std::string> no_address;
   std::map<std::string, std::string> address; // by peer; another one's is made up
   std::vector<std::string> registered;
+  std::vector<std::string> booked; // behind, on another participant's word
 };
 
 /** A circuit reach that answers when the test says (as from another thread): the hop is dialable after it. */
@@ -252,6 +266,54 @@ TEST(LiveHopPickTest, AHopNotDialableIsSkippedAndAFailedAttachTriesTheNext) {
   EXPECT_EQ(rig.path.AttachingRelay(), base[2]);
   EXPECT_EQ(rig.dial.registered, (std::vector<std::string>{base[0] + " " + SeedAddr(base[0])}))
       << "only a hop not dialable has its published address registered";
+}
+
+// An address booked behind on another's word is not this device's own for the relay: the pick registers its own, asks
+// the circuit reach, and with neither goes on.
+TEST(LiveHopPickTest, AnAddressOnAnothersWordIsNoWayOfItsOwn) {
+  LiveHopAsk ask;
+  ask.session_id = "session:1";
+  {
+    Rig rig({kPeers[0]});
+    rig.dial.on_anothers_word = {kPeers[0]};
+    rig.pick.Walk(ask, rig.Hooks(), [](LiveHopPick::Result) {});
+    EXPECT_EQ(rig.dial.registered, (std::vector<std::string>{kPeers[0] + " " + SeedAddr(kPeers[0])}));
+    EXPECT_EQ(rig.reach.asked, (std::vector<std::string>{kPeers[0]}));
+    EXPECT_TRUE(rig.attached.empty());
+  }
+  Rig rig({kPeers[0]});
+  rig.dial.on_anothers_word = {kPeers[0]};
+  rig.deps.circuit_reach = nullptr;
+  std::optional<LiveHopPick::Result> result;
+  rig.pick.Walk(ask, rig.Hooks(), [&](LiveHopPick::Result r) { result = std::move(r); });
+  rig.Drain();
+  ASSERT_TRUE(result);
+  EXPECT_FALSE(result->picked);
+  EXPECT_TRUE(rig.attached.empty());
+}
+
+// Nor does it make a relay one that this device can reach.
+TEST(LiveHopRankingTest, AnAddressOnAnothersWordMakesNoRelayReachable) {
+  Rig rig({});
+  rig.deps.peer_has_media_relay = [](const std::string&) { return true; };
+  rig.deps.list_directory_nodes = [] { // listed without an address
+    mesh::MeshDirectoryNode node;
+    node.peer_id = kPeers[0];
+    node.media_relay = true;
+    return std::vector<mesh::MeshDirectoryNode>{node};
+  };
+  mesh::MeshHopCandidate hop;
+  hop.peer_id = kPeers[0];
+  hop.dialable = false; // as the ranking left it
+  const auto reachable = [&] {
+    return std::array{rig.ranking.CanReach(kPeers[0]), rig.ranking.IsDialable(hop),
+                      !rig.ranking.DialableHopIds().empty(), !rig.ranking.HopMultiaddr(kPeers[0]).empty()};
+  };
+  rig.dial.on_anothers_word = {kPeers[0]};
+  EXPECT_EQ(reachable(), (std::array{false, false, false, false}));
+  rig.dial.on_anothers_word.clear();
+  rig.dial.dialable = {kPeers[0]};
+  EXPECT_EQ(reachable(), (std::array{true, true, true, true}));
 }
 
 // A listing whose address does not say where the relay is (another peer's, two peers', nobody's): nothing is registered
@@ -535,7 +597,7 @@ TEST(LiveHopPlanningTest, APrivateHopNotAskedIsUnreachableOnlyIfOffOurLanWhenWeA
   LiveHopPlanning planning([&](const LiveSessionId&) { return planned; }, rig.ranking);
   planning.SetMediaRelayDeps(&rig.deps);
 
-  planning.ProbeInvite("call:1");
+  planning.ProbeInvite("call:1", "acct:inviter", /*inside_audience=*/true);
   EXPECT_EQ(relay.quote_calls, 0) << "off our LAN as far as we know: not asked";
   LiveHopReport report = planning.ReportForAccept("call:1");
   EXPECT_EQ(report.planned_hop_ok, std::optional<bool>(false)) << "still off it: the group need not come to us";
@@ -549,13 +611,13 @@ TEST(LiveHopPlanningTest, APrivateHopNotAskedIsUnreachableOnlyIfOffOurLanWhenWeA
   EXPECT_EQ(relay.quote_calls, 0);
 
   on_our_lan = false; // confirmed only after the accept went out: that one said unreachable
-  planning.ProbeInvite("call:3");
+  planning.ProbeInvite("call:3", "acct:inviter", /*inside_audience=*/true);
   report = planning.ReportForAccept("call:3");
   on_our_lan = true;
   EXPECT_EQ(report.planned_hop_ok, std::optional<bool>(false));
 
   planned.multiaddr = "/ip4/192.168.7.10/tcp/4001/p2p/" + planned.peer_id; // another LAN's address
-  planning.ProbeInvite("call:2");
+  planning.ProbeInvite("call:2", "acct:inviter", /*inside_audience=*/true);
   EXPECT_EQ(planning.ReportForAccept("call:2").planned_hop_ok, std::optional<bool>(false));
 }
 
@@ -862,6 +924,24 @@ TEST(OwnNodesTest, OnlyTheOwnersOrderHasThem) {
   own.rig.deps.own_nodes = nullptr;
   EXPECT_FALSE(own.ranking.IsOwnNode("own1"));
   EXPECT_TRUE(own.Order(LiveHopScope::Wide, false).empty());
+}
+
+// A node listed without an address is reached by its PeerId: where this device holds one for it, or by a circuit.
+TEST(OwnNodesTest, ANodeWithoutAnAddressNeedsOneOfOurOwnOrACircuit) {
+  OwnNodesRig own;
+  own.nodes = {OwnNodesRig::Node("own1", {})};
+  own.rig.deps.effective_seeds = nullptr;
+  const auto dialable = [&own] {
+    const auto hops = own.ranking.RankedFor(LiveHopScope::Wide, false, "", false, {"account:B"});
+    return hops.size() == 1 && hops[0].dialable;
+  };
+  EXPECT_TRUE(dialable()) << "by a circuit";
+  own.rig.deps.circuit_reach = nullptr;
+  EXPECT_FALSE(dialable());
+  own.rig.dial.on_anothers_word = {"own1"};
+  EXPECT_FALSE(dialable()) << "at an address on another's word";
+  own.rig.dial.dialable = {"own1"};
+  EXPECT_TRUE(dialable());
 }
 
 TEST(OwnNodesTest, AtMostFourTheOwnedOnesFirstEachOnce) {
@@ -1394,6 +1474,7 @@ TEST(OwnNodesTurnTest, ANodeThatAsksWhatTheCallerDoesNotTakeOrLostItsLinkIsPasse
   ring.Answer("own2");
   ring.Answer("own3");
   ring.rig.dial.dialable.erase("own2");
+  ring.rig.dial.on_anothers_word = {"own2"}; // no way of this device's own
   ring.Pick();
   EXPECT_EQ(ring.Tried(), Names{"own3"}) << "own1 asks for a price, own2's link has gone";
   ASSERT_FALSE(ring.tries.empty());
@@ -1580,10 +1661,230 @@ TEST(LiveHopPlanningTest, APrivatePlannedHopSetOnThisDeviceIsAskedWhereItWasSet)
   const LivePlannedHop planned{kPeers[0], "/ip4/10.1.0.77/udp/4001/adp/2/p2p/" + kPeers[0]};
   LiveHopPlanning planning([&](const LiveSessionId&) { return planned; }, rig.ranking);
   planning.SetMediaRelayDeps(&rig.deps);
-  planning.ProbeInvite("call:1");
+  planning.ProbeInvite("call:1", "acct:inviter", /*inside_audience=*/true);
   EXPECT_EQ(relay.quote_calls, 1);
   EXPECT_EQ(rig.dial.registered, std::vector<std::string>{kPeers[0] + " " + set});
   EXPECT_EQ(planning.ReportForAccept("call:1").planned_hop_ok, std::nullopt) << "asked, no answer yet";
+}
+
+// An address is this device's own when something here has it for that relay, however it is written; else it is the word
+// of whoever stated it.
+TEST(LiveHopRankingTest, AnAddressIsOursWhenThisDeviceHasItForTheRelay) {
+  Rig rig({});
+  const std::string& relay = kPeers[0];
+  const auto at = [&](const std::string& host, const std::string& peer = kPeers[0]) {
+    return host + "/udp/4001/adp/2/p2p/" + peer;
+  };
+  const std::string six = at("/ip6/2001:db8::9");
+  const std::string six_in_full = at("/ip6/2001:0db8:0:0:0:0:0:0009");
+  rig.dial.no_address = {relay};
+  EXPECT_FALSE(rig.ranking.HoldsAddress(relay, six));
+  const auto holds = [&] {
+    return std::vector<bool>{rig.ranking.HoldsAddress(relay, six), rig.ranking.HoldsAddress(relay, six_in_full),
+                             rig.ranking.HoldsAddress(relay, at("/ip6/2001:db8::a")),
+                             rig.ranking.HoldsAddress(kPeers[1], six)};
+  };
+  const std::vector<bool> itself_in_any_spelling = {true, true, false, false};
+
+  rig.dial.no_address.clear();
+  rig.dial.address[relay] = six;
+  EXPECT_EQ(holds(), itself_in_any_spelling) << "the dial book";
+  rig.dial.no_address = {relay, kPeers[1]};
+
+  mesh::MeshDirectoryNode node;
+  node.peer_id = relay;
+  node.multiaddrs = {at("/ip4/203.0.113.7"), six};
+  rig.deps.list_directory_nodes = [&] { return std::vector<mesh::MeshDirectoryNode>{node}; };
+  EXPECT_EQ(holds(), itself_in_any_spelling) << "a listing, at any of its addresses";
+  rig.deps.list_directory_nodes = nullptr;
+  rig.deps.list_dht_nodes = [&] { return std::vector<mesh::MeshDirectoryNode>{node}; };
+  EXPECT_EQ(holds(), itself_in_any_spelling) << "the DHT's";
+  rig.deps.list_dht_nodes = nullptr;
+
+  rig.deps.effective_seeds = [&] {
+    return std::vector<mesh::MeshSeed>{{relay, six, mesh::MeshSeedOrigin::Configured, true}};
+  };
+  EXPECT_EQ(holds(), itself_in_any_spelling) << "a seed";
+  rig.deps.effective_seeds = nullptr;
+
+  rig.deps.own_relays = [&] { return std::vector<std::string>{six}; };
+  EXPECT_EQ(holds(), itself_in_any_spelling) << "a relay set here";
+  rig.deps.own_relays = nullptr;
+
+  LiveOwnNode own;
+  own.peer_id = relay;
+  own.multiaddrs = {six};
+  rig.deps.own_nodes = [&] { return std::vector<LiveOwnNode>{own}; };
+  EXPECT_EQ(holds(), itself_in_any_spelling) << "a node of theirs";
+
+  own.multiaddrs = {at("/dns4/node.example")};
+  EXPECT_TRUE(rig.ranking.HoldsAddress(relay, at("/dns4/node.example")));
+  EXPECT_FALSE(rig.ranking.HoldsAddress(relay, at("/dns4/other.example")));
+  EXPECT_FALSE(rig.ranking.HoldsAddress(relay, six));
+  EXPECT_FALSE(rig.ranking.HoldsAddress(relay, ""));
+}
+
+// The planned hop's address is the inviter's word: booked behind, at most 8 at once for one inviter. Past that the hop is
+// asked without it; another inviter's is booked, and a place is free again once its quote has ended.
+TEST(LiveHopPlanningTest, AnInvitersStatedAddressesAreBookedEightAtATime) {
+  Rig rig({});
+  live_testing::FakeMediaRelayClient relay;
+  relay.hold_quotes = true;
+  rig.deps.relay = &relay;
+  rig.dial.no_address = {kPeers[0], kPeers[1]};
+  rig.dial.dialable = {kPeers[0], kPeers[1]};
+  std::vector<std::function<void()>> quotes;
+  LivePlannedHop planned;
+  LiveHopPlanning planning([&](const LiveSessionId&) { return planned; }, rig.ranking);
+  planning.SetMediaRelayDeps(&rig.deps);
+  const auto ring = [&](const int n, const std::string& inviter) {
+    planned = {kPeers[0], "/ip4/203.0.113." + std::to_string(n) + "/udp/4001/adp/2/p2p/" + kPeers[0]};
+    planning.ProbeInvite("call:" + std::to_string(n), inviter, /*inside_audience=*/true);
+    quotes.push_back(std::move(relay.held_quotes[kPeers[0]]));
+    relay.held_quotes.clear();
+  };
+  for (int n = 1; n <= 9; ++n) {
+    ring(n, "acct:b");
+  }
+  EXPECT_EQ(quotes.size(), 9u) << "each is asked";
+  EXPECT_EQ(rig.dial.booked.size(), LiveHopPlanning::kStatedAddressesPerInviter);
+  ring(10, "acct:c");
+  ASSERT_EQ(rig.dial.booked.size(), LiveHopPlanning::kStatedAddressesPerInviter + 1);
+  EXPECT_EQ(rig.dial.booked.back(), kPeers[0] + " /ip4/203.0.113.10/udp/4001/adp/2/p2p/" + kPeers[0]);
+
+  quotes.erase(quotes.begin());
+  ring(11, "acct:b");
+  EXPECT_EQ(rig.dial.booked.size(), LiveHopPlanning::kStatedAddressesPerInviter + 2);
+  EXPECT_TRUE(rig.dial.registered.empty());
+}
+
+// The eight places are for IP addresses: a hostname takes none, and is registered with all of them taken.
+TEST(LiveHopPlanningTest, AHostnameAnInviterNamesIsRegistered) {
+  Rig rig({});
+  live_testing::FakeMediaRelayClient relay;
+  relay.hold_quotes = true;
+  rig.deps.relay = &relay;
+  rig.dial.no_address = {kPeers[0]};
+  rig.dial.dialable = {kPeers[0]};
+  LivePlannedHop planned;
+  LiveHopPlanning planning([&](const LiveSessionId&) { return planned; }, rig.ranking);
+  planning.SetMediaRelayDeps(&rig.deps);
+  std::vector<std::function<void()>> quotes;
+  const auto ring = [&](const std::string& call, const std::string& host) {
+    planned = {kPeers[0], host + "/udp/4001/adp/2/p2p/" + kPeers[0]};
+    planning.ProbeInvite(call, "acct:b", /*inside_audience=*/true);
+    quotes.push_back(std::move(relay.held_quotes[kPeers[0]]));
+    relay.held_quotes.clear();
+  };
+  ring("call:name", "/dns4/node.example");
+  for (int n = 1; n <= 8; ++n) {
+    ring("call:" + std::to_string(n), "/ip4/203.0.113." + std::to_string(n));
+  }
+  EXPECT_EQ(rig.dial.booked.size(), LiveHopPlanning::kStatedAddressesPerInviter);
+  ring("call:again", "/dns4/node.example");
+  EXPECT_EQ(rig.dial.booked.size(), LiveHopPlanning::kStatedAddressesPerInviter);
+  const std::string named = kPeers[0] + " /dns4/node.example/udp/4001/adp/2/p2p/" + kPeers[0];
+  EXPECT_EQ(rig.dial.registered, (std::vector<std::string>{named, named}));
+}
+
+// An address this device has for the planned hop is its own word, whoever names it.
+TEST(LiveHopPlanningTest, APlannedHopAtOurOwnAddressOfItIsRegistered) {
+  Rig rig({kPeers[0]});
+  live_testing::FakeMediaRelayClient relay;
+  rig.deps.relay = &relay;
+  const LivePlannedHop planned{kPeers[0], SeedAddr(kPeers[0])};
+  LiveHopPlanning planning([&](const LiveSessionId&) { return planned; }, rig.ranking);
+  planning.SetMediaRelayDeps(&rig.deps);
+  planning.ProbeInvite("call:1", "acct:b", /*inside_audience=*/true);
+  EXPECT_TRUE(rig.dial.booked.empty());
+  EXPECT_EQ(rig.dial.registered, std::vector<std::string>{kPeers[0] + " " + SeedAddr(kPeers[0])});
+}
+
+// What this device asks while a caller outside the audience rings does not depend on what the invite names.
+TEST(LiveHopPlanningTest, ACallerOutsideTheAudienceDoesNotChooseWhatWeAskWhileItRings) {
+  const std::string stated = "/ip4/203.0.113.99/udp/4001/adp/2/p2p/";
+  struct Rung {
+    std::vector<std::string> registered;
+    std::vector<std::string> booked;
+    LiveHopReport report;
+  };
+  const auto expect_as = [](const Rung& rung, const Rung& other) {
+    EXPECT_EQ(rung.registered, other.registered);
+    EXPECT_EQ(rung.booked, other.booked);
+    EXPECT_EQ(rung.report.planned_hop_ok, other.report.planned_hop_ok);
+    EXPECT_EQ(rung.report.unreachable_hops, other.report.unreachable_hops);
+    EXPECT_EQ(rung.report.reachable_hops, other.report.reachable_hops);
+  };
+  // Rings with `planned` at a device whose own relays are `ours`, each of them answering.
+  const auto ring = [&](const std::vector<std::string>& ours, const LivePlannedHop& planned, const bool inside) {
+    Rig rig(ours);
+    live_testing::FakeMediaRelayClient relay;
+    rig.deps.relay = &relay;
+    rig.deps.local_advertise_multiaddrs = {"/ip4/10.1.0.3/udp/4001/adp/2/p2p/" + relay.local_peer_id};
+    rig.dial.no_address = {kPeers.begin(), kPeers.end()};
+    rig.dial.dialable = {kPeers.begin(), kPeers.end()};
+    LiveHopPlanning planning([&](const LiveSessionId&) { return planned; }, rig.ranking);
+    planning.SetMediaRelayDeps(&rig.deps);
+    planning.ProbeInvite("call:1", "acct:b", inside);
+    return Rung{rig.dial.registered, rig.dial.booked, planning.ReportForAccept("call:1")};
+  };
+  const auto at_ours = [](const std::string& peer) { return peer + " " + SeedAddr(peer); };
+
+  // A relay this device does not know: nothing is asked of it, and our answer does not say so.
+  const LivePlannedHop unknown{kPeers[2], stated + kPeers[2]};
+  const Rung stranger = ring({kPeers[0], kPeers[1]}, unknown, /*inside=*/false);
+  EXPECT_EQ(std::set<std::string>(stranger.registered.begin(), stranger.registered.end()),
+            (std::set<std::string>{at_ours(kPeers[0]), at_ours(kPeers[1])}));
+  EXPECT_TRUE(stranger.booked.empty());
+  EXPECT_EQ(stranger.report.planned_hop_ok, std::nullopt);
+  EXPECT_TRUE(stranger.report.unreachable_hops.empty());
+  EXPECT_EQ(ring({kPeers[0], kPeers[1]}, unknown, /*inside=*/true).booked,
+            std::vector<std::string>{kPeers[2] + " " + unknown.multiaddr})
+      << "one inside it is asked about";
+
+  // A hostname, and no address at all: the same.
+  for (const std::string& named : {"/dns4/node.example/udp/4001/adp/2/p2p/" + kPeers[2], std::string()}) {
+    expect_as(ring({kPeers[0], kPeers[1]}, {kPeers[2], named}, /*inside=*/false), stranger);
+  }
+
+  // One of ours: asked as one of ours, at our address of it, and the answer then has what it said.
+  for (const std::string& named : {kPeers[0], kPeers[1]}) {
+    const Rung known = ring({kPeers[0], kPeers[1]}, {named, stated + named}, /*inside=*/false);
+    EXPECT_EQ(known.registered, stranger.registered);
+    EXPECT_TRUE(known.booked.empty());
+  }
+
+  // A private address off our LAN: our answer says it is out of reach, from the address alone.
+  const Rung off_lan =
+      ring({kPeers[0], kPeers[1]}, {kPeers[2], "/ip4/192.168.7.10/udp/4001/adp/2/p2p/" + kPeers[2]}, false);
+  EXPECT_EQ(off_lan.registered, stranger.registered);
+  EXPECT_EQ(off_lan.report.planned_hop_ok, std::optional<bool>(false));
+  const Rung ours_off_lan =
+      ring({kPeers[0], kPeers[1]}, {kPeers[0], "/ip4/192.168.7.10/udp/4001/adp/2/p2p/" + kPeers[0]}, false);
+  EXPECT_EQ(ours_off_lan.registered, stranger.registered);
+  EXPECT_EQ(ours_off_lan.report.planned_hop_ok, std::nullopt) << "asked at our address of it, no answer yet";
+}
+
+// A relay of ours that is not among those asked anyway is not asked because such a caller names it.
+TEST(LiveHopPlanningTest, NamingARelayOfOursDoesNotAddItToThoseAsked) {
+  Rig rig(kPeers);
+  live_testing::FakeMediaRelayClient relay;
+  rig.deps.relay = &relay;
+  rig.dial.dialable = {kPeers.begin(), kPeers.end()};
+  const auto ranked = rig.ranking.Ranked();
+  ASSERT_EQ(ranked.size(), 3u);
+  const LivePlannedHop planned{ranked.back().peer_id, SeedAddr(ranked.back().peer_id)};
+  LiveHopPlanning planning([&](const LiveSessionId&) { return planned; }, rig.ranking);
+  planning.SetMediaRelayDeps(&rig.deps);
+
+  planning.ProbeInvite("call:1", "acct:b", /*inside_audience=*/false);
+  EXPECT_EQ(relay.quote_calls, 2);
+  EXPECT_EQ(rig.dial.registered, (std::vector<std::string>{ranked[0].peer_id + " " + ranked[0].multiaddr,
+                                                           ranked[1].peer_id + " " + ranked[1].multiaddr}));
+  EXPECT_EQ(planning.ReportForAccept("call:1").planned_hop_ok, std::nullopt);
+
+  planning.ProbeInvite("call:2", "acct:b", /*inside_audience=*/true);
+  EXPECT_EQ(relay.quote_calls, 5) << "one inside it: the named one and two others";
 }
 
 /** A planner on its own: what members said of their relays, and where the group may move for one of them. */
